@@ -406,6 +406,11 @@ fun ShowcaseRowTV(
     val showMetadataPanel by remember(isRowActive, rowExpandProvider) {
         derivedStateOf { isRowActive || rowExpandProvider() > 0.01f }
     }
+    val focusBoostAnim by animateFloatAsState(
+        targetValue = if (isContentFocused) 1f else 0f,
+        animationSpec = SHOWCASE_SPRING,
+        label = "showcaseFocusBoost"
+    )
     val latestOnTapCard by rememberUpdatedState(onTapCard)
     val latestOnLongPressCard by rememberUpdatedState(onLongPressCard)
 
@@ -522,6 +527,7 @@ fun ShowcaseRowTV(
                                 (1f - abs(d)).coerceIn(0f, 1f) * rowExpandProvider().coerceIn(0f, 1f)
                             },
                             rowExpandProvider = rowExpandProvider,
+                            focusBoostProvider = { focusBoostAnim },
                             isContentFocusedProvider = isContentFocusedProvider,
                             isSettledActive = isRowActive && isSelected && settledOnCard,
                             keepBackdropMounted = keepBackdropMounted,
@@ -564,7 +570,8 @@ fun ShowcaseRowTV(
             layout(constraints.maxWidth, cardHInt) {
                 for (i in placeables.indices) {
                     val colIndex = visibleCols[i]
-                    placeables[i].placeRelativeWithLayer(x = 0, y = 0) {
+                    val cardZIndex = if (isRowActive && colIndex == safeSelectedCol) 10f else 0f
+                    placeables[i].placeRelativeWithLayer(x = 0, y = 0, zIndex = cardZIndex) {
                         val pos = hPosAnim.value
                         val rowExpand = rowExpandProvider().coerceIn(0f, 1f)
                         translationX = hPadPx + showcaseCardOffsetPx(
@@ -620,6 +627,7 @@ private fun ShowcaseCardNode(
     progressHeightPx: Float,
     expandProvider: () -> Float,
     rowExpandProvider: () -> Float,
+    focusBoostProvider: () -> Float,
     isContentFocusedProvider: () -> Boolean,
     isSettledActive: Boolean,
     keepBackdropMounted: Boolean,
@@ -713,6 +721,17 @@ private fun ShowcaseCardNode(
                 .size(expandedWidth, cardHeight)
                 .align(if (rank != null) Alignment.TopEnd else Alignment.TopStart)
                 .then(sharedArtModifier)
+                .graphicsLayer {
+                    val expand = expandProvider().coerceIn(0f, 1f)
+                    val curW = (posterWPx + extraWPx * expand).coerceIn(0f, size.width)
+                    val s = 1f + 0.05f * expand * focusBoostProvider().coerceIn(0f, 1f)
+                    val pivotX = if (size.width > 1f) (curW * 0.5f / size.width).coerceIn(0f, 1f) else 0.5f
+                    transformOrigin = TransformOrigin(pivotX, 0.5f)
+                    scaleX = s
+                    scaleY = s
+                    shadowElevation = 0f
+                    clip = false
+                }
             .drawWithContent {
                 drawContent()
                 val expand = expandProvider().coerceIn(0f, 1f)

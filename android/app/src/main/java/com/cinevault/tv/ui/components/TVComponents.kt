@@ -142,8 +142,8 @@ fun shimmerBrush(): Brush {
 }
 
 /**
- * Custom Android TV D-pad focus animation modifier adding spring scaling,
- * luminous outer border glow, and colored elevation shadows.
+ * Custom Android TV D-pad focus animation modifier adding spring scaling
+ * with zero outer glow or elevation shadow.
  */
 @Composable
 fun Modifier.tvFocusHighlight(
@@ -195,7 +195,8 @@ fun CineInteractiveSurface(
     focusedContainerColor: Color = containerColor,
     borderWidth: Dp = 1.dp,
     borderColor: Color = CineBorder,
-    glowColor: Color = Color.White,
+    focusedBorderWidth: Dp = 2.5.dp,
+    glowColor: Color = Color.Transparent,
     focusedScale: Float = 1.05f,
     focusedElevation: Dp = 0.dp,
     restingElevation: Dp = 0.dp,
@@ -220,7 +221,7 @@ fun CineInteractiveSurface(
         label = "interactiveBgColor"
     )
     val activeBorderWidthState = animateDpAsState(
-        targetValue = if (isFocused && enabled) 2.dp else borderWidth,
+        targetValue = if (isFocused && enabled) focusedBorderWidth else borderWidth,
         animationSpec = tween(durationMillis = 140),
         label = "interactiveBorderWidth"
     )

@@ -4,7 +4,7 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="135"
-                android:endColor="#141414"
+                android:endColor="#121212"
                 android:startColor="#000000"
                 android:type="linear" />
             <size
@@ -12,22 +12,20 @@
                 android:height="180dp" />
         </shape>
     </item>
-    <item
-        android:bottom="42dp"
-        android:left="112dp"
-        android:right="112dp"
-        android:top="42dp">
-        <shape android:shape="oval">
-            <solid android:color="#26E50914" />
-            <stroke
-                android:width="3dp"
-                android:color="#E50914" />
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.5"
+                android:endColor="#00000000"
+                android:gradientRadius="120dp"
+                android:startColor="#26E50914"
+                android:type="radial" />
         </shape>
     </item>
     <item
-        android:bottom="60dp"
-        android:drawable="@drawable/ic_launcher_foreground"
-        android:left="130dp"
-        android:right="130dp"
-        android:top="60dp" />
+        android:width="98dp"
+        android:height="98dp"
+        android:drawable="@drawable/ic_cinevault_mark"
+        android:gravity="center" />
 </layer-list>

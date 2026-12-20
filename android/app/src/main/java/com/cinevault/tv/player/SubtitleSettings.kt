@@ -11,6 +11,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.CaptionStyleCompat
+import com.cinevault.tv.ui.theme.InterFontFamily
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.type.AssRenderType
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -273,7 +274,7 @@ enum class SubtitleFontOption(
     }
 
     fun toComposeFontFamily(): FontFamily = when (this) {
-        SANS_SERIF, BOLD -> FontFamily.SansSerif
+        SANS_SERIF, BOLD -> InterFontFamily
         SERIF -> FontFamily.Serif
         MONOSPACE -> FontFamily.Monospace
     }
