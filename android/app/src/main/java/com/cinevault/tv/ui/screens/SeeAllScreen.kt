@@ -28,10 +28,8 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 
 @Composable
 fun SeeAllScreen(
@@ -44,40 +42,39 @@ fun SeeAllScreen(
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()
     val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 42.dp
+    val hPad = 42.dp
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
-            .padding(horizontal = hPad, vertical = if (isMobile) 18.dp else 28.dp)
+            .padding(horizontal = hPad, vertical = 28.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             CineTVIconButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back",
-                size = if (isMobile) 40.dp else 46.dp,
+                size = 46.dp,
                 onClick = onBack
             )
             Text(
                 text = title,
                 color = CineTextPrimary,
-                fontSize = if (isMobile) 20.sp else 26.sp,
+                fontSize = 26.sp,
                 fontWeight = FontWeight.Bold
             )
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = if (isMobile) 108.dp else 144.dp),
+            columns = GridCells.Adaptive(minSize = 144.dp),
             contentPadding = PaddingValues(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(

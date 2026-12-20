@@ -123,7 +123,6 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.tvFocusHighlight
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -131,7 +130,6 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
@@ -152,12 +150,9 @@ fun SettingsScreen() {
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
 
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 48.dp
-    val cardPad = if (isMobile) 16.dp else 22.dp
+    val hPad = 48.dp
+    val cardPad = 22.dp
 
-    val activeLayoutMode by layoutStore.activeMode.collectAsState()
-    val rememberChoice by layoutStore.rememberChoice.collectAsState()
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
     val audioDecoderMode by audioStore.decoderMode.collectAsState()
     val passthroughEnabled by audioStore.passthroughEnabled.collectAsState()
@@ -251,14 +246,13 @@ fun SettingsScreen() {
     }
 
     var selectedCategory by remember { mutableStateOf(SettingsCategory.APPEARANCE) }
-    var mobileOpenCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     val detailListState = rememberLazyListState()
 
-    val activeCategory: SettingsCategory? = if (isMobile) mobileOpenCategory else selectedCategory
+    val activeCategory: SettingsCategory = selectedCategory
     val categorySubtitle: (SettingsCategory) -> String = { cat ->
         when (cat) {
             SettingsCategory.APPEARANCE ->
-                if (activeLayoutMode == AppLayoutMode.MOBILE) "Mobile Touch" else "Android TV"
+                if (autoplayPreviews) "Previews On" else "Previews Off"
             SettingsCategory.PLAYBACK -> {
                 val subLangPart = when {
                     preferredSubLanguages.isNotEmpty() -> {
@@ -288,126 +282,77 @@ fun SettingsScreen() {
         detailListState.scrollToItem(0)
     }
 
-    BackHandler(enabled = isMobile && mobileOpenCategory != null && !showLicencesDialog) {
-        mobileOpenCategory = null
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
     ) {
-        if (isMobile && mobileOpenCategory == null) {
-            // Mobile Category Index Page
-            LazyColumn(
-                contentPadding = PaddingValues(horizontal = hPad, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
+        Row(modifier = Modifier.fillMaxSize()) {
+            // TV Left Category Sidebar
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .width(276.dp)
+                    .fillMaxHeight()
+                    .padding(start = hPad, end = 20.dp, top = 12.dp, bottom = 27.dp)
             ) {
-                item(key = "settings_mobile_header") {
-                    Text(
-                        text = "Settings",
-                        color = CineTextPrimary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
-                items(SettingsCategory.entries, key = { it.name }) { category ->
+                Text(
+                    text = "Settings",
+                    color = CineTextPrimary,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                SettingsCategory.entries.forEach { category ->
                     SettingsCategoryRow(
                         category = category,
                         subtitle = categorySubtitle(category),
-                        isSelected = false,
-                        showChevron = true,
-                        onClick = { mobileOpenCategory = category }
+                        isSelected = selectedCategory == category,
+                        showChevron = false,
+                        onClick = { selectedCategory = category }
                     )
                 }
             }
-        } else {
-            Row(modifier = Modifier.fillMaxSize()) {
-                // TV / Wide Left Category Sidebar
-                if (!isMobile) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .width(276.dp)
-                            .fillMaxHeight()
-                            .padding(start = hPad, end = 20.dp, top = 12.dp, bottom = 27.dp)
-                    ) {
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 20.dp)
+                    .background(CineBorder)
+            )
+
+            // Active Category Content Pane
+            LazyColumn(
+                state = detailListState,
+                contentPadding = PaddingValues(
+                    start = 28.dp,
+                    end = hPad,
+                    top = 12.dp,
+                    bottom = 27.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
+                item(key = "settings_pane_header") {
+                    Column {
                         Text(
-                            text = "Settings",
+                            text = activeCategory.title,
                             color = CineTextPrimary,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(bottom = 8.dp)
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        SettingsCategory.entries.forEach { category ->
-                            SettingsCategoryRow(
-                                category = category,
-                                subtitle = categorySubtitle(category),
-                                isSelected = selectedCategory == category,
-                                showChevron = false,
-                                onClick = { selectedCategory = category }
-                            )
-                        }
+                        Text(
+                            text = activeCategory.description,
+                            color = CineTextSecondary,
+                            fontSize = 13.sp
+                        )
                     }
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .padding(vertical = 20.dp)
-                            .background(CineBorder)
-                    )
                 }
 
-                // Active Category Content Pane
-                LazyColumn(
-                    state = detailListState,
-                    contentPadding = PaddingValues(
-                        start = if (isMobile) hPad else 28.dp,
-                        end = hPad,
-                        top = if (isMobile) 18.dp else 12.dp,
-                        bottom = if (isMobile) 24.dp else 27.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(if (isMobile) 16.dp else 20.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                ) {
-                    item(key = "settings_pane_header") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (isMobile) {
-                                CineTVIconButton(
-                                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back to Settings",
-                                    size = 40.dp,
-                                    onClick = { mobileOpenCategory = null }
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = activeCategory?.title ?: "Settings",
-                                    color = CineTextPrimary,
-                                    fontSize = if (isMobile) 21.sp else 24.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                activeCategory?.description?.let { desc ->
-                                    Text(
-                                        text = desc,
-                                        color = CineTextSecondary,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
         if (activeCategory == SettingsCategory.APPEARANCE) {
-        // Layout & Input Mode Card
+        // TV Preview Playback Card
         item {
             Column(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -420,75 +365,11 @@ fun SettingsScreen() {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(
-                        imageVector = if (isMobile) Icons.Default.Smartphone else Icons.Default.Tv,
+                        imageVector = Icons.Default.Tv,
                         contentDescription = null,
                         tint = CineAccentRed
                     )
-                    Text("Layout & Input Mode", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Text(
-                    text = "Switch between Mobile Touch (bottom bar, portrait/landscape, swipe & tap gestures) and Android TV (D-pad rail, 10-foot cards).",
-                    color = CineTextSecondary,
-                    fontSize = 13.sp
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CineChip(
-                        text = "Mobile Touch",
-                        isSelected = activeLayoutMode == AppLayoutMode.MOBILE,
-                        onClick = { layoutStore.switchActiveMode(AppLayoutMode.MOBILE) }
-                    )
-                    CineChip(
-                        text = "Android TV",
-                        isSelected = activeLayoutMode == AppLayoutMode.TV,
-                        onClick = { layoutStore.switchActiveMode(AppLayoutMode.TV) }
-                    )
-                    CineTVButton(
-                        text = "Open Layout Chooser",
-                        onClick = { layoutStore.reopenStartupChooser() }
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CineSurface)
-                        .clickable { layoutStore.setAskOnStartup(rememberChoice) }
-                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .wrapContentHeight()
-                    ) {
-                        Text(
-                            text = "Ask for layout at startup",
-                            color = CineTextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (!rememberChoice) "Prompts to choose Mobile or TV every launch" else "Starts directly in ${if (activeLayoutMode == AppLayoutMode.MOBILE) "Mobile Touch" else "Android TV"} mode",
-                            color = CineTextSecondary,
-                            fontSize = 14.sp
-                        )
-                    }
-                    Switch(
-                        checked = !rememberChoice,
-                        onCheckedChange = { ask -> layoutStore.setAskOnStartup(ask) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = CineAccentRed
-                        )
-                    )
+                    Text("TV Previews", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
 
                 var autoplaySwitchFocused by remember { mutableStateOf(false) }
@@ -514,7 +395,7 @@ fun SettingsScreen() {
                         )
                         .onFocusChanged { autoplaySwitchFocused = it.hasFocus }
                         .clickable { layoutStore.setAutoplayPreviews(!autoplayPreviews) }
-                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .defaultMinSize(minHeight = 72.dp)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Column(
@@ -624,7 +505,7 @@ fun SettingsScreen() {
                         )
                         .onFocusChanged { passthroughSwitchFocused = it.hasFocus }
                         .clickable { audioStore.setPassthroughEnabled(!passthroughEnabled) }
-                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .defaultMinSize(minHeight = 72.dp)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Column(
@@ -705,7 +586,7 @@ fun SettingsScreen() {
                         )
                         .onFocusChanged { libassSwitchFocused = it.hasFocus }
                         .clickable { subtitleStore.setLibassEnabled(!libassEnabled) }
-                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .defaultMinSize(minHeight = 72.dp)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Column(
@@ -853,7 +734,7 @@ fun SettingsScreen() {
                         )
                         .onFocusChanged { onlyPreferredSubFocused = it.hasFocus }
                         .clickable { subtitleStore.setOnlyShowPreferredLanguages(!onlyShowPreferredSubtitles) }
-                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .defaultMinSize(minHeight = 72.dp)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Column(
@@ -966,7 +847,7 @@ fun SettingsScreen() {
                 )
 
                 // Live Cinema Subtitle Preview Box
-                val previewHeight = if (isMobile) 170.dp else 200.dp
+                val previewHeight = 200.dp
                 val posRatio = (subtitleStyleConfig.verticalPositionPercent.coerceIn(0, 80) / 100f)
                 val previewBottomPad = (previewHeight * posRatio).coerceIn(6.dp, previewHeight - 54.dp)
                 val previewFontSp = (14f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(9f, 26f).sp
@@ -1259,7 +1140,7 @@ fun SettingsScreen() {
                     if (sourceFilterConfig.excludedTags.isNotEmpty() ||
                         sourceFilterConfig.preferredLanguages.isNotEmpty() ||
                         sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
-                        sourceFilterConfig.autoPlayFirstSource
+                        !sourceFilterConfig.autoPlayFirstSource
                     ) {
                         CineTVButton(
                             text = "Reset",
@@ -1297,7 +1178,7 @@ fun SettingsScreen() {
                         )
                         .onFocusChanged { autoPlaySwitchFocused = it.hasFocus }
                         .clickable { sourceFilterStore.setAutoPlayFirstSource(!sourceFilterConfig.autoPlayFirstSource) }
-                        .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                        .defaultMinSize(minHeight = 72.dp)
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Column(
@@ -1735,35 +1616,8 @@ fun SettingsScreen() {
                         }
                     )
 
-                    if (!isMobile) {
-                        CineTVButton(
-                            text = if (isInstallingAddon) "Installing..." else "Install",
-                            isPrimary = true,
-                            enabled = !isInstallingAddon && addonUrlInput.trim().isNotEmpty(),
-                            onClick = {
-                                isInstallingAddon = true
-                                addonFeedback = null
-                                scope.launch {
-                                    try {
-                                        val fetched = AddonService.fetchManifest(addonUrlInput)
-                                        store.installAddon(fetched.manifestUrl, fetched.baseUrl, fetched.manifest)
-                                        addonFeedbackOk = true
-                                        addonFeedback = "Installed ${fetched.manifest.name} (v${fetched.manifest.version})."
-                                        addonUrlInput = ""
-                                    } catch (e: Exception) {
-                                        addonFeedbackOk = false
-                                        addonFeedback = e.localizedMessage ?: "Failed to install addon."
-                                    }
-                                    isInstallingAddon = false
-                                }
-                            }
-                        )
-                    }
-                }
-
-                if (isMobile) {
                     CineTVButton(
-                        text = if (isInstallingAddon) "Installing..." else "Install Addon",
+                        text = if (isInstallingAddon) "Installing..." else "Install",
                         isPrimary = true,
                         enabled = !isInstallingAddon && addonUrlInput.trim().isNotEmpty(),
                         onClick = {
@@ -1823,7 +1677,7 @@ fun SettingsScreen() {
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CineSurface)
-                            .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                            .defaultMinSize(minHeight = 72.dp)
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         Column(
@@ -1960,40 +1814,8 @@ fun SettingsScreen() {
                         }
                     )
 
-                    if (!isMobile) {
-                        CineTVButton(
-                            text = if (isInstallingSubAddon) "Installing..." else "Install",
-                            isPrimary = true,
-                            enabled = !isInstallingSubAddon && subAddonUrlInput.trim().isNotEmpty(),
-                            onClick = {
-                                isInstallingSubAddon = true
-                                subAddonFeedback = null
-                                scope.launch {
-                                    try {
-                                        val fetched = AddonService.fetchManifest(subAddonUrlInput)
-                                        store.installAddon(fetched.manifestUrl, fetched.baseUrl, fetched.manifest)
-                                        val hasSubs = fetched.manifest.resources.any { it.equals("subtitles", ignoreCase = true) }
-                                        subAddonFeedbackOk = hasSubs
-                                        subAddonFeedback = if (hasSubs) {
-                                            "Installed ${fetched.manifest.name} (v${fetched.manifest.version}) · Subtitles ready."
-                                        } else {
-                                            "Installed ${fetched.manifest.name}, but its manifest does not list a 'subtitles' resource."
-                                        }
-                                        subAddonUrlInput = ""
-                                    } catch (e: Exception) {
-                                        subAddonFeedbackOk = false
-                                        subAddonFeedback = e.localizedMessage ?: "Failed to install subtitle addon."
-                                    }
-                                    isInstallingSubAddon = false
-                                }
-                            }
-                        )
-                    }
-                }
-
-                if (isMobile) {
                     CineTVButton(
-                        text = if (isInstallingSubAddon) "Installing..." else "Install Subtitle Addon",
+                        text = if (isInstallingSubAddon) "Installing..." else "Install",
                         isPrimary = true,
                         enabled = !isInstallingSubAddon && subAddonUrlInput.trim().isNotEmpty(),
                         onClick = {
@@ -2061,7 +1883,7 @@ fun SettingsScreen() {
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(CineSurface)
-                                .defaultMinSize(minHeight = if (isMobile) 64.dp else 72.dp)
+                                .defaultMinSize(minHeight = 72.dp)
                                 .padding(horizontal = 16.dp, vertical = 12.dp)
                         ) {
                             Column(
@@ -2228,31 +2050,17 @@ fun SettingsScreen() {
                             .background(CineSurface)
                             .padding(16.dp)
                     ) {
-                        if (isMobile) {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                QrCodeView(content = setupUrl, modifier = Modifier.size(140.dp))
-                                CompanionConnectionDetails(
-                                    setupUrl = setupUrl,
-                                    fallbackUrls = companionState.fallbackUrls,
-                                    pin = companionState.pin,
-                                    isMobile = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(20.dp)
-                            ) {
-                                QrCodeView(content = setupUrl, modifier = Modifier.size(160.dp))
-                                CompanionConnectionDetails(
-                                    setupUrl = setupUrl,
-                                    fallbackUrls = companionState.fallbackUrls,
-                                    pin = companionState.pin,
-                                    isMobile = false,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            QrCodeView(content = setupUrl, modifier = Modifier.size(160.dp))
+                            CompanionConnectionDetails(
+                                setupUrl = setupUrl,
+                                fallbackUrls = companionState.fallbackUrls,
+                                pin = companionState.pin,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -2282,12 +2090,12 @@ fun SettingsScreen() {
                     Text("Native Video Engine (Media3 ExoPlayer)", color = CineTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
 
-                EngineSpecRow("Player Engine", "AndroidX Media3 ExoPlayer (HLS / DASH / MKV / MP4 / WebM)", isMobile)
-                EngineSpecRow("Controls", "Touch Tap/Drag & D-Pad ±10s Seek · 0.75x–2x Speed", isMobile)
-                EngineSpecRow("Home Integration", "Android TV Watch Next Row (Continue Watching)", isMobile)
-                EngineSpecRow("Tracks & Subtitles", "Embedded Audio/Subs + Stremio Addon SRT/VTT/ASS", isMobile)
-                EngineSpecRow("Media Session", "AndroidX Media3 MediaSession + Keep-Screen-On", isMobile)
-                EngineSpecRow("Offline Cache", "Media3 DownloadManager + SimpleCache", isMobile)
+                EngineSpecRow("Player Engine", "AndroidX Media3 ExoPlayer (HLS / DASH / MKV / MP4 / WebM)")
+                EngineSpecRow("Controls", "D-Pad ±10s Seek · 0.75x–2x Speed")
+                EngineSpecRow("Home Integration", "Android TV Watch Next Row (Continue Watching)")
+                EngineSpecRow("Tracks & Subtitles", "Embedded Audio/Subs + Stremio Addon SRT/VTT/ASS")
+                EngineSpecRow("Media Session", "AndroidX Media3 MediaSession + Keep-Screen-On")
+                EngineSpecRow("Offline Cache", "Media3 DownloadManager + SimpleCache")
             }
         }
 
@@ -2318,9 +2126,8 @@ fun SettingsScreen() {
                 )
             }
         }
-        }
-                }
             }
+        }
         }
 
         if (showLicencesDialog) {
@@ -2335,8 +2142,8 @@ private enum class SettingsCategory(
     val icon: ImageVector
 ) {
     APPEARANCE(
-        title = "Appearance & Layout",
-        description = "Choose Mobile Touch or Android TV mode, startup prompt, and trailer previews.",
+        title = "Appearance & Previews",
+        description = "Configure Android TV trailer preview autoplay behavior.",
         icon = Icons.Default.Tv
     ),
     PLAYBACK(
@@ -2456,7 +2263,6 @@ private fun CompanionConnectionDetails(
     setupUrl: String,
     fallbackUrls: List<String>,
     pin: String,
-    isMobile: Boolean,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -2467,7 +2273,7 @@ private fun CompanionConnectionDetails(
         Text(
             text = setupUrl,
             color = Color.White,
-            fontSize = if (isMobile) 17.sp else 22.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             maxLines = 2,
@@ -2486,7 +2292,7 @@ private fun CompanionConnectionDetails(
         Text(
             text = pin,
             color = CineAccentRed,
-            fontSize = if (isMobile) 24.sp else 30.sp,
+            fontSize = 30.sp,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = FontFamily.Monospace,
             letterSpacing = 6.sp
@@ -2528,7 +2334,7 @@ private fun QrCodeView(content: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EngineSpecRow(title: String, value: String, isMobile: Boolean = false) {
+private fun EngineSpecRow(title: String, value: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -2536,25 +2342,25 @@ private fun EngineSpecRow(title: String, value: String, isMobile: Boolean = fals
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(CineSurface.copy(alpha = 0.5f))
-            .defaultMinSize(minHeight = if (isMobile) 48.dp else 52.dp)
+            .defaultMinSize(minHeight = 52.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Text(
             text = title,
             color = CineTextSecondary,
-            fontSize = if (isMobile) 14.sp else 15.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier
-                .weight(if (isMobile) 0.38f else 0.32f)
+                .weight(0.32f)
                 .wrapContentHeight()
         )
         Text(
             text = value,
             color = CineTextPrimary,
-            fontSize = if (isMobile) 14.sp else 15.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
-                .weight(if (isMobile) 0.62f else 0.68f)
+                .weight(0.68f)
                 .wrapContentHeight()
         )
     }

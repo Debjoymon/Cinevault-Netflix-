@@ -1,8 +1,20 @@
 package com.cinevault.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,12 +28,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -50,12 +64,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import coil.imageLoader
+import coil.request.ImageRequest
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.MediaType
@@ -73,7 +94,6 @@ import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.player.ExoPlayerScreen
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -81,7 +101,6 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -137,6 +156,7 @@ fun WatchScreen(
         )
     }
     var autoLaunchedSession by remember(target.id) { mutableStateOf(false) }
+    var didCompleteInitialReveal by remember(target.id) { mutableStateOf(false) }
     var palette by remember(target.id) { mutableStateOf<PosterGradientPalette?>(null) }
     var drawerSeason by remember(target.id) { mutableIntStateOf(target.season ?: 1) }
     var drawerEpisodes by remember(target.id) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
@@ -296,241 +316,258 @@ fun WatchScreen(
                 showPlayer = true
             } else {
                 isAutoSelectingFirstSource = false
+                didCompleteInitialReveal = true
                 if (streams.any { it.isDirectInAppPlayable }) {
                     playbackError = "All available sources were excluded by your Source Filtering settings. Tap \"Show All\" below to view them."
                 }
             }
         } else {
             isAutoSelectingFirstSource = false
-        }
-    }
-
-    if (showPlayer && activeStream != null) {
-        val stream = activeStream!!
-        val seasonNumsForPlayer = remember(loadedSeasons, selectedSeason) {
-            loadedSeasons.map { it.seasonNumber }.filter { it > 0 }.distinct().sorted()
-                .ifEmpty { (1..maxOf(1, selectedSeason)).toList() }
-        }
-        ExoPlayerScreen(
-            streamUrl = stream.url,
-            title = target.title,
-            subtitle = playerSubtitleLabel,
-            resumeTimeSeconds = resumeSecondsForPlayer,
-            nextEpisodeLabel = nextEpisodeCandidate?.third,
-            nextEpisodeStillUrl = nextEpisodeItem?.stillURL,
-            nextEpisodeOverview = nextEpisodeItem?.overview?.takeIf { it.isNotBlank() },
-            externalSubtitles = subtitles,
-            isSeries = target.mediaType == MediaType.TV,
-            seasonNumbers = seasonNumsForPlayer,
-            currentSeason = selectedSeason,
-            currentEpisode = selectedEpisode,
-            drawerSeason = drawerSeason,
-            drawerEpisodes = if (drawerSeason == selectedSeason && drawerEpisodes.isEmpty()) episodes else drawerEpisodes,
-            isLoadingDrawerEpisodes = isLoadingDrawerEpisodes,
-            switchingEpisodeLabel = switchingEpisodeLabel,
-            onSelectDrawerSeason = { s ->
-                drawerSeason = s
-                drawerLoadJob?.cancel()
-                if (s == selectedSeason && episodes.isNotEmpty()) {
-                    drawerEpisodes = episodes
-                    isLoadingDrawerEpisodes = false
-                } else {
-                    isLoadingDrawerEpisodes = true
-                    drawerLoadJob = scope.launch {
-                        val fetched = try {
-                            tmdb.fetchSeasonEpisodes(target.tmdbId, s)
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
-                        if (drawerSeason == s) {
-                            drawerEpisodes = fetched
-                            isLoadingDrawerEpisodes = false
-                        }
-                    }
-                }
-            },
-            onSelectEpisode = { ep ->
-                val epLabel = "S%02dE%02d".format(java.util.Locale.US, ep.seasonNumber, ep.episodeNumber)
-                switchingEpisodeLabel = "Loading $epLabel…"
-                scope.launch {
-                    val seasonChanged = ep.seasonNumber != selectedSeason
-                    val cachedDrawerEps = if (drawerSeason == ep.seasonNumber && drawerEpisodes.isNotEmpty()) {
-                        drawerEpisodes
-                    } else {
-                        null
-                    }
-                    selectedSeason = ep.seasonNumber
-                    selectedEpisode = ep.episodeNumber
-                    selectedResolution = "All"
-                    selectedLanguage = "All"
-                    val saved = store.savedProgress(
-                        tmdbId = target.tmdbId,
-                        mediaType = target.mediaType,
-                        season = ep.seasonNumber,
-                        episode = ep.episodeNumber
-                    )
-                    resumeSecondsForPlayer = saved?.positionSeconds
-                    if (seasonChanged) {
-                        episodes = cachedDrawerEps ?: runCatching {
-                            tmdb.fetchSeasonEpisodes(target.tmdbId, ep.seasonNumber)
-                        }.getOrDefault(emptyList())
-                    }
-                    val freshPlayable = fetchAddonStreams(imdbId)
-                    val nextParsed = freshPlayable.firstOrNull()
-                    switchingEpisodeLabel = null
-                    if (nextParsed?.url != null) {
-                        activeStream = StreamItem(
-                            title = target.title,
-                            providerName = nextParsed.addonName,
-                            url = nextParsed.url,
-                            quality = nextParsed.resolution ?: "Auto",
-                            isHLS = nextParsed.isHLS
-                        )
-                        showPlayer = true
-                    } else {
-                        playbackError = "No direct stream returned for $epLabel · ${ep.name}. Select a stream below."
-                        showPlayer = false
-                    }
-                }
-            },
-            onSaveProgress = { pos, dur ->
-                val snapshot = target.copy(
-                    imdbId = imdbId ?: target.imdbId,
-                    season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                    episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-                    episodeTitle = currentEpisodeName
-                )
-                store.savePlaybackProgress(
-                    target = snapshot,
-                    streamURL = stream.url,
-                    streamTitle = stream.providerName,
-                    positionSeconds = pos,
-                    durationSeconds = dur
-                )
-            },
-            onPlayNextEpisode = nextEpisodeCandidate?.let { next ->
-                {
-                    scope.launch {
-                        val seasonChanged = next.first != selectedSeason
-                        selectedSeason = next.first
-                        selectedEpisode = next.second
-                        selectedResolution = "All"
-                        selectedLanguage = "All"
-                        resumeSecondsForPlayer = null
-                        if (seasonChanged && target.tmdbId > 0) {
-                            episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, next.first) }.getOrDefault(emptyList())
-                        }
-                        val freshPlayable = fetchAddonStreams(imdbId)
-                        val nextParsed = freshPlayable.firstOrNull()
-                        if (nextParsed?.url != null) {
-                            activeStream = StreamItem(
-                                title = target.title,
-                                providerName = nextParsed.addonName,
-                                url = nextParsed.url,
-                                quality = nextParsed.resolution ?: "Auto",
-                                isHLS = nextParsed.isHLS
-                            )
-                            showPlayer = true
-                        } else {
-                            playbackError = "No direct stream returned for ${next.third}. Select a stream below."
-                            showPlayer = false
-                        }
-                    }
-                }
-            },
-            onCloseWithError = { err ->
-                if (!err.isNullOrBlank()) {
-                    playbackError = err
-                    autoLaunchedSession = false
-                    switchingEpisodeLabel = null
-                    showPlayer = false
-                } else if (autoLaunchedSession) {
-                    switchingEpisodeLabel = null
-                    showPlayer = false
-                    onBack()
-                } else {
-                    switchingEpisodeLabel = null
-                    showPlayer = false
-                }
-            },
-            availableSources = playableStreams,
-            isLoadingSources = isLoadingStreams,
-            onSelectSource = { selected, currentPosSec ->
-                val newUrl = selected.url ?: return@ExoPlayerScreen
-                if (newUrl != stream.url) {
-                    playbackError = null
-                    resumeSecondsForPlayer = currentPosSec.takeIf { it > 0.0 } ?: resumeSecondsForPlayer
-                    activeStream = StreamItem(
-                        title = target.title,
-                        providerName = selected.addonName,
-                        url = newUrl,
-                        quality = selected.resolution ?: "Auto",
-                        isHLS = selected.isHLS
-                    )
-                    showPlayer = true
-                }
-            },
-            isLoadingExternalSubtitlesList = isLoadingStreams || isRefreshingSubtitles,
-            onRefreshExternalSubtitles = {
-                if (isRefreshingSubtitles) return@ExoPlayerScreen
-                isRefreshingSubtitles = true
-                scope.launch {
-                    try {
-                        var idToUse = imdbId?.takeIf { it.isNotBlank() }
-                        if (idToUse == null && target.tmdbId > 0) {
-                            idToUse = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
-                            if (!idToUse.isNullOrBlank()) imdbId = idToUse
-                        }
-                        if (!idToUse.isNullOrBlank()) {
-                            subtitles = AddonService.fetchSubtitles(
-                                mediaType = target.mediaType,
-                                imdbId = idToUse,
-                                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-                                addons = addons
-                            )
-                        }
-                    } finally {
-                        isRefreshingSubtitles = false
-                    }
-                }
+            if (!showPlayer) {
+                didCompleteInitialReveal = true
             }
-        )
-        return
+        }
     }
 
-    if (isAutoSelectingFirstSource) {
+    val isPlayerMounted = showPlayer && activeStream != null
+    val showNetflixLaunchCurtain = !didCompleteInitialReveal && (isAutoSelectingFirstSource || isPlayerMounted)
+    val bgPrimary = palette?.primaryColor ?: CineObsidian
+
+    BackHandler(enabled = showNetflixLaunchCurtain) {
+        didAutoLaunchInitial = true
+        isAutoSelectingFirstSource = false
+        didCompleteInitialReveal = true
+        showPlayer = false
+        onBack()
+    }
+
+    if (isPlayerMounted || showNetflixLaunchCurtain) {
         Box(
-            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .background(CineObsidian)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            if (isPlayerMounted) {
+                val stream = activeStream!!
+                val seasonNumsForPlayer = remember(loadedSeasons, selectedSeason) {
+                    loadedSeasons.map { it.seasonNumber }.filter { it > 0 }.distinct().sorted()
+                        .ifEmpty { (1..maxOf(1, selectedSeason)).toList() }
+                }
+                ExoPlayerScreen(
+                    streamUrl = stream.url,
+                    title = target.title,
+                    subtitle = playerSubtitleLabel,
+                    resumeTimeSeconds = resumeSecondsForPlayer,
+                    nextEpisodeLabel = nextEpisodeCandidate?.third,
+                    nextEpisodeStillUrl = nextEpisodeItem?.stillURL,
+                    nextEpisodeOverview = nextEpisodeItem?.overview?.takeIf { it.isNotBlank() },
+                    externalSubtitles = subtitles,
+                    isSeries = target.mediaType == MediaType.TV,
+                    seasonNumbers = seasonNumsForPlayer,
+                    currentSeason = selectedSeason,
+                    currentEpisode = selectedEpisode,
+                    drawerSeason = drawerSeason,
+                    drawerEpisodes = if (drawerSeason == selectedSeason && drawerEpisodes.isEmpty()) episodes else drawerEpisodes,
+                    isLoadingDrawerEpisodes = isLoadingDrawerEpisodes,
+                    switchingEpisodeLabel = switchingEpisodeLabel,
+                    onSelectDrawerSeason = { s ->
+                        drawerSeason = s
+                        drawerLoadJob?.cancel()
+                        if (s == selectedSeason && episodes.isNotEmpty()) {
+                            drawerEpisodes = episodes
+                            isLoadingDrawerEpisodes = false
+                        } else {
+                            isLoadingDrawerEpisodes = true
+                            drawerLoadJob = scope.launch {
+                                val fetched = try {
+                                    tmdb.fetchSeasonEpisodes(target.tmdbId, s)
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                                if (drawerSeason == s) {
+                                    drawerEpisodes = fetched
+                                    isLoadingDrawerEpisodes = false
+                                }
+                            }
+                        }
+                    },
+                    onSelectEpisode = { ep ->
+                        val epLabel = "S%02dE%02d".format(java.util.Locale.US, ep.seasonNumber, ep.episodeNumber)
+                        switchingEpisodeLabel = "Loading $epLabel…"
+                        scope.launch {
+                            val seasonChanged = ep.seasonNumber != selectedSeason
+                            val cachedDrawerEps = if (drawerSeason == ep.seasonNumber && drawerEpisodes.isNotEmpty()) {
+                                drawerEpisodes
+                            } else {
+                                null
+                            }
+                            selectedSeason = ep.seasonNumber
+                            selectedEpisode = ep.episodeNumber
+                            selectedResolution = "All"
+                            selectedLanguage = "All"
+                            val saved = store.savedProgress(
+                                tmdbId = target.tmdbId,
+                                mediaType = target.mediaType,
+                                season = ep.seasonNumber,
+                                episode = ep.episodeNumber
+                            )
+                            resumeSecondsForPlayer = saved?.positionSeconds
+                            if (seasonChanged) {
+                                episodes = cachedDrawerEps ?: runCatching {
+                                    tmdb.fetchSeasonEpisodes(target.tmdbId, ep.seasonNumber)
+                                }.getOrDefault(emptyList())
+                            }
+                            val freshPlayable = fetchAddonStreams(imdbId)
+                            val nextParsed = freshPlayable.firstOrNull()
+                            switchingEpisodeLabel = null
+                            if (nextParsed?.url != null) {
+                                activeStream = StreamItem(
+                                    title = target.title,
+                                    providerName = nextParsed.addonName,
+                                    url = nextParsed.url,
+                                    quality = nextParsed.resolution ?: "Auto",
+                                    isHLS = nextParsed.isHLS
+                                )
+                                showPlayer = true
+                            } else {
+                                playbackError = "No direct stream returned for $epLabel · ${ep.name}. Select a stream below."
+                                didCompleteInitialReveal = true
+                                showPlayer = false
+                            }
+                        }
+                    },
+                    onSaveProgress = { pos, dur ->
+                        val snapshot = target.copy(
+                            imdbId = imdbId ?: target.imdbId,
+                            season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                            episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                            episodeTitle = currentEpisodeName
+                        )
+                        store.savePlaybackProgress(
+                            target = snapshot,
+                            streamURL = stream.url,
+                            streamTitle = stream.providerName,
+                            positionSeconds = pos,
+                            durationSeconds = dur
+                        )
+                    },
+                    onPlayNextEpisode = nextEpisodeCandidate?.let { next ->
+                        {
+                            scope.launch {
+                                val seasonChanged = next.first != selectedSeason
+                                selectedSeason = next.first
+                                selectedEpisode = next.second
+                                selectedResolution = "All"
+                                selectedLanguage = "All"
+                                resumeSecondsForPlayer = null
+                                if (seasonChanged && target.tmdbId > 0) {
+                                    episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, next.first) }.getOrDefault(emptyList())
+                                }
+                                val freshPlayable = fetchAddonStreams(imdbId)
+                                val nextParsed = freshPlayable.firstOrNull()
+                                if (nextParsed?.url != null) {
+                                    activeStream = StreamItem(
+                                        title = target.title,
+                                        providerName = nextParsed.addonName,
+                                        url = nextParsed.url,
+                                        quality = nextParsed.resolution ?: "Auto",
+                                        isHLS = nextParsed.isHLS
+                                    )
+                                    showPlayer = true
+                                } else {
+                                    playbackError = "No direct stream returned for ${next.third}. Select a stream below."
+                                    didCompleteInitialReveal = true
+                                    showPlayer = false
+                                }
+                            }
+                        }
+                    },
+                    onCloseWithError = { err ->
+                        didCompleteInitialReveal = true
+                        if (!err.isNullOrBlank()) {
+                            playbackError = err
+                            autoLaunchedSession = false
+                            switchingEpisodeLabel = null
+                            showPlayer = false
+                        } else if (autoLaunchedSession) {
+                            switchingEpisodeLabel = null
+                            showPlayer = false
+                            onBack()
+                        } else {
+                            switchingEpisodeLabel = null
+                            showPlayer = false
+                        }
+                    },
+                    availableSources = playableStreams,
+                    isLoadingSources = isLoadingStreams,
+                    onSelectSource = { selected, currentPosSec ->
+                        val newUrl = selected.url ?: return@ExoPlayerScreen
+                        if (newUrl != stream.url) {
+                            playbackError = null
+                            resumeSecondsForPlayer = currentPosSec.takeIf { it > 0.0 } ?: resumeSecondsForPlayer
+                            activeStream = StreamItem(
+                                title = target.title,
+                                providerName = selected.addonName,
+                                url = newUrl,
+                                quality = selected.resolution ?: "Auto",
+                                isHLS = selected.isHLS
+                            )
+                            showPlayer = true
+                        }
+                    },
+                    isLoadingExternalSubtitlesList = isLoadingStreams || isRefreshingSubtitles,
+                    onRefreshExternalSubtitles = {
+                        if (isRefreshingSubtitles) return@ExoPlayerScreen
+                        isRefreshingSubtitles = true
+                        scope.launch {
+                            try {
+                                var idToUse = imdbId?.takeIf { it.isNotBlank() }
+                                if (idToUse == null && target.tmdbId > 0) {
+                                    idToUse = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
+                                    if (!idToUse.isNullOrBlank()) imdbId = idToUse
+                                }
+                                if (!idToUse.isNullOrBlank()) {
+                                    subtitles = AddonService.fetchSubtitles(
+                                        mediaType = target.mediaType,
+                                        imdbId = idToUse,
+                                        season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                                        episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                                        addons = addons
+                                    )
+                                }
+                            } finally {
+                                isRefreshingSubtitles = false
+                            }
+                        }
+                    },
+                    initialShowControls = !autoLaunchedSession,
+                    onFirstFrameRendered = {
+                        didCompleteInitialReveal = true
+                    }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showNetflixLaunchCurtain,
+                enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(420, easing = FastOutSlowInEasing)) +
+                    scaleOut(targetScale = 1.06f, animationSpec = tween(420, easing = FastOutSlowInEasing)),
+                modifier = Modifier.fillMaxSize()
             ) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(40.dp))
-                Text(
-                    text = "Finding best source…",
-                    color = CineTextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = target.title,
-                    color = CineTextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                CineTVButton(
-                    text = "Show Sources",
-                    onClick = {
+                NetflixLaunchOverlay(
+                    title = target.title,
+                    subtitle = playerSubtitleLabel,
+                    backdropUrl = target.backdropURL
+                        ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                    accentColor = bgPrimary,
+                    onShowSources = {
                         didAutoLaunchInitial = true
                         isAutoSelectingFirstSource = false
+                        didCompleteInitialReveal = true
+                        autoLaunchedSession = false
+                        showPlayer = false
                     }
                 )
             }
@@ -538,10 +575,8 @@ fun WatchScreen(
         return
     }
 
-    val bgPrimary = palette?.primaryColor ?: CineObsidian
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 42.dp
-    val vPad = if (isMobile) 18.dp else 28.dp
+    val hPad = 42.dp
+    val vPad = 28.dp
 
     Box(
         modifier = Modifier
@@ -551,33 +586,33 @@ fun WatchScreen(
             .padding(horizontal = hPad, vertical = vPad)
     ) {
         LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             contentPadding = PaddingValues(bottom = 32.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "header") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     CineTVIconButton(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        size = if (isMobile) 40.dp else 46.dp,
+                        size = 46.dp,
                         onClick = onBack
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = target.title,
                             color = CineTextPrimary,
-                            fontSize = if (isMobile) 20.sp else 26.sp,
+                            fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         playerSubtitleLabel?.let {
-                            Text(it, color = CineAccentRed, fontSize = if (isMobile) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(it, color = CineAccentRed, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -629,7 +664,7 @@ fun WatchScreen(
                             Text(
                                 text = "Season $selectedSeason · Episode $selectedEpisode",
                                 color = CineTextPrimary,
-                                fontSize = if (isMobile) 16.sp else 17.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
@@ -887,6 +922,7 @@ fun WatchScreen(
                                         quality = stream.resolution ?: "Auto",
                                         isHLS = stream.isHLS
                                     )
+                                    didCompleteInitialReveal = false
                                     showPlayer = true
                                 },
                                 shape = streamShape,
@@ -903,10 +939,10 @@ fun WatchScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(if (isMobile) 10.dp else 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(if (isMobile) 14.dp else 18.dp)
+                                        .padding(18.dp)
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
                                         FlowRow(
@@ -941,7 +977,7 @@ fun WatchScreen(
                                             Text(
                                                 text = stream.title,
                                                 color = CineTextPrimary,
-                                                fontSize = if (isMobile) 14.sp else 15.sp,
+                                                fontSize = 15.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -970,7 +1006,7 @@ fun WatchScreen(
                                         imageVector = Icons.Default.PlayCircle,
                                         contentDescription = "Play in ExoPlayer",
                                         tint = if (streamFocused) Color.White else CineAccentRed,
-                                        modifier = Modifier.size(if (isMobile) 30.dp else 34.dp)
+                                        modifier = Modifier.size(34.dp)
                                     )
                                 }
                             }
@@ -980,7 +1016,7 @@ fun WatchScreen(
                                 icon = if (existingDl?.state == OfflineDownloadState.COMPLETED) Icons.Default.CheckCircle else Icons.Default.Download,
                                 contentDescription = "Save Offline",
                                 isActive = existingDl?.state == OfflineDownloadState.COMPLETED,
-                                size = if (isMobile) 44.dp else 54.dp,
+                                size = 54.dp,
                                 onClick = {
                                     if (existingDl == null || existingDl.state == OfflineDownloadState.FAILED) {
                                         downloadManager.startDownload(
@@ -998,6 +1034,190 @@ fun WatchScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetflixLaunchOverlay(
+    title: String,
+    subtitle: String?,
+    backdropUrl: String?,
+    accentColor: Color,
+    onShowSources: () -> Unit
+) {
+    val context = LocalContext.current
+    val infiniteTransition = rememberInfiniteTransition(label = "netflixLaunch")
+    val backdropScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 12_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "launchBackdropScale"
+    )
+    val spinnerRotation by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "launchSpinnerRotation"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        if (!backdropUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(backdropUrl)
+                    .crossfade(280)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = backdropScale
+                        scaleY = backdropScale
+                        alpha = 0.62f
+                    }
+            )
+        }
+
+        // Rich cinematic vignette blending dominant artwork color into deep obsidian
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.16f),
+                            Color.Black.copy(alpha = 0.62f),
+                            Color.Black.copy(alpha = 0.92f)
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Black.copy(alpha = 0.65f),
+                            0.42f to Color.Transparent,
+                            0.78f to Color.Black.copy(alpha = 0.78f),
+                            1.0f to Color.Black.copy(alpha = 0.95f)
+                        )
+                    )
+                )
+        )
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 64.dp)
+        ) {
+            // Sleek Netflix-style crimson rotating arc
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(68.dp)
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = spinnerRotation }
+                ) {
+                    val strokePx = 4.5.dp.toPx()
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.14f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = strokePx)
+                    )
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.55f to CineAccentRed.copy(alpha = 0.35f),
+                                1.0f to CineAccentRed
+                            )
+                        ),
+                        startAngle = 0f,
+                        sweepAngle = 290f,
+                        useCenter = false,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 36.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = sub,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.4.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Quiet frosted secondary action tucked at the bottom so the cinema artwork dominates
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 44.dp)
+        ) {
+            var sourceBtnFocused by remember { mutableStateOf(false) }
+            CineInteractiveSurface(
+                onClick = onShowSources,
+                shape = CircleShape,
+                containerColor = Color.White.copy(alpha = 0.10f),
+                focusedContainerColor = Color.White.copy(alpha = 0.22f),
+                borderWidth = if (sourceBtnFocused) 1.5.dp else 1.dp,
+                borderColor = if (sourceBtnFocused) Color.White else Color.White.copy(alpha = 0.22f),
+                glowColor = Color.Transparent,
+                focusedScale = 1.05f,
+                focusedElevation = 0.dp,
+                restingElevation = 0.dp,
+                isPill = true,
+                onFocusStateChange = { sourceBtnFocused = it }
+            ) {
+                Text(
+                    text = "Choose Source",
+                    color = Color.White.copy(alpha = if (sourceBtnFocused) 1f else 0.80f),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp)
+                )
             }
         }
     }

@@ -132,7 +132,6 @@ import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.PosterFallbackBox
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -140,7 +139,6 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.cinevault.tv.util.PerfLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -171,8 +169,6 @@ fun DetailScreen(
     onOpenWatch: (WatchTarget) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenPerson: (Int) -> Unit = {},
     sharedTrailerPlayerHolder: TrailerPreviewPlayerHolder? = null,
-    isOverlayPanel: Boolean = false,
-    showCloseButton: Boolean = false,
     isRouteActive: Boolean = true
 ) {
     val context = LocalContext.current
@@ -270,7 +266,7 @@ fun DetailScreen(
     val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
     val activeSharedCardKey = LocalActiveSharedCardKey.current
 
-    val sharedPosterModifier = if (!isOverlayPanel && sharedTransitionScope != null && animatedVisibilityScope != null) {
+    val sharedPosterModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
             Modifier.sharedElement(
                 rememberSharedContentState(key = "poster-${item.id}"),
@@ -567,21 +563,10 @@ fun DetailScreen(
             .fillMaxSize()
             .background(CineObsidian)
     ) {
-        val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-        val isCompactPhone = !isOverlayPanel && maxWidth < 600.dp
-        val isTwoColumn = maxWidth >= 600.dp
-        val hPad = when {
-            isCompactPhone -> 16.dp
-            isOverlayPanel -> 36.dp
-            isMobile -> 28.dp
-            else -> 48.dp
-        }
-        val vPad = when {
-            isCompactPhone -> 16.dp
-            isOverlayPanel -> 18.dp
-            isMobile -> 20.dp
-            else -> 27.dp
-        }
+        val isCompactPhone = false
+        val isTwoColumn = true
+        val hPad = 48.dp
+        val vPad = 27.dp
         val heroHeight = (maxHeight * 0.46f).coerceIn(220.dp, 440.dp)
         val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
 
@@ -802,37 +787,6 @@ fun DetailScreen(
                                 )
                             )
                     )
-
-                    // Close (X) button for mouse and touch (never takes TV D-pad focus)
-                    if (showCloseButton) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = vPad, end = hPad)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(CineObsidian.copy(alpha = 0.74f), CircleShape)
-                                .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
-                                .focusProperties { canFocus = false }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = ripple(color = Color.White.copy(alpha = 0.3f)),
-                                    role = Role.Button,
-                                    onClick = {
-                                        playerHolder.stopAndDetach(detailCardKey)
-                                        onBack()
-                                    }
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
 
                     // Bottom title logo/text and primary action bar
                     Column(

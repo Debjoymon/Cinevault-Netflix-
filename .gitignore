@@ -9,4 +9,8 @@ local.properties
 *.jks
 .ffmpeg-build/
 android/app/libs/lib-decoder-ffmpeg-release.aar
+.aistudio/
+public/
+preview.mjs
+metadata.json
 

@@ -76,7 +76,6 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -84,7 +83,6 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -258,8 +256,7 @@ fun BrowseScreen(
         selectedHubId = null
     }
 
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 48.dp
+    val hPad = 48.dp
     val summaryText = remember(selectedType, selectedSort, selectedLangLabel, selectedHub) {
         buildList {
             when (selectedType) {
@@ -281,21 +278,21 @@ fun BrowseScreen(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Adaptive(minSize = if (isMobile) 108.dp else 144.dp),
+        columns = GridCells.Adaptive(minSize = 144.dp),
         contentPadding = PaddingValues(
             start = hPad,
             end = hPad,
-            top = if (isMobile) 18.dp else 12.dp,
-            bottom = if (isMobile) 24.dp else 36.dp
+            top = 12.dp,
+            bottom = 36.dp
         ),
-        horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
     ) {
         item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(if (isMobile) 10.dp else 14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -310,12 +307,12 @@ fun BrowseScreen(
                                 imageVector = Icons.Default.Explore,
                                 contentDescription = null,
                                 tint = CineAccentRed,
-                                modifier = Modifier.size(if (isMobile) 20.dp else 24.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                             Text(
                                 text = "Browse by Language & Mood",
                                 color = CineTextPrimary,
-                                fontSize = if (isMobile) 20.sp else 26.sp,
+                                fontSize = 26.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -325,7 +322,7 @@ fun BrowseScreen(
                         Text(
                             text = summaryText,
                             color = CineTextSecondary,
-                            fontSize = if (isMobile) 12.sp else 13.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -427,7 +424,7 @@ fun BrowseScreen(
                             MoodGenreHubCard(
                                 hub = hub,
                                 isSelected = selectedHubId == hub.id,
-                                compact = isMobile,
+                                compact = false,
                                 onClick = {
                                     selectedHubId = if (selectedHubId == hub.id) null else hub.id
                                 }
@@ -441,7 +438,7 @@ fun BrowseScreen(
         when {
             isLoading -> {
                 items(
-                    count = if (isMobile) 9 else 12,
+                    count = 12,
                     key = { "browse_skeleton_$it" },
                     contentType = { "browse_skeleton" }
                 ) {

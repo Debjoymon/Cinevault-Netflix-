@@ -110,7 +110,6 @@ import androidx.compose.ui.zIndex
 import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -118,7 +117,6 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 
 @Composable
 fun shimmerBrush(): Brush {
@@ -584,13 +582,12 @@ fun SectionHeaderTV(
     onSeeAll: (() -> Unit)? = null,
     accentColor: Color = CineAccentRed
 ) {
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = if (isMobile) 16.dp else 42.dp)
+            .padding(horizontal = 42.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -721,8 +718,7 @@ fun MoviePosterCardTV(
     val cardShape = RoundedCornerShape(8.dp)
     val captionColor = if (isFocused) Color.White else CineTextPrimary
 
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val resolvedCardWidth = if (isMobile && cardWidth == 148.dp) 122.dp else cardWidth
+    val resolvedCardWidth = cardWidth
     val posterUrl = item.cardPosterURL
     val backdropUrl = item.cardBackdropURL
 
@@ -935,8 +931,7 @@ fun ContinueWatchingCardTV(
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(8.dp)
 
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val resolvedWidth = if (isMobile) 260.dp else 340.dp
+    val resolvedWidth = 340.dp
     val artUrl = item.cardBackdropURL ?: item.cardPosterURL
     val backdropUrl = item.cardBackdropURL
 
@@ -1027,36 +1022,6 @@ fun ContinueWatchingCardTV(
                             )
                         )
                 )
-
-                if (isMobile) {
-                    CineInteractiveSurface(
-                        onClick = onRemove,
-                        shape = CircleShape,
-                        containerColor = CineObsidian.copy(alpha = 0.78f),
-                        focusedContainerColor = CineSurface,
-                        borderWidth = 1.dp,
-                        borderColor = Color.White.copy(alpha = 0.22f),
-                        glowColor = accentColor,
-                        focusedScale = 1.05f,
-                        focusedElevation = 8.dp,
-                        restingElevation = 0.dp,
-                        isCircle = true,
-                        pulseGlow = false,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(28.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove from Continue Watching",
-                                tint = CineTextPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
 
                 Box(
                     modifier = Modifier

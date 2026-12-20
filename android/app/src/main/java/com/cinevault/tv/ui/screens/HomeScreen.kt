@@ -50,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -81,11 +82,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -124,6 +127,7 @@ import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
+import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
@@ -134,14 +138,12 @@ import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.Top10RankNumber
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.components.showcaseRowOffsetPx
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.cinevault.tv.util.PerfLogger
 import com.cinevault.tv.util.PosterColorExtractor
 import com.cinevault.tv.viewmodel.HomeCategory
@@ -166,6 +168,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
     onOpenMyList: () -> Unit = {},
+    onOpenBrowse: () -> Unit = {},
     onMoveToTopNav: () -> Boolean = { false },
     onHasRowsChanged: (Boolean) -> Unit = {},
     focusContentTrigger: Int = 0,
@@ -177,7 +180,6 @@ fun HomeScreen(
     val app = CineVaultApplication.instance
     val store = app.libraryStore
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
 
     LaunchedEffect(category) {
         homeViewModel.selectCategory(category)
@@ -270,7 +272,7 @@ fun HomeScreen(
             .background(CineObsidian)
     ) {
         when {
-            uiState.isLoading && uiState.feed == null -> HomeSkeletonTV(isMobile = isMobile)
+            uiState.isLoading && uiState.feed == null -> HomeSkeletonTV()
             uiState.errorMessage != null && uiState.feed == null -> HomeErrorTV(
                 message = uiState.errorMessage ?: "Unable to load feed",
                 isKeyMissing = uiState.isKeyMissing,
@@ -278,54 +280,30 @@ fun HomeScreen(
                 onRetry = { homeViewModel.loadFeed(forceRefresh = true) }
             )
             uiState.feed != null -> {
-                if (isMobile) {
-                    MobileHomeContent(
-                        category = uiState.category,
-                        rows = uiState.rows,
-                        progressByKey = uiState.progressByKey,
-                        store = store,
-                        trailerRepository = trailerRepository,
-                        onSelectCategory = onSelectCategory,
-                        onOpenSearch = onOpenSearch,
-                        onOpenSettings = onOpenSettings,
-                        onOpenMyList = onOpenMyList,
-                        onOpenDetail = ::openDetailFromHome,
-                        onPlayFeatured = { item, progress ->
-                            stopHomePreviews()
-                            onOpenWatch(item.toWatchTarget(progress))
-                        },
-                        onResumeContinueWatching = ::resumeContinueWatching,
-                        onRequestMoreRows = { homeViewModel.requestRemainingRows() },
-                        onRequestRemoveContinue = { item ->
-                            val key = "${item.resolvedMediaType.rawValue}:${item.id}"
-                            pendingRemoveContinue = uiState.progressByKey[key]
-                        }
-                    )
-                } else {
-                    TVShowcaseHomeContent(
-                        category = uiState.category,
-                        isCategorySynced = uiState.category == category,
-                        rows = uiState.rows,
-                        progressByKey = uiState.progressByKey,
-                        pendingFocusRestoreKey = pendingFocusRestoreKey,
-                        autoplayPreviews = autoplayPreviews,
-                        networkConnected = networkConnected,
-                        isRouteActive = isRouteActive,
-                        focusContentTrigger = focusContentTrigger,
-                        trailerRepository = trailerRepository,
-                        trailerPlayerHolder = trailerPlayerHolder,
-                        onClearPendingFocusRestore = { homeViewModel.clearPendingFocusRestore() },
-                        onStopHomePreviews = ::stopHomePreviews,
-                        onMoveToTopNav = onMoveToTopNav,
-                        onOpenDetail = ::openDetailFromHome,
-                        onResumeContinueWatching = ::resumeContinueWatching,
-                        onRequestMoreRows = { homeViewModel.requestRemainingRows() },
-                        onRequestRemoveContinue = { item ->
-                            val key = "${item.resolvedMediaType.rawValue}:${item.id}"
-                            pendingRemoveContinue = uiState.progressByKey[key]
-                        }
-                    )
-                }
+                TVShowcaseHomeContent(
+                    category = uiState.category,
+                    isCategorySynced = uiState.category == category,
+                    rows = uiState.rows,
+                    progressByKey = uiState.progressByKey,
+                    pendingFocusRestoreKey = pendingFocusRestoreKey,
+                    autoplayPreviews = autoplayPreviews,
+                    networkConnected = networkConnected,
+                    isRouteActive = isRouteActive,
+                    focusContentTrigger = focusContentTrigger,
+                    trailerRepository = trailerRepository,
+                    trailerPlayerHolder = trailerPlayerHolder,
+                    onClearPendingFocusRestore = { homeViewModel.clearPendingFocusRestore() },
+                    onStopHomePreviews = ::stopHomePreviews,
+                    onMoveToTopNav = onMoveToTopNav,
+                    onOpenBrowse = onOpenBrowse,
+                    onOpenDetail = ::openDetailFromHome,
+                    onResumeContinueWatching = ::resumeContinueWatching,
+                    onRequestMoreRows = { homeViewModel.requestRemainingRows() },
+                    onRequestRemoveContinue = { item ->
+                        val key = "${item.resolvedMediaType.rawValue}:${item.id}"
+                        pendingRemoveContinue = uiState.progressByKey[key]
+                    }
+                )
             }
         }
     }
@@ -381,6 +359,7 @@ private fun TVShowcaseHomeContent(
     onClearPendingFocusRestore: () -> Unit,
     onStopHomePreviews: () -> Unit,
     onMoveToTopNav: () -> Boolean,
+    onOpenBrowse: () -> Unit,
     onOpenDetail: (MediaItem, String) -> Unit,
     onResumeContinueWatching: (MediaItem, String) -> Unit,
     onRequestMoreRows: () -> Unit,
@@ -390,6 +369,7 @@ private fun TVShowcaseHomeContent(
     val app = CineVaultApplication.instance
     val scope = rememberCoroutineScope()
     val stageFocusRequester = remember { FocusRequester() }
+    val browsePillFocusRequester = remember { FocusRequester() }
 
     // Resolve any pending Back-from-Details position synchronously on frame 0 so the shared
     // element transition and resting showcase slot align immediately without a sweep.
@@ -714,7 +694,8 @@ private fun TVShowcaseHomeContent(
                             }
                             Key.DirectionUp -> {
                                 if (rIdx == 0) {
-                                    latestOnMoveToTopNav()
+                                    runCatching { browsePillFocusRequester.requestFocus(); true }
+                                        .getOrElse { latestOnMoveToTopNav() }
                                 } else {
                                     activeRowByCategory[latestCategory] = rIdx - 1
                                     true
@@ -808,668 +789,83 @@ private fun TVShowcaseHomeContent(
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun MobileHomeContent(
-    category: HomeCategory,
-    rows: List<HomeRow>,
-    progressByKey: Map<String, PlaybackProgressItem>,
-    store: LibraryStore,
-    trailerRepository: TrailerRepository,
-    onSelectCategory: (HomeCategory) -> Unit,
-    onOpenSearch: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenMyList: () -> Unit,
-    onOpenDetail: (MediaItem, String) -> Unit,
-    onPlayFeatured: (MediaItem, PlaybackProgressItem?) -> Unit,
-    onResumeContinueWatching: (MediaItem, String) -> Unit,
-    onRequestMoreRows: () -> Unit,
-    onRequestRemoveContinue: (MediaItem) -> Unit
-) {
-    val context = LocalContext.current
-    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    LaunchedEffect(category) {
-        listState.scrollToItem(0)
-    }
-    LaunchedEffect(listState.firstVisibleItemIndex) {
-        if (listState.firstVisibleItemIndex >= 2) {
-            onRequestMoreRows()
+        val browsePillAlpha by remember(vPosAnim) {
+            derivedStateOf { (1f - vPosAnim.value * 1.4f).coerceIn(0f, 1f) }
         }
-    }
-    val featuredRow = rows.firstOrNull { !it.isContinueWatching } ?: rows.firstOrNull()
-    val featuredItem = featuredRow?.items?.firstOrNull()
-
-    val isScrolled by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 70
-        }
-    }
-    val hidePillsOnScroll by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 220
-        }
-    }
-    val topBarBg by animateColorAsState(
-        targetValue = if (isScrolled || featuredItem == null) Color(0xEE080808) else Color.Transparent,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "mobileTopBarBg"
-    )
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(CineObsidian)) {
-        val heroHeight = (maxHeight * 0.62f).coerceIn(430.dp, 560.dp)
-
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(top = 0.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (featuredItem != null && featuredRow != null) {
-                item(key = "mobile_featured_${category.name}_${featuredItem.id}", contentType = "mobile_featured") {
-                    val featuredKey = "mobile_feat_${featuredItem.resolvedMediaType.rawValue}_${featuredItem.id}"
-                    val itemCacheKey = "${featuredItem.resolvedMediaType.rawValue}:${featuredItem.id}"
-                    var meta by remember(itemCacheKey) {
-                        mutableStateOf(trailerRepository.quickFallbackMetadata(featuredItem))
-                    }
-                    LaunchedEffect(itemCacheKey) {
-                        delay(120L)
-                        meta = trailerRepository.resolvePreviewMetadata(featuredItem, allowNetwork = true)
-                    }
-                    val inWatchlist by remember(store, itemCacheKey) {
-                        store.entries.map { it[itemCacheKey]?.isWatchlist == true }.distinctUntilChanged()
-                    }.collectAsState(initial = store.entries.value[itemCacheKey]?.isWatchlist == true)
-                    val savedProgress = progressByKey[itemCacheKey]
-
-                    val artUrl = featuredItem.resolvedPosterPath
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { "https://image.tmdb.org/t/p/w780$it" }
-                        ?: featuredItem.backdropURL
-                        ?: meta.backdropUrl
-                    val artRequest = remember(artUrl) {
-                        artUrl?.let {
-                            ImageRequest.Builder(context)
-                                .data(it)
-                                .size(780, 1170)
-                                .scale(Scale.FILL)
-                                .crossfade(true)
-                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .build()
-                        }
-                    }
-                    val logoRequest = remember(meta.logoUrl) {
-                        meta.logoUrl?.let {
-                            ImageRequest.Builder(context)
-                                .data(it)
-                                .size(520, 160)
-                                .scale(Scale.FIT)
-                                .crossfade(true)
-                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .build()
-                        }
-                    }
-
-                    val heroTags = remember(meta, featuredItem) {
-                        buildList {
-                            meta.genres.take(3).forEach { if (it.isNotBlank()) add(it) }
-                            if (isEmpty() && featuredItem.year.isNotEmpty()) add(featuredItem.year)
-                            meta.certification?.takeIf { it.isNotBlank() }?.let { cert ->
-                                if (size < 3) add(cert)
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(heroHeight)
-                            .background(CineCard)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onOpenDetail(featuredItem, featuredKey) }
-                            )
-                    ) {
-                        if (artRequest != null) {
-                            Image(
-                                painter = rememberAsyncImagePainter(model = artRequest),
-                                contentDescription = featuredItem.displayTitle,
-                                contentScale = ContentScale.Crop,
-                                alignment = Alignment.TopCenter,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            PosterFallbackBox(title = featuredItem.displayTitle)
-                        }
-
-                        // Top scrim so status bar & translucent navigation pills remain crisp
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .align(Alignment.TopCenter)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.Black.copy(alpha = 0.72f),
-                                            0.58f to Color.Black.copy(alpha = 0.34f),
-                                            1.0f to Color.Transparent
-                                        )
-                                    )
-                                )
-                        )
-
-                        // Bottom full-bleed fade melting seamlessly into CineObsidian
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.Transparent,
-                                            0.40f to Color.Transparent,
-                                            0.68f to Color.Black.copy(alpha = 0.62f),
-                                            0.86f to Color.Black.copy(alpha = 0.90f),
-                                            1.0f to CineObsidian
-                                        )
-                                    )
-                                )
-                        )
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 14.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.5.dp)
-                                        .height(13.dp)
-                                        .clip(RoundedCornerShape(1.dp))
-                                        .background(CineAccentRed)
-                                )
-                                Text(
-                                    text = if (featuredItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM",
-                                    color = Color.White.copy(alpha = 0.86f),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.4.sp,
-                                    maxLines = 1
-                                )
-                            }
-
-                            Box(
-                                contentAlignment = Alignment.BottomCenter,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 38.dp, max = 72.dp)
-                            ) {
-                                val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
-                                if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
-                                    Image(
-                                        painter = logoPainter,
-                                        contentDescription = featuredItem.displayTitle,
-                                        contentScale = ContentScale.Fit,
-                                        alignment = Alignment.BottomCenter,
-                                        modifier = Modifier
-                                            .widthIn(max = 260.dp)
-                                            .heightIn(max = 70.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        text = featuredItem.displayTitle,
-                                        color = Color.White,
-                                        fontSize = 26.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        textAlign = TextAlign.Center,
-                                        lineHeight = 30.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            if (heroTags.isNotEmpty()) {
-                                Text(
-                                    text = heroTags.joinToString("  •  "),
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp)
-                            ) {
-                                val btnShape = RoundedCornerShape(4.dp)
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(btnShape)
-                                        .background(Color.White)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClick = { onPlayFeatured(featuredItem, savedProgress) }
-                                        )
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.Black,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        Text(
-                                            text = if (savedProgress != null) "Resume" else "Play",
-                                            color = Color.Black,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(btnShape)
-                                        .background(Color(0xFF282828).copy(alpha = 0.88f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.16f), btnShape)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClick = { store.toggleWatchlist(featuredItem) }
-                                        )
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "My List",
-                                            color = Color.White,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                item(key = "mobile_top_spacer") {
-                    Spacer(modifier = Modifier.statusBarsPadding().height(96.dp))
-                }
-            }
-
-        items(items = rows, key = { it.id }, contentType = { "mobile_row" }) { row ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                ) {
-                    if (row.isRanked) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(CineAccentRed)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "TOP 10",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.5.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Text(
-                        text = row.title,
-                        color = CineTextPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.35).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (row.isRanked) 8.dp else 10.dp)
-                ) {
-                    itemsIndexed(
-                        items = row.items,
-                        key = { _, it -> showcaseCardKeyFor(row.id, it) },
-                        contentType = { _, _ -> if (row.isRanked) "mobile_ranked_poster" else "mobile_poster" }
-                    ) { index, item ->
-                        val cardKey = showcaseCardKeyFor(row.id, item)
-                        val progress = progressByKey["${item.resolvedMediaType.rawValue}:${item.id}"]
-                        val fraction = progress?.progressFraction?.toFloat()?.coerceIn(0f, 1f) ?: 0f
-                        val posterRequest = remember(item.cardPosterURL) {
-                            item.cardPosterURL?.let {
-                                ImageRequest.Builder(context)
-                                    .data(it)
-                                    .size(342, 513)
-                                    .scale(Scale.FILL)
-                                    .crossfade(true)
-                                    .memoryCachePolicy(CachePolicy.ENABLED)
-                                    .diskCachePolicy(CachePolicy.ENABLED)
-                                    .build()
-                            }
-                        }
-                        val posterContent: @Composable BoxScope.() -> Unit = {
-                            if (posterRequest != null) {
-                                val painter = rememberAsyncImagePainter(model = posterRequest)
-                                if (painter.state is AsyncImagePainter.State.Error) {
-                                    PosterFallbackBox(title = item.displayTitle)
-                                } else {
-                                    Image(
-                                        painter = painter,
-                                        contentDescription = item.displayTitle,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            } else {
-                                PosterFallbackBox(title = item.displayTitle)
-                            }
-                            if (fraction > 0.01f) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .background(Color.White.copy(alpha = 0.24f))
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(fraction.coerceAtLeast(0.04f))
-                                            .background(CineAccentRed)
-                                    )
-                                }
-                            }
-                        }
-                        if (row.isRanked) {
-                            Box(
-                                modifier = Modifier
-                                    .width(166.dp)
-                                    .height(180.dp)
-                                    .combinedClickable(
-                                        onClick = { onOpenDetail(item, cardKey) }
-                                    )
-                            ) {
-                                Top10RankNumber(
-                                    rank = index + 1,
-                                    isCompact = true,
-                                    outlineAlphaProvider = { 0.80f },
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .align(Alignment.BottomStart)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(114.dp)
-                                        .height(171.dp)
-                                        .align(Alignment.BottomEnd)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CineCard)
-                                ) {
-                                    posterContent()
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .width(120.dp)
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(CineCard)
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (row.isContinueWatching) onResumeContinueWatching(item, cardKey)
-                                            else onOpenDetail(item, cardKey)
-                                        },
-                                        onLongClick = if (row.isContinueWatching) {
-                                            { onRequestRemoveContinue(item) }
-                                        } else null
-                                    )
-                            ) {
-                                posterContent()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        // Floating sticky translucent Netflix header + category pills
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .background(topBarBg)
-                .statusBarsPadding()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        if (browsePillAlpha > 0.02f) {
+            var browseFocused by remember { mutableStateOf(false) }
+            CineInteractiveSurface(
+                onClick = {
+                    onStopHomePreviews()
+                    onOpenBrowse()
+                },
+                shape = RoundedCornerShape(50),
+                containerColor = Color.White.copy(alpha = 0.09f),
+                focusedContainerColor = Color.White,
+                borderWidth = 0.8.dp,
+                borderColor = Color.White.copy(alpha = 0.22f),
+                glowColor = Color.Transparent,
+                focusedScale = 1.06f,
+                focusedElevation = 0.dp,
+                restingElevation = 0.dp,
+                isPill = true,
+                onFocusStateChange = { browseFocused = it },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 74.dp, end = horizontalPadding)
+                    .graphicsLayer { alpha = browsePillAlpha }
+                    .focusRequester(browsePillFocusRequester)
+                    .focusProperties {
+                        down = stageFocusRequester
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionUp -> latestOnMoveToTopNav()
+                                Key.DirectionDown -> runCatching {
+                                    stageFocusRequester.requestFocus()
+                                    true
+                                }.getOrDefault(false)
+                                else -> false
+                            }
+                        } else {
+                            false
+                        }
+                    }
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = if (category != HomeCategory.HOME) {
-                        Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onSelectCategory(HomeCategory.HOME) }
-                        )
-                    } else {
-                        Modifier
-                    }
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .height(20.dp)
-                            .clip(RoundedCornerShape(1.5.dp))
-                            .background(CineAccentRed)
+                    Icon(
+                        imageVector = Icons.Default.Explore,
+                        contentDescription = null,
+                        tint = if (browseFocused) CineObsidian else Color.White.copy(alpha = 0.86f),
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (category == HomeCategory.HOME) "CINEVAULT" else category.label,
-                        color = Color.White,
-                        fontSize = if (category == HomeCategory.HOME) 17.sp else 20.sp,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = if (category == HomeCategory.HOME) 1.6.sp else (-0.2).sp,
+                        text = "Browse",
+                        color = if (browseFocused) CineObsidian else Color.White.copy(alpha = 0.86f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = onOpenSearch)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = onOpenSettings)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = !hidePillsOnScroll,
-                enter = fadeIn(tween(180)) + expandVertically(tween(200, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(180, easing = FastOutSlowInEasing))
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-                ) {
-                    if (category != HomeCategory.HOME) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.34f))
-                                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = { onSelectCategory(HomeCategory.HOME) }
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Reset category",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    if (category == HomeCategory.HOME || category == HomeCategory.SHOWS) {
-                        NetflixCategoryPill(
-                            label = HomeCategory.SHOWS.label,
-                            selected = category == HomeCategory.SHOWS,
-                            onClick = {
-                                onSelectCategory(
-                                    if (category == HomeCategory.SHOWS) HomeCategory.HOME else HomeCategory.SHOWS
-                                )
-                            }
-                        )
-                    }
-
-                    if (category == HomeCategory.HOME || category == HomeCategory.MOVIES) {
-                        NetflixCategoryPill(
-                            label = HomeCategory.MOVIES.label,
-                            selected = category == HomeCategory.MOVIES,
-                            onClick = {
-                                onSelectCategory(
-                                    if (category == HomeCategory.MOVIES) HomeCategory.HOME else HomeCategory.MOVIES
-                                )
-                            }
-                        )
-                    }
-
-                    NetflixCategoryPill(
-                        label = "My List",
-                        selected = false,
-                        onClick = onOpenMyList
-                    )
-                }
             }
         }
     }
 }
 
 @Composable
-private fun NetflixCategoryPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val pillShape = RoundedCornerShape(50)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .clip(pillShape)
-            .background(if (selected) Color.White else Color.Black.copy(alpha = 0.30f), pillShape)
-            .border(
-                width = 1.dp,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.42f),
-                shape = pillShape
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Tab,
-                onClick = onClick
-            )
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.Black else Color.White,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun HomeSkeletonTV(isMobile: Boolean) {
-    val hPad = if (isMobile) 16.dp else 48.dp
+private fun HomeSkeletonTV() {
+    val hPad = 48.dp
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = hPad, end = hPad, top = if (isMobile) 12.dp else 80.dp)
+            .padding(start = hPad, end = hPad, top = 80.dp)
     ) {
         Box(
             modifier = Modifier
@@ -1481,16 +877,16 @@ private fun HomeSkeletonTV(isMobile: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 modifier = Modifier
-                    .width(if (isMobile) 280.dp else 420.dp)
-                    .height(if (isMobile) 164.dp else 236.dp)
+                    .width(420.dp)
+                    .height(236.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(CineSurface)
             )
-            repeat(if (isMobile) 1 else 3) {
+            repeat(3) {
                 Box(
                     modifier = Modifier
-                        .width(if (isMobile) 110.dp else 154.dp)
-                        .height(if (isMobile) 164.dp else 236.dp)
+                        .width(154.dp)
+                        .height(236.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(CineCard)
                 )
@@ -1506,14 +902,14 @@ private fun HomeSkeletonTV(isMobile: Boolean) {
         )
         Box(
             modifier = Modifier
-                .width(if (isMobile) 260.dp else 440.dp)
+                .width(440.dp)
                 .height(14.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(CineCard)
         )
         Box(
             modifier = Modifier
-                .width(if (isMobile) 220.dp else 380.dp)
+                .width(380.dp)
                 .height(14.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(CineCard)
@@ -1527,10 +923,10 @@ private fun HomeSkeletonTV(isMobile: Boolean) {
                 .background(CineCard)
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            repeat(if (isMobile) 3 else 5) {
+            repeat(5) {
                 Box(
                     modifier = Modifier
-                        .width(if (isMobile) 110.dp else 154.dp)
+                        .width(154.dp)
                         .height(120.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(CineCard)
@@ -1548,12 +944,11 @@ private fun HomeErrorTV(
     onOpenSettings: () -> Unit,
     onRetry: () -> Unit
 ) {
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .padding(if (isMobile) 24.dp else 48.dp)
+            .padding(48.dp)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

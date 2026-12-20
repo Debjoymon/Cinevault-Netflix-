@@ -25,7 +25,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,13 +70,11 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -157,7 +154,6 @@ import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.tvFocusHighlight
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -165,7 +161,7 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -199,7 +195,9 @@ fun ExoPlayerScreen(
     nextEpisodeStillUrl: String? = null,
     nextEpisodeOverview: String? = null,
     isLoadingExternalSubtitlesList: Boolean = false,
-    onRefreshExternalSubtitles: (() -> Unit)? = null
+    onRefreshExternalSubtitles: (() -> Unit)? = null,
+    initialShowControls: Boolean = true,
+    onFirstFrameRendered: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
@@ -242,20 +240,17 @@ fun ExoPlayerScreen(
             initialPlaybackSpeed = pendingPlaybackSpeed,
             initialSelectedExternalSubtitle = pendingExternalSub,
             preferredSubtitleLanguages = subtitleSettings.preferredLanguages.value,
-            subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value
+            subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value,
+            initialShowControls = initialShowControls
         )
     }
 
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
     var showTrackPicker by remember { mutableStateOf(false) }
     var trackPickerInitialTab by remember { mutableIntStateOf(0) }
     var showEpisodePicker by remember { mutableStateOf(false) }
     var showSourcePicker by remember { mutableStateOf(false) }
     val canOpenEpisodePicker = isSeries && onSelectEpisode != null && (seasonNumbers.isNotEmpty() || drawerEpisodes.isNotEmpty())
     val canOpenSourcePicker = onSelectSource != null && (availableSources.isNotEmpty() || isLoadingSources)
-
-    var brightness by remember { mutableFloatStateOf(readInitialWindowBrightness(context)) }
-    var didAdjustBrightness by remember { mutableStateOf(false) }
 
     fun reloadWithAudioSettings(newMode: AudioDecoderMode, newPassthrough: Boolean) {
         if (newMode == engine.audioDecoderMode && newPassthrough == engine.audioPassthroughEnabled) {
@@ -272,7 +267,6 @@ fun ExoPlayerScreen(
         showTrackPicker = false
         reloadSeed += 1
     }
-    var isLandscapeLocked by remember { mutableStateOf(false) }
     var isRootFocused by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -281,26 +275,8 @@ fun ExoPlayerScreen(
     val episodesFocusRequester = remember { FocusRequester() }
     val sourcesFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(isMobile, isLandscapeLocked) {
-        if (isMobile) {
-            (context as? Activity)?.requestedOrientation = if (isLandscapeLocked) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-        }
-    }
-
-    LaunchedEffect(brightness, didAdjustBrightness) {
-        if (!didAdjustBrightness) return@LaunchedEffect
-        val window = (context as? Activity)?.window ?: return@LaunchedEffect
-        val attrs = window.attributes
-        attrs.screenBrightness = brightness.coerceIn(0.05f, 1f)
-        window.attributes = attrs
-    }
-
     // Keep screen awake & hide system bars during playback
-    DisposableEffect(isMobile) {
+    DisposableEffect(Unit) {
         val activity = context as? Activity
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -310,15 +286,7 @@ fun ExoPlayerScreen(
 
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            window?.let { w ->
-                val attrs = w.attributes
-                attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                w.attributes = attrs
-            }
             controller?.show(WindowInsetsCompat.Type.systemBars())
-            if (isMobile) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
         }
     }
 
@@ -334,6 +302,7 @@ fun ExoPlayerScreen(
 
     val isPlaying by engine.isPlaying.collectAsState()
     val isBuffering by engine.isBuffering.collectAsState()
+    val hasRenderedFirstFrame by engine.hasRenderedFirstFrame.collectAsState()
     val currentTime by engine.currentTimeSeconds.collectAsState()
     val duration by engine.durationSeconds.collectAsState()
     val showControls by engine.showControls.collectAsState()
@@ -360,6 +329,19 @@ fun ExoPlayerScreen(
         if (reloadSeed > 0) {
             val ptLabel = if (engine.audioPassthroughEnabled) "Passthrough On" else "PCM"
             engine.showStatusBanner("Audio: ${engine.audioDecoderMode.shortLabel} · $ptLabel")
+        }
+    }
+
+    LaunchedEffect(hasRenderedFirstFrame, audioPlaybackError != null) {
+        if (hasRenderedFirstFrame || audioPlaybackError != null) {
+            onFirstFrameRendered?.invoke()
+        }
+    }
+
+    LaunchedEffect(isBuffering, isPlaying, hasRenderedFirstFrame) {
+        if (!hasRenderedFirstFrame && !isBuffering && isPlaying) {
+            delay(450L)
+            onFirstFrameRendered?.invoke()
         }
     }
 
@@ -585,7 +567,6 @@ fun ExoPlayerScreen(
                 } else {
                     AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
-                val isTV = !isMobile
                 val density = view.resources.displayMetrics.density
                 val viewportHeightPx = view.height.takeIf { it > 0 }
                     ?: view.resources.displayMetrics.heightPixels
@@ -604,7 +585,7 @@ fun ExoPlayerScreen(
                             SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT
                         ) / 100f) * viewportHeightPx).toInt()
                     val controlsMinBottomPx = if (showControls) {
-                        ((if (isTV) 155 else 135) * density).toInt()
+                        (155 * density).toInt()
                     } else {
                         0
                     }
@@ -756,7 +737,7 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Netflix-style Player Controls Overlay (Responsive for TV, Mobile Touch, and Mouse)
+        // Netflix-style Android TV Player Controls Overlay
         AnimatedVisibility(
             visible = showControls && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null,
             enter = fadeIn(),
@@ -803,10 +784,9 @@ fun ExoPlayerScreen(
                         )
                     }
             ) {
-                val isTV = !isMobile
-                val isCompact = maxWidth < 640.dp
-                val hPad = if (isTV) 48.dp else 20.dp
-                val vPad = if (isTV) 26.dp else 14.dp
+                val isCompact = false
+                val hPad = 48.dp
+                val vPad = 26.dp
                 val netflixHeader = remember(title, subtitle, isSeries, currentSeason, currentEpisode) {
                     formatNetflixHeaderTitle(title, subtitle, isSeries, currentSeason, currentEpisode)
                 }
@@ -832,7 +812,6 @@ fun ExoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .then(if (isMobile) Modifier.statusBarsPadding().displayCutoutPadding() else Modifier)
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
                     Row(
@@ -848,19 +827,6 @@ fun ExoPlayerScreen(
                             tint = if (isZoomedFill) CineAccentRed else Color.White,
                             onClick = { engine.toggleZoomFill() }
                         )
-                        if (isMobile) {
-                            NetflixTransportIconButton(
-                                icon = Icons.Default.ScreenRotation,
-                                contentDescription = "Rotate Screen",
-                                size = if (isCompact) 38.dp else 44.dp,
-                                iconSize = if (isCompact) 20.dp else 22.dp,
-                                tint = if (isLandscapeLocked) CineAccentRed else Color.White,
-                                onClick = {
-                                    isLandscapeLocked = !isLandscapeLocked
-                                    engine.showStatusBanner(if (isLandscapeLocked) "Landscape Locked" else "Auto Rotation")
-                                }
-                            )
-                        }
                     }
 
                     Text(
@@ -873,7 +839,7 @@ fun ExoPlayerScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(horizontal = if (isMobile) 92.dp else 112.dp)
+                            .padding(horizontal = 112.dp)
                             .widthIn(max = 520.dp)
                     )
 
@@ -884,23 +850,6 @@ fun ExoPlayerScreen(
                         iconSize = if (isCompact) 26.dp else 28.dp,
                         onClick = { onCloseWithError(null) },
                         modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-
-                // Vertical Brightness Slider on left edge (mobile/touch only, matching Netflix)
-                if (isMobile) {
-                    NetflixBrightnessSlider(
-                        brightness = brightness,
-                        sliderHeight = if (isCompact) 118.dp else 148.dp,
-                        onBrightnessChange = { next ->
-                            didAdjustBrightness = true
-                            brightness = next
-                            engine.resetAutoHideTimerIfNeeded()
-                        },
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .displayCutoutPadding()
-                            .padding(start = hPad)
                     )
                 }
 
@@ -942,7 +891,6 @@ fun ExoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .then(if (isMobile) Modifier.navigationBarsPadding().displayCutoutPadding() else Modifier)
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
                     TVSeekBarSection(
@@ -1034,10 +982,9 @@ fun ExoPlayerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .then(if (isMobile) Modifier.navigationBarsPadding().displayCutoutPadding() else Modifier)
                 .padding(
-                    end = if (isMobile) 16.dp else 42.dp,
-                    bottom = if (showControls) (if (isMobile) 144.dp else 124.dp) else 28.dp
+                    end = 42.dp,
+                    bottom = if (showControls) 124.dp else 28.dp
                 )
         ) {
             AnimatedVisibility(
@@ -1064,7 +1011,7 @@ fun ExoPlayerScreen(
                     overview = nextEpisodeOverview,
                     countdown = nextEpCountdown ?: 0,
                     totalCountdown = nextEpCountdownTotal,
-                    isCompact = isMobile,
+                    isCompact = false,
                     playNowFocusRequester = upNextPlayFocusRequester,
                     onPlayNow = { engine.triggerNextEpisodeNow() },
                     onCancel = {
@@ -1221,15 +1168,6 @@ fun ExoPlayerScreen(
     }
 }
 
-private fun readInitialWindowBrightness(context: Context): Float {
-    val windowAttr = (context as? Activity)?.window?.attributes?.screenBrightness ?: -1f
-    if (windowAttr in 0f..1f) return windowAttr.coerceIn(0.05f, 1f)
-    return runCatching {
-        val sys = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
-        (sys / 255f).coerceIn(0.05f, 1f)
-    }.getOrDefault(0.7f)
-}
-
 private fun formatNetflixHeaderTitle(
     title: String,
     subtitle: String?,
@@ -1331,67 +1269,6 @@ private fun NetflixActionButton(
                 fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1
             )
-        }
-    }
-}
-
-@Composable
-private fun NetflixBrightnessSlider(
-    brightness: Float,
-    sliderHeight: Dp,
-    onBrightnessChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val density = LocalDensity.current
-    val trackHeightPx = remember(sliderHeight, density) {
-        with(density) { sliderHeight.toPx().coerceAtLeast(1f) }
-    }
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier
-    ) {
-        Icon(
-            imageVector = Icons.Default.WbSunny,
-            contentDescription = "Brightness",
-            tint = Color.White,
-            modifier = Modifier.size(22.dp)
-        )
-        Box(
-            contentAlignment = Alignment.BottomCenter,
-            modifier = Modifier
-                .width(34.dp)
-                .height(sliderHeight)
-                .pointerInput(trackHeightPx) {
-                    detectTapGestures { offset ->
-                        val next = (1f - (offset.y / trackHeightPx)).coerceIn(0.05f, 1f)
-                        onBrightnessChange(next)
-                    }
-                }
-                .pointerInput(trackHeightPx) {
-                    detectVerticalDragGestures { change, _ ->
-                        change.consume()
-                        val next = (1f - (change.position.y / trackHeightPx)).coerceIn(0.05f, 1f)
-                        onBrightnessChange(next)
-                    }
-                }
-        ) {
-            Box(
-                contentAlignment = Alignment.BottomCenter,
-                modifier = Modifier
-                    .width(6.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.28f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(brightness.coerceIn(0.05f, 1f))
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White)
-                )
-            }
         }
     }
 }

@@ -71,14 +71,12 @@ import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.player.ExoPlayerScreen
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import com.cinevault.tv.viewmodel.LibraryViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -140,25 +138,24 @@ fun LibraryScreen(
         return
     }
 
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 48.dp
+    val hPad = 48.dp
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
             .padding(
                 start = hPad,
                 end = hPad,
-                top = if (isMobile) 18.dp else 12.dp,
-                bottom = if (isMobile) 18.dp else 27.dp
+                top = 12.dp,
+                bottom = 27.dp
             )
     ) {
         Text(
             text = "Library",
             color = CineTextPrimary,
-            fontSize = if (isMobile) 22.sp else 28.sp,
+            fontSize = 28.sp,
             fontWeight = FontWeight.Bold
         )
 
@@ -202,7 +199,7 @@ fun LibraryScreen(
                         items(downloads, key = { it.id }, contentType = { "download_card" }) { dl ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
@@ -280,35 +277,9 @@ fun LibraryScreen(
                                         }
                                     }
 
-                                    if (isMobile) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.padding(top = 4.dp)
-                                        ) {
-                                            if (dl.state == OfflineDownloadState.COMPLETED) {
-                                                CineTVButton(
-                                                    text = "Play Offline",
-                                                    icon = Icons.Default.PlayArrow,
-                                                    isPrimary = true,
-                                                    onClick = {
-                                                        offlineError = null
-                                                        offlinePlayItem = dl
-                                                    }
-                                                )
-                                            }
-                                            CineTVIconButton(
-                                                icon = Icons.Default.Delete,
-                                                contentDescription = "Delete download",
-                                                size = 40.dp,
-                                                onClick = { downloadManager.cancelOrDelete(dl.id) }
-                                            )
-                                        }
-                                    }
                                 }
 
-                                if (!isMobile) {
-                                    if (dl.state == OfflineDownloadState.COMPLETED) {
+                                if (dl.state == OfflineDownloadState.COMPLETED) {
                                         CineTVButton(
                                             text = "Play Offline",
                                             icon = Icons.Default.PlayArrow,
@@ -325,7 +296,6 @@ fun LibraryScreen(
                                         contentDescription = "Delete download",
                                         onClick = { downloadManager.cancelOrDelete(dl.id) }
                                     )
-                                }
                             }
                         }
                     }
@@ -347,10 +317,10 @@ fun LibraryScreen(
                     }
 
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = if (isMobile) 108.dp else 144.dp),
+                        columns = GridCells.Adaptive(minSize = 144.dp),
                         contentPadding = PaddingValues(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(uiState.recentCards, key = { it.id }, contentType = { "recent_card" }) { card ->
@@ -385,7 +355,7 @@ fun LibraryScreen(
                         }
                     }
                     if (uiState.filteredCards.isNotEmpty()) {
-                        CineTVButton(text = if (isMobile) "Clear" else "Clear ${selectedTab.label}", onClick = { showClearDialog = true })
+                        CineTVButton(text = "Clear ${selectedTab.label}", onClick = { showClearDialog = true })
                     }
                 }
 
@@ -396,10 +366,10 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = if (isMobile) 108.dp else 144.dp),
+                        columns = GridCells.Adaptive(minSize = 144.dp),
                         contentPadding = PaddingValues(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(uiState.filteredCards, key = { it.id }, contentType = { "library_card" }) { card ->

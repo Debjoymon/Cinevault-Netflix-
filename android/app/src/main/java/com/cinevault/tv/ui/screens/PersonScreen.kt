@@ -53,14 +53,12 @@ import com.cinevault.tv.model.PersonDetail
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 
 @Composable
 fun PersonScreen(
@@ -95,14 +93,13 @@ fun PersonScreen(
         isLoading = false
     }
 
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val hPad = if (isMobile) 16.dp else 42.dp
+    val hPad = 42.dp
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
-            .padding(horizontal = hPad, vertical = if (isMobile) 18.dp else 28.dp)
+            .padding(horizontal = hPad, vertical = 28.dp)
     ) {
         when {
             isLoading -> {
@@ -126,10 +123,10 @@ fun PersonScreen(
             person != null -> {
                 val p = person!!
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = if (isMobile) 108.dp else 144.dp),
+                    columns = GridCells.Adaptive(minSize = 144.dp),
                     contentPadding = PaddingValues(bottom = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (isMobile) 12.dp else 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     item(
@@ -141,19 +138,19 @@ fun PersonScreen(
                             CineTVIconButton(
                                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
-                                size = if (isMobile) 40.dp else 46.dp,
+                                size = 46.dp,
                                 onClick = onBack
                             )
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isMobile) 14.dp else 22.dp),
+                                horizontalArrangement = Arrangement.spacedBy(22.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(if (isMobile) 80.dp else 104.dp)
+                                        .size(104.dp)
                                         .clip(CircleShape)
                                         .background(CineCard)
                                         .border(1.5.dp, CineBorder, CircleShape)
@@ -177,7 +174,7 @@ fun PersonScreen(
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
-                                        Icon(Icons.Default.Person, contentDescription = null, tint = CineTextSecondary, modifier = Modifier.size(if (isMobile) 34.dp else 44.dp))
+                                        Icon(Icons.Default.Person, contentDescription = null, tint = CineTextSecondary, modifier = Modifier.size(44.dp))
                                     }
                                 }
 
@@ -185,7 +182,7 @@ fun PersonScreen(
                                     Text(
                                         text = p.name,
                                         color = CineTextPrimary,
-                                        fontSize = if (isMobile) 22.sp else 28.sp,
+                                        fontSize = 28.sp,
                                         fontFamily = FontFamily.Serif,
                                         fontWeight = FontWeight.Bold
                                     )

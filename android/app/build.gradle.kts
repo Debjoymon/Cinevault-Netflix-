@@ -8,7 +8,7 @@ plugins {
 
 android {
     namespace = "com.cinevault.tv"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.cinevault.tv"
@@ -105,7 +105,7 @@ baselineProfile {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    val composeBom = platform("androidx.compose:compose-bom:2025.12.01")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.15.0")

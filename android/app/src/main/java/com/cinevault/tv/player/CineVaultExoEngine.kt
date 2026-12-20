@@ -100,7 +100,8 @@ class CineVaultExoEngine(
     initialPlaybackSpeed: Float = 1.0f,
     initialSelectedExternalSubtitle: SubtitleTrackItem? = null,
     private val preferredSubtitleLanguages: List<String> = emptyList(),
-    private val subtitlesOffByDefault: Boolean = false
+    private val subtitlesOffByDefault: Boolean = false,
+    initialShowControls: Boolean = true
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -137,7 +138,10 @@ class CineVaultExoEngine(
     private val _durationSeconds = MutableStateFlow(0.0)
     val durationSeconds: StateFlow<Double> = _durationSeconds.asStateFlow()
 
-    private val _showControls = MutableStateFlow(true)
+    private val _hasRenderedFirstFrame = MutableStateFlow(false)
+    val hasRenderedFirstFrame: StateFlow<Boolean> = _hasRenderedFirstFrame.asStateFlow()
+
+    private val _showControls = MutableStateFlow(initialShowControls)
     val showControls: StateFlow<Boolean> = _showControls.asStateFlow()
 
     private val _isZoomedFill = MutableStateFlow(false)
@@ -405,6 +409,11 @@ class CineVaultExoEngine(
                     persistCurrentProgress(force = true)
                 }
                 syncAutoHideTimer()
+            }
+
+            override fun onRenderedFirstFrame() {
+                _hasRenderedFirstFrame.value = true
+                _isBuffering.value = false
             }
 
             override fun onTracksChanged(tracks: Tracks) {

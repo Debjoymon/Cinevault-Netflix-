@@ -77,7 +77,7 @@ data class SourceFilterConfig(
     val excludedTags: Set<SourceExcludeTag> = emptySet(),
     val preferredLanguages: List<String> = emptyList(),
     val sortPriority: SourceSortPriority = SourceSortPriority.BIGGEST_SIZE,
-    val autoPlayFirstSource: Boolean = false
+    val autoPlayFirstSource: Boolean = true
 )
 
 @Immutable
@@ -105,7 +105,7 @@ class SourceFilterStore(context: Context) {
             .distinct()
 
         val sortPriority = SourceSortPriority.fromPref(prefs.getString(KEY_SORT_PRIORITY, null))
-        val autoPlay = prefs.getBoolean(KEY_AUTO_PLAY_FIRST, false)
+        val autoPlay = prefs.getBoolean(KEY_AUTO_PLAY_FIRST, true)
 
         return SourceFilterConfig(
             excludedTags = excluded,

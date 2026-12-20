@@ -113,7 +113,6 @@ import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.theme.AppLayoutMode
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -121,7 +120,6 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAppLayoutMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -164,8 +162,7 @@ fun ExpandableMovieCard(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val isMobile = LocalAppLayoutMode.current == AppLayoutMode.MOBILE
-    val resolvedCardWidth = if (isMobile && cardWidth == 148.dp) 122.dp else cardWidth
+    val resolvedCardWidth = cardWidth
 
     val baseFocusRequester = focusRequester ?: remember(cardKey) { FocusRequester() }
     val hoverInteractionSource = remember { MutableInteractionSource() }
@@ -206,7 +203,7 @@ fun ExpandableMovieCard(
     }
 
     // 700 ms trigger timer: cancel cleanly if focus or hover leaves before completion
-    val hoverOrFocusActive = isCardHovered || (!isMobile && isBaseFocused)
+    val hoverOrFocusActive = isCardHovered || isBaseFocused
     LaunchedEffect(cardKey, hoverOrFocusActive, isScrolling, allowExpand) {
         if (!allowExpand || isScrolling || !hoverOrFocusActive) {
             return@LaunchedEffect
@@ -216,7 +213,7 @@ fun ExpandableMovieCard(
         }
         val trigger = if (isCardHovered) ExpandTrigger.HOVER else ExpandTrigger.DPAD
         delay(700L)
-        if (allowExpand && !isScrolling && (isCardHovered || (!isMobile && isBaseFocused))) {
+        if (allowExpand && !isScrolling && (isCardHovered || isBaseFocused)) {
             collapseJob?.cancel()
             expandTrigger = trigger
             isClosing = false
@@ -275,7 +272,7 @@ fun ExpandableMovieCard(
             if (activeExpandedCardKey == cardKey) {
                 onExpandedCardKeyChanged(null)
             }
-            if (restoreBaseFocus && !isMobile) {
+            if (restoreBaseFocus) {
                 withFrameNanos { }
                 runCatching { baseFocusRequester.requestFocus() }
             }
@@ -434,7 +431,7 @@ fun ExpandableMovieCard(
             }
             .then(sharedPosterModifier)
 
-        if (!isMobile) {
+        if (true) {
             Surface(
                 onClick = {
                     activeSharedCardKey?.value = cardKey
@@ -511,13 +508,9 @@ fun ExpandableMovieCard(
     // Expanded preview card drawn in a clamped Popup overlay so neighbours never move or resize
     val capturedBounds = anchorBounds
     if (isExpanded && capturedBounds != null) {
-        val expandedWidthDp = if (isMobile) {
-            (resolvedCardWidth * 1.45f).coerceAtLeast(214.dp)
-        } else {
-            resolvedCardWidth * 1.45f
-        }
-        val safeMarginH = with(density) { (if (isMobile) 12.dp else 48.dp).roundToPx() }
-        val safeMarginV = with(density) { (if (isMobile) 12.dp else 27.dp).roundToPx() }
+        val expandedWidthDp = resolvedCardWidth * 1.45f
+        val safeMarginH = with(density) { 48.dp.roundToPx() }
+        val safeMarginV = with(density) { 27.dp.roundToPx() }
 
         val positionProvider = remember(capturedBounds, safeMarginH, safeMarginV) {
             object : PopupPositionProvider {
@@ -579,7 +572,7 @@ fun ExpandableMovieCard(
         val muteFocusRequester = remember(cardKey) { FocusRequester() }
 
         LaunchedEffect(isHoverMode, isExpanded) {
-            if (isExpanded && !isHoverMode && !isMobile) {
+            if (isExpanded && !isHoverMode) {
                 withFrameNanos { }
                 runCatching { playFocusRequester.requestFocus() }
             }
@@ -629,11 +622,6 @@ fun ExpandableMovieCard(
                     .clip(popupShape)
                     .background(CineCard)
                     .border(1.dp, Color.White.copy(alpha = 0.16f), popupShape)
-                    .clickable(enabled = isMobile) {
-                        collapseCard(restoreBaseFocus = false)
-                        activeSharedCardKey?.value = cardKey
-                        onOpenDetail(item, cardKey)
-                    }
             ) {
                 // Top 16:9 trailer / still-zoom preview area
                 TrailerPreview(
