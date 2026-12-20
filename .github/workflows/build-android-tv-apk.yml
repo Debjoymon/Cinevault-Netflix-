@@ -1,0 +1,119 @@
+name: Build Android TV APK (Native Kotlin + Jetpack Compose TV + Media3 ExoPlayer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_extra_audio_decoders:
+        description: "Also enable dca (DTS) and truehd decoders in FFmpeg"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  MEDIA3_VERSION: "1.8.0"
+  FFMPEG_BRANCH: "release/6.0"
+  NDK_VERSION: "26.1.10909125"
+  CMAKE_VERSION: "3.22.1"
+
+jobs:
+  build-android-tv:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Restore cached Media3 FFmpeg decoder AAR
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/lib-decoder-ffmpeg-release.aar
+          key: ffmpeg-aar-${{ runner.os }}-media3-${{ env.MEDIA3_VERSION }}-ffmpeg-${{ env.FFMPEG_BRANCH }}-ndk-${{ env.NDK_VERSION }}-extra-${{ inputs.enable_extra_audio_decoders == true }}-${{ hashFiles('scripts/build-ffmpeg-decoder.sh') }}
+
+      - name: Install Android NDK & build Media3 FFmpeg decoder AAR
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          ENABLE_EXTRA_AUDIO_DECODERS: ${{ inputs.enable_extra_audio_decoders == true }}
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          test -n "$SDKMANAGER"
+          (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}" >/dev/null || true
+          test -d "$SDK_ROOT/ndk/${NDK_VERSION}"
+          test -d "$SDK_ROOT/cmake/${CMAKE_VERSION}"
+          command -v make >/dev/null || (sudo apt-get update && sudo apt-get install -y make)
+          bash scripts/build-ffmpeg-decoder.sh
+
+      - name: Prepare Release Signing Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/cinevault-release.keystore"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "Using configured GitHub release signing secrets."
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_PATH"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "No release signing secrets found; generating temporary CI signing keystore."
+            GEN_PASS="$(openssl rand -hex 24)"
+            echo "::add-mask::$GEN_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias cinevault-release \
+              -storepass "$GEN_PASS" \
+              -keypass "$GEN_PASS" \
+              -dname "CN=CineVault TV, OU=Release, O=CineVault, L=TV, ST=Android, C=US"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=cinevault-release" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Signed & Minified Android TV Release APK
+        run: gradle -p android assembleRelease --no-daemon -PrequireFfmpegDecoder=true --stacktrace --max-workers=2
+
+      - name: Verify Signed Release APK
+        run: |
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK_PATH"
+          ls -lh "$APK_PATH"
+          python3 - "$APK_PATH" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              names = set(zf.namelist())
+          for expected in ("lib/arm64-v8a/libffmpegJNI.so", "lib/armeabi-v7a/libffmpegJNI.so"):
+              assert expected in names, f"Missing {expected} in APK"
+          for unexpected in ("lib/x86/libffmpegJNI.so", "lib/x86_64/libffmpegJNI.so"):
+              assert unexpected not in names, f"Unexpected {unexpected} in APK"
+          print("Verified FFmpeg JNI libraries in APK (arm64-v8a, armeabi-v7a).")
+          PY
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose "$APK_PATH"
+          fi
+
+      - name: Upload Signed CineVault Android TV Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CineVault-AndroidTV-APK
+          path: android/app/build/outputs/apk/release/app-release.apk

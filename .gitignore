@@ -1,0 +1,12 @@
+build/
+.gradle/
+local.properties
+*.apk
+*.aab
+.DS_Store
+*.log
+*.keystore
+*.jks
+.ffmpeg-build/
+android/app/libs/lib-decoder-ffmpeg-release.aar
+
