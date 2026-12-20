@@ -3,7 +3,6 @@ package com.cinevault.tv.player
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
-import android.os.Build
 import android.view.View
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
@@ -27,25 +26,25 @@ enum class LibassRenderMode(
     val description: String,
     val usesOverlayView: Boolean
 ) {
-    OVERLAY_OPEN_GL(
-        prefValue = "overlay_gl",
-        label = "Overlay OpenGL",
-        shortLabel = "Overlay GL",
-        description = "Hardware-accelerated OpenGL overlay on a dedicated thread. Recommended for HDR and complex typesetting.",
-        usesOverlayView = true
-    ),
-    OVERLAY_CANVAS(
-        prefValue = "overlay_canvas",
-        label = "Overlay Canvas",
-        shortLabel = "Canvas",
-        description = "Android Canvas overlay with full ASS styling. Best compatibility for older TV devices and Android 9 or lower.",
+    OVERLAY(
+        prefValue = "overlay",
+        label = "Overlay",
+        shortLabel = "Overlay",
+        description = "Dedicated widget overlay with full ASS styling and positioning. Recommended for all Android TV and mobile devices.",
         usesOverlayView = true
     ),
     EFFECTS_OPEN_GL(
         prefValue = "effects_gl",
         label = "Effects OpenGL",
         shortLabel = "Effects GL",
-        description = "Composites ASS subtitles directly in the Media3 video effects pipeline so they scale tightly with the video frame.",
+        description = "Legacy OpenGL video effects pipeline that composites ASS subtitles directly into the video frame.",
+        usesOverlayView = false
+    ),
+    EFFECTS_CANVAS(
+        prefValue = "effects_canvas",
+        label = "Effects Canvas",
+        shortLabel = "Canvas",
+        description = "Legacy Canvas video effects pipeline. Useful as a fallback if OpenGL effects misbehave on older hardware.",
         usesOverlayView = false
     ),
     CUES(
@@ -56,19 +55,21 @@ enum class LibassRenderMode(
         usesOverlayView = false
     );
 
+    @Suppress("DEPRECATION")
     fun toAssRenderType(): AssRenderType = when (this) {
-        OVERLAY_OPEN_GL -> AssRenderType.OVERLAY_OPEN_GL
-        OVERLAY_CANVAS -> AssRenderType.OVERLAY_CANVAS
-        EFFECTS_OPEN_GL -> AssRenderType.EFFECTS_OPEN_GL
-        CUES -> AssRenderType.CUES
+        OVERLAY -> AssRenderType.OVERLAY
+        EFFECTS_OPEN_GL -> AssRenderType.OPEN_GL
+        EFFECTS_CANVAS -> AssRenderType.CANVAS
+        CUES -> AssRenderType.LEGACY
     }
 
     companion object {
-        fun defaultForDevice(): LibassRenderMode =
-            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) OVERLAY_CANVAS else OVERLAY_OPEN_GL
+        fun defaultForDevice(): LibassRenderMode = OVERLAY
 
-        fun fromPref(value: String?): LibassRenderMode =
-            entries.firstOrNull { it.prefValue == value } ?: defaultForDevice()
+        fun fromPref(value: String?): LibassRenderMode = when (value) {
+            "overlay", "overlay_gl", "overlay_canvas" -> OVERLAY
+            else -> entries.firstOrNull { it.prefValue == value } ?: defaultForDevice()
+        }
     }
 }
 

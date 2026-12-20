@@ -2130,7 +2130,6 @@ private fun AudioSubtitleSwitcherDialog(
                                     icon = Icons.Default.Refresh,
                                     contentDescription = "Refresh external subtitles",
                                     size = 32.dp,
-                                    iconSize = 16.dp,
                                     onClick = onRefreshExternalSubtitles
                                 )
                             }
