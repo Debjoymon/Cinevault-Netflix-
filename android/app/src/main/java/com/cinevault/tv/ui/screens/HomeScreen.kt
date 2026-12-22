@@ -296,6 +296,10 @@ fun HomeScreen(
                     onMoveToTopNav = onMoveToTopNav,
                     onOpenDetail = ::openDetailFromHome,
                     onResumeContinueWatching = ::resumeContinueWatching,
+                    onOpenWatch = { target ->
+                        stopHomePreviews()
+                        onOpenWatch(target)
+                    },
                     onRequestMoreRows = { homeViewModel.requestRemainingRows() },
                     onRequestRemoveContinue = { item ->
                         val key = "${item.resolvedMediaType.rawValue}:${item.id}"

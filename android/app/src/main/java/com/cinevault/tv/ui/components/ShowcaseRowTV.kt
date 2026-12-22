@@ -135,9 +135,10 @@ val SHOWCASE_SPRING = spring<Float>(
     visibilityThreshold = 0.0005f
 )
 
-val SHOWCASE_ROW_TITLE_HEIGHT = 32.dp
-val SHOWCASE_META_HEIGHT = 108.dp
-val SHOWCASE_ROW_SPACING = 18.dp
+val CARD_CORNER = 8.dp
+val SHOWCASE_ROW_TITLE_HEIGHT = 36.dp
+val SHOWCASE_META_HEIGHT = 84.dp
+val SHOWCASE_ROW_SPACING = 22.dp
 val SHOWCASE_CARD_SPACING = 12.dp
 
 private const val POSTER_DECODE_W = 342
@@ -228,9 +229,9 @@ private fun selectFittingChips(
 private val ShowcaseBottomScrim = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
-        0.46f to Color.Transparent,
-        0.80f to Color.Black.copy(alpha = 0.62f),
-        1.0f to Color.Black.copy(alpha = 0.88f)
+        0.40f to Color.Transparent,
+        0.76f to Color.Black.copy(alpha = 0.68f),
+        1.0f to Color.Black.copy(alpha = 0.92f)
     )
 )
 
@@ -378,10 +379,10 @@ fun ShowcaseRowTV(
     val rankLeadPx = with(density) { rankSlotWidth.toPx() }
     val nodeWInt = (rankLeadPx + expandedWPx).roundToInt().coerceAtLeast(1)
     val cardHInt = cardHPx.roundToInt().coerceAtLeast(1)
-    val cornerRadiusPx = with(density) { 8.dp.toPx() }
-    val focusStrokePx = with(density) { 2.5.dp.toPx() }
+    val cornerRadiusPx = with(density) { CARD_CORNER.toPx() }
+    val focusStrokePx = with(density) { 3.dp.toPx() }
     val restingStrokePx = with(density) { 1.dp.toPx() }
-    val progressHeightPx = with(density) { 3.5.dp.toPx() }
+    val progressHeightPx = with(density) { 4.dp.toPx() }
 
     val safeSelectedCol = selectedColIndex.coerceIn(0, items.lastIndex)
     val activeItem = items[safeSelectedCol]
@@ -1080,11 +1081,12 @@ private fun ShowcaseCardNode(
                     .background(ShowcaseBottomScrim)
                     .background(ShowcaseLeftScrim)
             ) {
+                val logoBottomPad = if (progressFraction > 0.01f) 18.dp else 14.dp
                 Box(
                     contentAlignment = Alignment.BottomStart,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 18.dp, end = 12.dp, bottom = 14.dp)
+                        .padding(start = 18.dp, end = 12.dp, bottom = logoBottomPad)
                         .widthIn(max = logoMaxWidth)
                         .heightIn(max = 68.dp)
                         .graphicsLayer {
@@ -1277,7 +1279,7 @@ private fun ShowcaseVideoOverlay(
 }
 
 @Composable
-private fun ShowcaseCardChipsRow(
+internal fun ShowcaseCardChipsRow(
     chips: List<CardChip>,
     maxWidth: Dp,
     spacing: Dp,
@@ -1295,7 +1297,7 @@ private fun ShowcaseCardChipsRow(
 }
 
 @Composable
-private fun ShowcaseInfoChip(chip: CardChip) {
+internal fun ShowcaseInfoChip(chip: CardChip) {
     val label = remember(chip) { chip.toAnnotatedText() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1346,10 +1348,10 @@ private fun ShowcaseTitleFallback(title: String) {
     Text(
         text = title,
         color = Color.White,
-        fontSize = 22.sp,
-        lineHeight = 26.sp,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacing = (-0.3).sp,
+        fontSize = 24.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = (-0.4).sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis
     )
@@ -1381,7 +1383,7 @@ fun ShowcaseMetadataPanel(
         },
         label = "showcaseMetadataCrossfade",
         modifier = Modifier
-            .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp)
+            .padding(start = horizontalPadding, end = horizontalPadding, top = 10.dp)
             .widthIn(max = maxWidth)
     ) { renderedKey ->
         val snapshot = if (renderedKey == contentKey) null else snapshots[renderedKey]
@@ -1407,14 +1409,15 @@ fun ShowcaseMetadataPanel(
         val displayedSynopsis = trimmedSynopsis ?: synopsis
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val hasPrimaryMeta = hasContinueProgress || rating != null || certification != null
                 if (hasContinueProgress) {
                     val resumeLabel = if (currentProgress!!.season != null && currentProgress.episode != null) {
                         "S${currentProgress.season} E${currentProgress.episode}"
@@ -1428,6 +1431,7 @@ fun ShowcaseMetadataPanel(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
+                    ShowcaseMetaDot()
                     Text(
                         text = currentProgress.formattedRemaining,
                         color = CineTextSecondary,
@@ -1436,6 +1440,39 @@ fun ShowcaseMetadataPanel(
                         maxLines = 1
                     )
                 } else {
+                    if (primaryGenre != null) {
+                        Text(
+                            text = primaryGenre,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (currentItem.year.isNotEmpty()) {
+                        if (primaryGenre != null) ShowcaseMetaDot()
+                        Text(
+                            text = currentItem.year,
+                            color = Color.White.copy(alpha = 0.82f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    if (runtimeOrSeasons != null) {
+                        if (primaryGenre != null || currentItem.year.isNotEmpty()) ShowcaseMetaDot()
+                        Text(
+                            text = runtimeOrSeasons,
+                            color = Color.White.copy(alpha = 0.82f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    if (certification != null) {
+                        ShowcaseMetaTag(text = certification, highlighted = true)
+                    }
                     if (rating != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1444,7 +1481,7 @@ fun ShowcaseMetadataPanel(
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = Color(0xFFFFC107),
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
@@ -1456,32 +1493,22 @@ fun ShowcaseMetadataPanel(
                             )
                         }
                     }
-                    if (certification != null) {
-                        ShowcaseMetaTag(text = certification, highlighted = true)
-                    }
                 }
-                if (currentItem.year.isNotEmpty()) {
+                if (hasContinueProgress && currentItem.year.isNotEmpty()) {
+                    ShowcaseMetaDot()
                     Text(
                         text = currentItem.year,
-                        color = CineTextSecondary,
+                        color = Color.White.copy(alpha = 0.82f),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
                     )
                 }
-                if (!hasContinueProgress && runtimeOrSeasons != null) {
-                    Text(
-                        text = runtimeOrSeasons,
-                        color = CineTextSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-                if (primaryGenre != null) {
+                if (hasContinueProgress && primaryGenre != null) {
+                    if (hasPrimaryMeta) ShowcaseMetaDot()
                     Text(
                         text = primaryGenre,
-                        color = CineTextSecondary,
+                        color = Color.White.copy(alpha = 0.82f),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -1492,13 +1519,13 @@ fun ShowcaseMetadataPanel(
             Text(
                 text = displayedSynopsis,
                 color = CineTextPrimary.copy(alpha = 0.88f),
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
-                maxLines = 3,
+                fontSize = 14.sp,
+                lineHeight = 19.5.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { result ->
-                    if (trimmedSynopsis == null && result.lineCount >= 3 && result.isLineEllipsized(2)) {
-                        val lineEnd = result.getLineEnd(2, visibleEnd = true)
+                    if (trimmedSynopsis == null && result.lineCount >= 2 && result.isLineEllipsized(1)) {
+                        val lineEnd = result.getLineEnd(1, visibleEnd = true)
                         if (lineEnd in 1 until synopsis.length) {
                             val slice = synopsis.substring(0, lineEnd)
                             val lastSpace = slice.lastIndexOf(' ')
@@ -1513,10 +1540,21 @@ fun ShowcaseMetadataPanel(
                         }
                     }
                 },
-                modifier = Modifier.heightIn(min = 21.dp, max = 66.dp)
+                modifier = Modifier.heightIn(min = 20.dp, max = 41.dp)
             )
         }
     }
+}
+
+@Composable
+private fun ShowcaseMetaDot() {
+    Text(
+        text = "•",
+        color = Color.White.copy(alpha = 0.48f),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1
+    )
 }
 
 @Composable

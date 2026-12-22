@@ -50,9 +50,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
@@ -92,6 +94,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -117,6 +120,7 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
+import com.cinevault.tv.R
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CastMember
@@ -537,6 +541,8 @@ fun DetailScreen(
     }
 
     val playFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val episodesMoreFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val moreLikeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val addFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val likeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val muteFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
@@ -556,6 +562,7 @@ fun DetailScreen(
     val hasMuteButton = trailerSource != null && !hasPlayerError
     val showCastMoreButton = cast.size > 3
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
+    val showEpisodesOrTrailersButton = (isTV && showSeasonsSection) || (!isTV && youtubeVideos.isNotEmpty())
     val availableTabs = remember(isTV, showSeasonsSection, youtubeVideos, isDetailLoaded) {
         buildList {
             if (isTV && (showSeasonsSection || !isDetailLoaded)) add(DetailSectionTab.EPISODES)
@@ -570,7 +577,7 @@ fun DetailScreen(
     }
 
     val activeTabFocusRequester = tabFocusRequesters.getValue(selectedTab)
-    val heroOrDefault = if (isHeroComposed) playFocusRequester else FocusRequester.Default
+    val heroOrDefault = if (isHeroComposed) moreLikeFocusRequester else FocusRequester.Default
     val firstContentBelowTabs = when (selectedTab) {
         DetailSectionTab.EPISODES -> if (showSeasonsSection && isSeasonsComposed) firstSeasonFocusRequester else FocusRequester.Default
         DetailSectionTab.MORE_LIKE_THIS -> if (recs.isNotEmpty() && isRecsComposed) firstRecFocusRequester else FocusRequester.Default
@@ -623,7 +630,7 @@ fun DetailScreen(
         val isTwoColumn = true
         val hPad = 48.dp
         val vPad = 27.dp
-        val heroHeight = (maxHeight * 0.46f).coerceIn(220.dp, 440.dp)
+        val heroHeight = maxHeight
         val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
 
         val isScrolledPastHero by remember(heroHeightPx) {
@@ -813,16 +820,17 @@ fun DetailScreen(
                         }
                     }
 
-                    // Soft left dark gradient for title & controls readability
+                    // Rich left-to-right scrim for crisp logo, synopsis, and vertical action menu readability
                     Box(
                         modifier = Modifier
                             .matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
                                     colorStops = arrayOf(
-                                        0.0f to CineObsidian.copy(alpha = 0.46f),
-                                        0.42f to CineObsidian.copy(alpha = 0.18f),
-                                        0.75f to Color.Transparent,
+                                        0.0f to Color.Black.copy(alpha = 0.96f),
+                                        0.30f to Color.Black.copy(alpha = 0.78f),
+                                        0.50f to Color.Black.copy(alpha = 0.30f),
+                                        0.66f to Color.Transparent,
                                         1.0f to Color.Transparent
                                     )
                                 )
@@ -837,27 +845,72 @@ fun DetailScreen(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
-                                        0.48f to Color.Transparent,
-                                        0.78f to CineObsidian.copy(alpha = 0.72f),
+                                        0.52f to Color.Transparent,
+                                        0.82f to CineObsidian.copy(alpha = 0.76f),
                                         1.0f to CineObsidian
                                     )
                                 )
                             )
                     )
 
-                    // Bottom title logo/text and primary action bar
+                    // Left-column hero layout: SERIES/FILM eyebrow, title logo, 2-line metadata, synopsis, cast, borderless icons, vertical ghost menu
+                    val isShortHero = heroHeight <= 560.dp
+                    val primaryGenre = resolvedGenres.firstOrNull()?.takeIf { it.isNotBlank() }
+                    val ctaText = if (isPartlyWatched && activeProgress != null) {
+                        if (isTV && activeProgress.season != null && activeProgress.episode != null) {
+                            "Resume S${activeProgress.season}E${activeProgress.episode}"
+                        } else {
+                            "Resume"
+                        }
+                    } else if (isTV) {
+                        if (selectedSeason > 1) "Play S${selectedSeason}E1" else "Play Episode 1"
+                    } else {
+                        "Play"
+                    }
+                    val inWatchlist = currentEntry?.isWatchlist == true
+                    val isLiked = currentEntry?.isFavorite == true
+
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isShortHero) 8.dp else 11.dp),
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .padding(start = hPad, end = hPad, top = vPad + 24.dp, bottom = 14.dp)
+                            .align(Alignment.CenterStart)
+                            .fillMaxWidth(0.46f)
+                            .widthIn(max = 460.dp)
+                            .padding(
+                                start = hPad,
+                                end = 20.dp,
+                                top = vPad,
+                                bottom = vPad
+                            )
+                            .onFocusChanged { if (it.hasFocus) scrollHeroIntoViewIfNeeded() }
                     ) {
+                        // Branded SERIES / FILM eyebrow above title logo
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_cinevault_mark),
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isTV) "SERIES" else "FILM",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.6.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        // Title logo with crisp fallback
+                        val logoMaxH = if (isShortHero) 88.dp else 108.dp
                         Box(
                             contentAlignment = Alignment.BottomStart,
                             modifier = Modifier
-                                .fillMaxWidth(if (isCompactPhone) 0.92f else 0.56f)
-                                .heightIn(max = (heroHeight * 0.40f).coerceIn(58.dp, 112.dp))
+                                .fillMaxWidth(0.90f)
+                                .heightIn(max = logoMaxH)
                         ) {
                             if (logoRequest != null) {
                                 val logoPainter = rememberAsyncImagePainter(model = logoRequest)
@@ -878,7 +931,7 @@ fun DetailScreen(
                                         alignment = Alignment.BottomStart,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(max = (heroHeight * 0.38f).coerceIn(54.dp, 104.dp))
+                                            .heightIn(max = logoMaxH)
                                             .graphicsLayer { alpha = logoAlphaState.value }
                                     )
                                 }
@@ -887,104 +940,213 @@ fun DetailScreen(
                             }
                         }
 
-                        val ctaText = if (isPartlyWatched && activeProgress != null) {
-                            if (isTV && activeProgress.season != null && activeProgress.episode != null) {
-                                "Resume S${activeProgress.season}E${activeProgress.episode}"
-                            } else {
-                                "Resume"
+                        // Metadata Block (Line 1: Year • Genre • Runtime/Episodes • [HD] • ★; Line 2: [16+] Advisories)
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                var hasPrevMeta = false
+                                if (resolvedYear.isNotEmpty()) {
+                                    Text(
+                                        text = resolvedYear,
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                    hasPrevMeta = true
+                                }
+                                if (primaryGenre != null) {
+                                    if (hasPrevMeta) {
+                                        Text(
+                                            text = "•",
+                                            color = Color.White.copy(alpha = 0.48f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                        )
+                                    }
+                                    Text(
+                                        text = primaryGenre,
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                    hasPrevMeta = true
+                                }
+                                if (resolvedRuntime.isNotEmpty()) {
+                                    if (hasPrevMeta) {
+                                        Text(
+                                            text = "•",
+                                            color = Color.White.copy(alpha = 0.48f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                        )
+                                    }
+                                    Text(
+                                        text = resolvedRuntime,
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                }
+                                DetailSpecBadge(
+                                    text = qualityBadge,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                                if (resolvedRating != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = null,
+                                            tint = Color(0xFFF5C518),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f", resolvedRating),
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
-                        } else {
-                            "Play"
-                        }
-                        val inWatchlist = currentEntry?.isWatchlist == true
-                        val isLiked = currentEntry?.isFavorite == true
 
+                            if (resolvedCert != null || contentWarnings.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (resolvedCert != null) {
+                                        DetailSpecBadge(
+                                            text = resolvedCert.uppercase(Locale.US),
+                                            filled = true,
+                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                        )
+                                    }
+                                    if (contentWarnings.isNotEmpty()) {
+                                        Text(
+                                            text = contentWarnings.joinToString(", "),
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.align(Alignment.CenterVertically)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Synopsis preview (3 readable lines)
+                        if (resolvedOverview != null) {
+                            Text(
+                                text = resolvedOverview,
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 14.5.sp,
+                                lineHeight = 20.5.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (!isDetailLoaded && loadError == null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.95f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineSurface)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.76f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineCard)
+                                )
+                            }
+                        }
+
+                        // One-line cast preview
+                        if (cast.isNotEmpty()) {
+                            val topCastText = remember(cast) { cast.take(3).joinToString(", ") { it.name } }
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.56f), fontWeight = FontWeight.Medium)) {
+                                        append("Cast: ")
+                                    }
+                                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.84f))) {
+                                        append(topCastText)
+                                    }
+                                },
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // Clean borderless icon action row directly above vertical menu
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged { if (it.hasFocus) scrollHeroIntoViewIfNeeded() }
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 4.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f, fill = false)
-                            ) {
-                                DetailPrimaryPlayButton(
-                                    text = ctaText,
-                                    onClick = {
-                                        if (isTV) {
-                                            val s = activeProgress?.season ?: selectedSeason
-                                            val e = activeProgress?.episode
-                                                ?: episodes.firstOrNull()?.episodeNumber
-                                                ?: 1
-                                            val epTitle = activeProgress?.episodeTitle
-                                                ?: episodes.firstOrNull { it.episodeNumber == e }?.name
-                                            launchWatch(
-                                                season = s,
-                                                episode = e,
-                                                episodeTitle = epTitle,
-                                                resumeSeconds = if (isPartlyWatched) activeProgress?.positionSeconds else null
-                                            )
-                                        } else {
-                                            launchWatch(
-                                                season = null,
-                                                episode = null,
-                                                episodeTitle = null,
-                                                resumeSeconds = if (isPartlyWatched) activeProgress?.positionSeconds else null
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .widthIn(max = if (isCompactPhone) 180.dp else 260.dp)
-                                        .focusRequester(playFocusRequester)
-                                        .focusProperties {
-                                            up = FocusRequester.Cancel
-                                            left = FocusRequester.Cancel
-                                            right = addFocusRequester
-                                            down = firstBelowHero
-                                        }
-                                )
+                            DetailHeroCircleButton(
+                                icon = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
+                                contentDescription = if (inWatchlist) "Remove from list" else "Add to list",
+                                isActive = inWatchlist,
+                                ghostResting = true,
+                                size = 38.dp,
+                                onClick = { store.toggleWatchlist(item) },
+                                modifier = Modifier
+                                    .focusRequester(addFocusRequester)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                        right = likeFocusRequester
+                                        down = playFocusRequester
+                                    }
+                            )
 
-                                DetailHeroCircleButton(
-                                    icon = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
-                                    contentDescription = if (inWatchlist) "Remove from list" else "Add to list",
-                                    isActive = inWatchlist,
-                                    onClick = { store.toggleWatchlist(item) },
-                                    modifier = Modifier
-                                        .focusRequester(addFocusRequester)
-                                        .focusProperties {
-                                            up = FocusRequester.Cancel
-                                            left = playFocusRequester
-                                            right = likeFocusRequester
-                                            down = firstBelowHero
-                                        }
-                                )
-
-                                DetailHeroCircleButton(
-                                    icon = if (isLiked) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
-                                    contentDescription = if (isLiked) "Remove like" else "Like",
-                                    isActive = isLiked,
-                                    onClick = { store.toggleFavorite(item) },
-                                    modifier = Modifier
-                                        .focusRequester(likeFocusRequester)
-                                        .focusProperties {
-                                            up = FocusRequester.Cancel
-                                            left = addFocusRequester
-                                            right = if (hasMuteButton) muteFocusRequester else FocusRequester.Cancel
-                                            down = firstBelowHero
-                                        }
-                                )
-                            }
+                            DetailHeroCircleButton(
+                                icon = if (isLiked) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
+                                contentDescription = if (isLiked) "Remove like" else "Like",
+                                isActive = isLiked,
+                                ghostResting = true,
+                                size = 38.dp,
+                                onClick = { store.toggleFavorite(item) },
+                                modifier = Modifier
+                                    .focusRequester(likeFocusRequester)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        left = addFocusRequester
+                                        right = if (hasMuteButton) muteFocusRequester else FocusRequester.Cancel
+                                        down = playFocusRequester
+                                    }
+                            )
 
                             if (hasMuteButton) {
-                                Spacer(modifier = Modifier.width(12.dp))
                                 DetailHeroCircleButton(
                                     icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                                     contentDescription = if (isMuted) "Unmute trailer" else "Mute trailer",
                                     isActive = false,
                                     subtle = true,
+                                    ghostResting = true,
+                                    size = 38.dp,
                                     onClick = { layoutStore.setTrailerMuted(!isMuted) },
                                     modifier = Modifier
                                         .focusRequester(muteFocusRequester)
@@ -992,333 +1154,246 @@ fun DetailScreen(
                                             up = FocusRequester.Cancel
                                             left = likeFocusRequester
                                             right = FocusRequester.Cancel
-                                            down = firstBelowHero
+                                            down = playFocusRequester
                                         }
                                 )
                             }
+                        }
+
+                        // Vertical ghost action menu (only the focused item shows the solid white pill bar)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            DetailActionButton(
+                                text = ctaText,
+                                icon = Icons.Default.PlayArrow,
+                                onClick = {
+                                    if (isTV) {
+                                        val s = activeProgress?.season ?: selectedSeason
+                                        val e = activeProgress?.episode
+                                            ?: episodes.firstOrNull()?.episodeNumber
+                                            ?: 1
+                                        val epTitle = activeProgress?.episodeTitle
+                                            ?: episodes.firstOrNull { it.episodeNumber == e }?.name
+                                        launchWatch(
+                                            season = s,
+                                            episode = e,
+                                            episodeTitle = epTitle,
+                                            resumeSeconds = if (isPartlyWatched) activeProgress?.positionSeconds else null
+                                        )
+                                    } else {
+                                        launchWatch(
+                                            season = null,
+                                            episode = null,
+                                            episodeTitle = null,
+                                            resumeSeconds = if (isPartlyWatched) activeProgress?.positionSeconds else null
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .width(276.dp)
+                                    .focusRequester(playFocusRequester)
+                                    .focusProperties {
+                                        up = addFocusRequester
+                                        left = FocusRequester.Cancel
+                                        right = if (hasMuteButton) muteFocusRequester else FocusRequester.Cancel
+                                        down = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else moreLikeFocusRequester
+                                    }
+                            )
+
+                            if (showEpisodesOrTrailersButton) {
+                                val targetTab = if (isTV) DetailSectionTab.EPISODES else DetailSectionTab.TRAILERS
+                                val buttonLabel = if (isTV) "Episodes & More" else "Trailers & More"
+                                DetailActionButton(
+                                    text = buttonLabel,
+                                    icon = Icons.Default.VideoLibrary,
+                                    onClick = {
+                                        selectedTab = targetTab
+                                        scope.launch {
+                                            detailListState.animateScrollToItem(2)
+                                            withFrameNanos { }
+                                            runCatching { tabFocusRequesters.getValue(targetTab).requestFocus() }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .width(276.dp)
+                                        .focusRequester(episodesMoreFocusRequester)
+                                        .focusProperties {
+                                            up = playFocusRequester
+                                            left = FocusRequester.Cancel
+                                            right = if (hasMuteButton) muteFocusRequester else FocusRequester.Cancel
+                                            down = moreLikeFocusRequester
+                                        }
+                                )
+                            }
+
+                            DetailActionButton(
+                                text = "More Like This",
+                                icon = Icons.Default.GridView,
+                                onClick = {
+                                    selectedTab = DetailSectionTab.MORE_LIKE_THIS
+                                    scope.launch {
+                                        detailListState.animateScrollToItem(2)
+                                        withFrameNanos { }
+                                        runCatching { tabFocusRequesters.getValue(DetailSectionTab.MORE_LIKE_THIS).requestFocus() }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .width(276.dp)
+                                    .focusRequester(moreLikeFocusRequester)
+                                    .focusProperties {
+                                        up = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else playFocusRequester
+                                        left = FocusRequester.Cancel
+                                        right = if (hasMuteButton) muteFocusRequester else FocusRequester.Cancel
+                                        down = firstBelowHero
+                                    }
+                            )
                         }
                     }
                 }
             }
 
-            // 2. Two-column Info section (60% left / 40% right; stacked on narrow phones)
+            // 2. Compact metadata strip directly below hero (Genres, Moods, Content Warnings, Cast expansion, Error/Retry)
             item(key = "info", contentType = "info") {
-                @Composable
-                fun LeftInfoColumn(modifier: Modifier = Modifier) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = modifier.animateContentSize(
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = hPad, end = hPad, top = 6.dp)
+                        .animateContentSize(
                             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
                         )
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Row 1: year, runtime/seasons, quality badge, audio badge, subtle rating
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (resolvedYear.isNotEmpty()) {
-                                Text(
-                                    text = resolvedYear,
-                                    color = CineTextSecondary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                )
-                            }
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = resolvedRuntime.isNotEmpty(),
-                                enter = fadeIn(tween(260, easing = FastOutSlowInEasing)),
-                                exit = fadeOut(tween(150)),
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            ) {
-                                Text(
-                                    text = resolvedRuntime,
-                                    color = CineTextSecondary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            DetailSpecBadge(
-                                text = qualityBadge,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                            if (audioBadge != null) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                        contentDescription = null,
-                                        tint = CineTextPrimary.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = audioBadge,
-                                        color = CineTextPrimary.copy(alpha = 0.88f),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                            if (resolvedRating != null) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = null,
-                                        tint = CineAccentRed,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = String.format(Locale.US, "%.1f", resolvedRating),
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-
-                        // Row 2: age rating and content warning
-                        AnimatedVisibility(
-                            visible = resolvedCert != null || contentWarnings.isNotEmpty(),
-                            enter = fadeIn(tween(280, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(150))
-                        ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (resolvedCert != null) {
-                                    DetailSpecBadge(
-                                        text = resolvedCert.uppercase(Locale.US),
-                                        highlighted = true,
-                                        modifier = Modifier.align(Alignment.CenterVertically)
-                                    )
-                                }
-                                if (contentWarnings.isNotEmpty()) {
-                                    Text(
-                                        text = contentWarnings.joinToString(", "),
-                                        color = CineTextPrimary.copy(alpha = 0.90f),
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp,
-                                        modifier = Modifier.align(Alignment.CenterVertically)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Description (auto-expanded; text never focusable)
-                        if (resolvedOverview != null) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = resolvedOverview,
-                                color = CineTextPrimary.copy(alpha = 0.92f),
-                                fontSize = 14.sp,
-                                lineHeight = 21.sp
-                            )
-                        } else if (!isDetailLoaded && loadError == null) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.95f)
-                                        .height(13.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(CineSurface)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.86f)
-                                        .height(13.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(CineCard)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.64f)
-                                        .height(13.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(CineCard)
-                                )
-                            }
-                        }
-
-                        // Inline error/retry if network failed with no cached metadata
-                        if (loadError != null && movieDetail == null && showDetail == null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CineCard)
-                                    .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = null,
-                                    tint = CineAccentRed,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = loadError ?: "Unable to load details.",
-                                    color = CineTextSecondary,
-                                    fontSize = 13.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                CineTVButton(
-                                    text = "Retry",
-                                    isPrimary = false,
-                                    onClick = { reloadNonce++ }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                @Composable
-                fun RightMetaColumn(modifier: Modifier = Modifier) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = modifier.animateContentSize(
-                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                        )
-                    ) {
-                        if (!isDetailLoaded && loadError == null && cast.isEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.85f)
-                                        .height(12.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(CineSurface)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.62f)
-                                        .height(12.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(CineCard)
-                                )
-                                if (resolvedGenres.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(0.72f)
-                                            .height(12.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(CineCard)
-                                    )
-                                }
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = cast.isNotEmpty(),
-                            enter = fadeIn(tween(300, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(150))
-                        ) {
-                            val visibleActors = remember(cast, isCastExpanded) {
-                                cast.take(if (isCastExpanded) 12 else 3)
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.Start,
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = "Cast: ",
-                                    color = CineTextSecondary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                )
-                                visibleActors.forEachIndexed { idx, member ->
-                                    val needsComma = idx < visibleActors.lastIndex || showCastMoreButton
-                                    Text(
-                                        text = if (needsComma) "${member.name}, " else member.name,
-                                        color = CineTextPrimary,
-                                        fontSize = 13.sp,
-                                        lineHeight = 19.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.align(Alignment.CenterVertically)
-                                    )
-                                }
-                                if (showCastMoreButton) {
-                                    DisposableEffect(Unit) {
-                                        isCastMoreComposed = true
-                                        onDispose { isCastMoreComposed = false }
-                                    }
-                                    DetailInlineItalicToggle(
-                                        text = if (isCastExpanded) "less" else "more",
-                                        onClick = { isCastExpanded = !isCastExpanded },
-                                        modifier = Modifier
-                                            .align(Alignment.CenterVertically)
-                                            .focusRequester(castMoreFocusRequester)
-                                            .focusProperties {
-                                                up = heroOrDefault
-                                                left = FocusRequester.Cancel
-                                                right = FocusRequester.Cancel
-                                                down = belowInfo
-                                            }
-                                    )
-                                }
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = resolvedGenres.isNotEmpty(),
-                            enter = fadeIn(tween(300, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(150))
-                        ) {
+                        if (resolvedGenres.isNotEmpty()) {
                             DetailLabeledLine(
                                 label = "Genres: ",
                                 value = resolvedGenres.joinToString(", ")
                             )
                         }
-
-                        AnimatedVisibility(
-                            visible = moodTags.isNotEmpty(),
-                            enter = fadeIn(tween(320, easing = FastOutSlowInEasing)),
-                            exit = fadeOut(tween(150))
-                        ) {
+                        if (moodTags.isNotEmpty()) {
                             DetailLabeledLine(
                                 label = if (isTV) "This show is: " else "This film is: ",
                                 value = moodTags.joinToString(", ")
                             )
                         }
+                        if (contentWarnings.isNotEmpty()) {
+                            DetailLabeledLine(
+                                label = "Advisories: ",
+                                value = contentWarnings.joinToString(", ")
+                            )
+                        }
+                        DetailSpecBadge(
+                            text = qualityBadge,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                        if (audioBadge != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    tint = CineTextPrimary.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = audioBadge,
+                                    color = CineTextPrimary.copy(alpha = 0.88f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
-                }
 
-                if (isTwoColumn) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = hPad, end = hPad, top = 4.dp)
-                    ) {
-                        LeftInfoColumn(modifier = Modifier.weight(0.6f))
-                        RightMetaColumn(modifier = Modifier.weight(0.4f))
+                    // Expandable cast line (keeps full cast accessible with D-pad)
+                    if (showCastMoreButton) {
+                        val visibleActors = remember(cast, isCastExpanded) {
+                            cast.take(if (isCastExpanded) 12 else 3)
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.Start,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Cast: ",
+                                color = CineTextSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                            visibleActors.forEachIndexed { idx, member ->
+                                val needsComma = idx < visibleActors.lastIndex || showCastMoreButton
+                                Text(
+                                    text = if (needsComma) "${member.name}, " else member.name,
+                                    color = CineTextPrimary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                            }
+                            DisposableEffect(Unit) {
+                                isCastMoreComposed = true
+                                onDispose { isCastMoreComposed = false }
+                            }
+                            DetailInlineItalicToggle(
+                                text = if (isCastExpanded) "less" else "more",
+                                onClick = { isCastExpanded = !isCastExpanded },
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .focusRequester(castMoreFocusRequester)
+                                    .focusProperties {
+                                        up = heroOrDefault
+                                        left = FocusRequester.Cancel
+                                        right = FocusRequester.Cancel
+                                        down = belowInfo
+                                    }
+                            )
+                        }
                     }
-                } else {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = hPad, end = hPad, top = 4.dp)
-                    ) {
-                        LeftInfoColumn(modifier = Modifier.fillMaxWidth())
-                        RightMetaColumn(modifier = Modifier.fillMaxWidth())
+
+                    // Inline error/retry if network failed with no cached metadata
+                    if (loadError != null && movieDetail == null && showDetail == null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CineCard)
+                                .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = CineAccentRed,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = loadError ?: "Unable to load details.",
+                                color = CineTextSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CineTVButton(
+                                text = "Retry",
+                                isPrimary = false,
+                                onClick = { reloadNonce++ }
+                            )
+                        }
                     }
                 }
             }

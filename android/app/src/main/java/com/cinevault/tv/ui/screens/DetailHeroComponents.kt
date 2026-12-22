@@ -245,6 +245,70 @@ internal fun DetailPrimaryPlayButton(
 }
 
 @Composable
+internal fun DetailActionButton(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (isFocused) 1.02f else 1.0f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "detailActionScale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (isFocused) Color.White else Color.Transparent,
+        animationSpec = tween(durationMillis = 140),
+        label = "detailActionBg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (isFocused) Color.Black else Color.White.copy(alpha = 0.72f),
+        animationSpec = tween(durationMillis = 140),
+        label = "detailActionFg"
+    )
+    val shape = RoundedCornerShape(6.dp)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .zIndex(if (isFocused) 10f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .height(42.dp)
+            .clip(shape)
+            .background(bgColor, shape)
+            .onFocusChanged { isFocused = it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(color = Color.Black.copy(alpha = 0.16f)),
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fgColor,
+            modifier = Modifier.size(21.dp)
+        )
+        Text(
+            text = text,
+            color = fgColor,
+            fontSize = 15.sp,
+            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 internal fun DetailHeroCircleButton(
     icon: ImageVector,
     contentDescription: String,
@@ -252,13 +316,24 @@ internal fun DetailHeroCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 42.dp,
-    subtle: Boolean = false
+    subtle: Boolean = false,
+    ghostResting: Boolean = false
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val restingBg = if (isActive) CineAccentRed else Color.Black.copy(alpha = 0.42f)
-    val restingFg = if (isActive) Color.White else Color.White.copy(alpha = if (subtle) 0.72f else 0.94f)
+    val restingBg = when {
+        isActive -> CineAccentRed
+        ghostResting -> Color.Transparent
+        else -> Color.Black.copy(alpha = 0.42f)
+    }
+    val restingFg = when {
+        isActive -> Color.White
+        subtle -> Color.White.copy(alpha = 0.72f)
+        ghostResting -> Color.White.copy(alpha = 0.86f)
+        else -> Color.White.copy(alpha = 0.94f)
+    }
     val restingBorder = when {
         isActive -> CineAccentRed
+        ghostResting -> Color.Transparent
         subtle -> Color.White.copy(alpha = 0.34f)
         else -> Color.White.copy(alpha = 0.54f)
     }
@@ -267,12 +342,12 @@ internal fun DetailHeroCircleButton(
         onClick = onClick,
         shape = CircleShape,
         containerColor = restingBg,
-        focusedContainerColor = if (isActive) CineAccentRed else Color.Black.copy(alpha = 0.68f),
-        borderWidth = if (isFocused) 3.dp else 1.5.dp,
+        focusedContainerColor = if (isActive) CineAccentRed else Color.White.copy(alpha = 0.22f),
+        borderWidth = if (isFocused) 2.5.dp else if (ghostResting && !isActive) 0.dp else 1.5.dp,
         borderColor = if (isFocused) Color.White else restingBorder,
-        glowColor = Color.White,
-        focusedScale = 1.05f,
-        focusedElevation = 12.dp,
+        glowColor = Color.Transparent,
+        focusedScale = 1.06f,
+        focusedElevation = 0.dp,
         restingElevation = 0.dp,
         isCircle = true,
         onFocusStateChange = { isFocused = it },
@@ -283,7 +358,7 @@ internal fun DetailHeroCircleButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = if (isFocused && !isActive) Color.White else restingFg,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
     }
@@ -293,22 +368,29 @@ internal fun DetailHeroCircleButton(
 internal fun DetailSpecBadge(
     text: String,
     highlighted: Boolean = false,
+    filled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val badgeShape = RoundedCornerShape(3.dp)
+    val bgModifier = if (filled) {
+        Modifier.background(Color.White.copy(alpha = 0.24f), badgeShape)
+    } else {
+        Modifier.border(
+            width = 1.dp,
+            color = if (highlighted) Color.White.copy(alpha = 0.45f) else CineBorder,
+            shape = badgeShape
+        )
+    }
     Text(
         text = text,
-        color = if (highlighted) Color.White else CineTextSecondary,
-        fontSize = if (highlighted) 11.sp else 10.sp,
+        color = if (filled || highlighted) Color.White else CineTextSecondary,
+        fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         modifier = modifier
-            .clip(RoundedCornerShape(3.dp))
-            .border(
-                width = 1.dp,
-                color = if (highlighted) Color.White.copy(alpha = 0.42f) else CineBorder,
-                shape = RoundedCornerShape(3.dp)
-            )
-            .padding(horizontal = 6.dp, vertical = 1.dp)
+            .clip(badgeShape)
+            .then(bgModifier)
+            .padding(horizontal = 6.dp, vertical = 1.5.dp)
     )
 }
 

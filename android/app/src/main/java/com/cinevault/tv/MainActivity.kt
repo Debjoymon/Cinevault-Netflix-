@@ -559,7 +559,7 @@ private fun CineTopNavBarTV(
     onMoveDown: () -> Boolean,
     modifier: Modifier = Modifier
 ) {
-    val inactiveTint = Color.White.copy(alpha = 0.70f)
+    val inactiveTint = Color.White.copy(alpha = 0.72f)
     val avatarRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val centerTabs = remember {
@@ -568,20 +568,24 @@ private fun CineTopNavBarTV(
     val scrimBrush = remember {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to Color.Black.copy(alpha = 0.86f),
-                0.55f to Color.Black.copy(alpha = 0.44f),
+                0.0f to Color.Black.copy(alpha = 0.90f),
+                0.48f to Color.Black.copy(alpha = 0.52f),
+                0.82f to Color.Black.copy(alpha = 0.14f),
                 1.0f to Color.Transparent
             )
         )
     }
 
     val barBackgroundModifier = if (overHeroBackdrop) {
-        Modifier.background(scrimBrush)
+        Modifier
+            .background(scrimBrush)
+            .height(124.dp)
     } else {
         Modifier.background(CineObsidian)
     }
 
     Box(
+        contentAlignment = Alignment.TopCenter,
         modifier = modifier
             .fillMaxWidth()
             .then(barBackgroundModifier)
@@ -589,8 +593,8 @@ private fun CineTopNavBarTV(
             .padding(
                 start = 48.dp,
                 end = 48.dp,
-                top = 20.dp,
-                bottom = if (overHeroBackdrop) 18.dp else 10.dp
+                top = 14.dp,
+                bottom = if (overHeroBackdrop) 0.dp else 10.dp
             )
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
@@ -601,12 +605,12 @@ private fun CineTopNavBarTV(
             }
             .focusGroup()
     ) {
-        // Left: Profile avatar (opens Settings) and search icon directly beside it.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.align(Alignment.CenterStart)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
         ) {
+            // Left: Profile/Settings avatar.
             val settingsSelected = activeTab == TopTab.SETTINGS
             var avatarFocused by remember { mutableStateOf(false) }
             DisposableEffect(TopTab.SETTINGS) {
@@ -618,7 +622,7 @@ private fun CineTopNavBarTV(
                 shape = RoundedCornerShape(8.dp),
                 containerColor = if (settingsSelected) Color.White else Color.Transparent,
                 focusedContainerColor = if (settingsSelected) Color.White else Color.Transparent,
-                borderWidth = if (avatarFocused) 2.dp else if (settingsSelected) 0.dp else 1.dp,
+                borderWidth = if (avatarFocused) 2.5.dp else if (settingsSelected) 0.dp else 1.dp,
                 borderColor = if (avatarFocused) Color.White else Color.White.copy(alpha = 0.24f),
                 glowColor = Color.Transparent,
                 focusedScale = 1.08f,
@@ -627,7 +631,8 @@ private fun CineTopNavBarTV(
                 cornerRadius = 8.dp,
                 onFocusStateChange = { avatarFocused = it },
                 modifier = Modifier
-                    .size(36.dp)
+                    .align(Alignment.CenterStart)
+                    .size(32.dp)
                     .focusRequester(avatarRequester)
                     .focusProperties {
                         up = FocusRequester.Cancel
@@ -651,123 +656,130 @@ private fun CineTopNavBarTV(
                         imageVector = Icons.Default.Person,
                         contentDescription = TopTab.SETTINGS.label,
                         tint = if (settingsSelected) CineObsidian else Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-
-            val searchSelected = activeTab == TopTab.SEARCH
-            var searchFocused by remember { mutableStateOf(false) }
-            DisposableEffect(TopTab.SEARCH) {
-                onTabAttachmentChanged(TopTab.SEARCH, true)
-                onDispose { onTabAttachmentChanged(TopTab.SEARCH, false) }
-            }
-            CineInteractiveSurface(
-                onClick = { onSelectTab(TopTab.SEARCH) },
-                shape = CircleShape,
-                containerColor = if (searchSelected) Color.White.copy(alpha = 0.20f) else Color.Transparent,
-                focusedContainerColor = Color.White,
-                borderWidth = 0.dp,
-                borderColor = Color.Transparent,
-                glowColor = Color.Transparent,
-                focusedScale = 1.08f,
-                focusedElevation = 0.dp,
-                restingElevation = 0.dp,
-                isCircle = true,
-                onFocusStateChange = { searchFocused = it },
-                modifier = Modifier
-                    .size(36.dp)
-                    .focusRequester(searchRequester)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        left = avatarRequester
-                        right = tabFocusRequesters.getValue(centerTabs.first())
-                    }
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = TopTab.SEARCH.label,
-                        tint = when {
-                            searchFocused -> Color.Black
-                            searchSelected -> Color.White
-                            else -> inactiveTint
-                        },
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
-        }
 
-        // Center: Floating Netflix TV category pills (Home, Shows, Movies, My List).
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            centerTabs.forEachIndexed { index, tab ->
-                val selected = activeTab == tab
-                var tabFocused by remember { mutableStateOf(false) }
-                val requester = tabFocusRequesters.getValue(tab)
-                val leftRequester = if (index == 0) searchRequester else tabFocusRequesters.getValue(centerTabs[index - 1])
-                val rightRequester = if (index == centerTabs.lastIndex) FocusRequester.Cancel else tabFocusRequesters.getValue(centerTabs[index + 1])
-
-                DisposableEffect(tab) {
-                    onTabAttachmentChanged(tab, true)
-                    onDispose { onTabAttachmentChanged(tab, false) }
+            // Center: Single floating dark translucent pill wrapping Search + Home + Shows + Movies + My List.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xCC181818))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
+                    .padding(horizontal = 5.dp, vertical = 3.dp)
+            ) {
+                val searchSelected = activeTab == TopTab.SEARCH
+                var searchFocused by remember { mutableStateOf(false) }
+                DisposableEffect(TopTab.SEARCH) {
+                    onTabAttachmentChanged(TopTab.SEARCH, true)
+                    onDispose { onTabAttachmentChanged(TopTab.SEARCH, false) }
                 }
-
                 CineInteractiveSurface(
-                    onClick = { onSelectTab(tab) },
-                    shape = RoundedCornerShape(50),
-                    containerColor = if (selected) Color.White.copy(alpha = 0.20f) else Color.Transparent,
+                    onClick = { onSelectTab(TopTab.SEARCH) },
+                    shape = CircleShape,
+                    containerColor = if (searchSelected) Color.White.copy(alpha = 0.18f) else Color.Transparent,
                     focusedContainerColor = Color.White,
                     borderWidth = 0.dp,
                     borderColor = Color.Transparent,
+                    focusedBorderWidth = 0.dp,
                     glowColor = Color.Transparent,
                     focusedScale = 1.04f,
                     focusedElevation = 0.dp,
                     restingElevation = 0.dp,
-                    isPill = true,
-                    onFocusStateChange = { tabFocused = it },
+                    isCircle = true,
+                    onFocusStateChange = { searchFocused = it },
                     modifier = Modifier
-                        .height(36.dp)
-                        .focusRequester(requester)
+                        .size(34.dp)
+                        .focusRequester(searchRequester)
                         .focusProperties {
                             up = FocusRequester.Cancel
-                            left = leftRequester
-                            right = rightRequester
+                            left = avatarRequester
+                            right = tabFocusRequesters.getValue(centerTabs.first())
                         }
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(36.dp)
-                            .padding(horizontal = 16.dp)
-                    ) {
-                        Text(
-                            text = tab.label,
-                            color = when {
-                                tabFocused -> Color.Black
-                                selected -> Color.White
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = TopTab.SEARCH.label,
+                            tint = when {
+                                searchFocused -> Color.Black
+                                searchSelected -> Color.White
                                 else -> inactiveTint
                             },
-                            fontSize = 14.5.sp,
-                            fontWeight = if (selected || tabFocused) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
-            }
-        }
 
-        // Right: Bold red CineVault vector logo mark.
-        Image(
-            painter = painterResource(id = R.drawable.ic_cinevault_mark),
-            contentDescription = "CineVault",
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(34.dp)
-        )
+                centerTabs.forEachIndexed { index, tab ->
+                    val selected = activeTab == tab
+                    var tabFocused by remember { mutableStateOf(false) }
+                    val requester = tabFocusRequesters.getValue(tab)
+                    val leftRequester = if (index == 0) searchRequester else tabFocusRequesters.getValue(centerTabs[index - 1])
+                    val rightRequester = if (index == centerTabs.lastIndex) FocusRequester.Cancel else tabFocusRequesters.getValue(centerTabs[index + 1])
+
+                    DisposableEffect(tab) {
+                        onTabAttachmentChanged(tab, true)
+                        onDispose { onTabAttachmentChanged(tab, false) }
+                    }
+
+                    CineInteractiveSurface(
+                        onClick = { onSelectTab(tab) },
+                        shape = RoundedCornerShape(50),
+                        containerColor = if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent,
+                        focusedContainerColor = Color.White,
+                        borderWidth = 0.dp,
+                        borderColor = Color.Transparent,
+                        focusedBorderWidth = 0.dp,
+                        glowColor = Color.Transparent,
+                        focusedScale = 1.03f,
+                        focusedElevation = 0.dp,
+                        restingElevation = 0.dp,
+                        isPill = true,
+                        onFocusStateChange = { tabFocused = it },
+                        modifier = Modifier
+                            .height(34.dp)
+                            .focusRequester(requester)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                left = leftRequester
+                                right = rightRequester
+                            }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .padding(horizontal = 18.dp)
+                        ) {
+                            Text(
+                                text = tab.label,
+                                color = when {
+                                    tabFocused -> Color.Black
+                                    selected -> Color.White
+                                    else -> inactiveTint
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = if (selected || tabFocused) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Right: Bold red CineVault vector logo mark.
+            Image(
+                painter = painterResource(id = R.drawable.ic_cinevault_mark),
+                contentDescription = "CineVault",
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(32.dp)
+            )
+        }
     }
 }

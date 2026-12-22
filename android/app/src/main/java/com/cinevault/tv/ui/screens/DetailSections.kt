@@ -237,8 +237,8 @@ internal fun EpisodeRowNetflix(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
-    val rowShape = RoundedCornerShape(6.dp)
-    val thumbShape = RoundedCornerShape(4.dp)
+    val rowShape = RoundedCornerShape(8.dp)
+    val thumbShape = RoundedCornerShape(8.dp)
     val episodeImageRequest = remember(ep.stillURL) {
         ep.stillURL?.let { url ->
             ImageRequest.Builder(context)
@@ -318,15 +318,16 @@ internal fun EpisodeRowNetflix(
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
-        containerColor = Color.Transparent,
-        focusedContainerColor = Color(0xFF202020),
-        borderWidth = if (isFocused) 1.5.dp else 0.dp,
+        containerColor = if (isFocused) Color(0xFF1F1F1F) else Color.Transparent,
+        focusedContainerColor = Color(0xFF1F1F1F),
+        borderWidth = if (isFocused) 2.5.dp else 0.dp,
         borderColor = if (isFocused) Color.White else Color.Transparent,
+        focusedBorderWidth = 2.5.dp,
         glowColor = Color.Transparent,
         focusedScale = 1.015f,
         focusedElevation = 0.dp,
         restingElevation = 0.dp,
-        cornerRadius = 6.dp,
+        cornerRadius = 8.dp,
         pulseGlow = false,
         onFocusStateChange = { isFocused = it },
         modifier = modifier.fillMaxWidth()
@@ -380,21 +381,26 @@ internal fun EpisodeRowNetflix(
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 14.dp, horizontal = 10.dp)
+                    .padding(vertical = 12.dp, horizontal = 12.dp)
             ) {
-                Text(
-                    text = ep.episodeNumber.toString(),
-                    color = if (isFocused) Color.White else Color(0xFFB3B3B3),
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.width(28.dp)
-                )
-                EpisodeThumb(thumbModifier = Modifier.width(176.dp))
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.width(196.dp)
+                ) {
+                    EpisodeThumb(thumbModifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "Episode ${ep.episodeNumber}",
+                        color = if (isFocused) Color.White else Color(0xFFB3B3B3),
+                        fontSize = 12.5.sp,
+                        fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Row(
@@ -405,7 +411,7 @@ internal fun EpisodeRowNetflix(
                         Text(
                             text = ep.name,
                             color = Color.White,
-                            fontSize = 15.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -413,7 +419,7 @@ internal fun EpisodeRowNetflix(
                         )
                         if (ep.formattedRuntime.isNotEmpty()) {
                             Text(
-                                text = ep.formattedRuntime,
+                                text = "(${ep.formattedRuntime})",
                                 color = Color(0xFFB3B3B3),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
@@ -424,9 +430,9 @@ internal fun EpisodeRowNetflix(
                     if (!ep.overview.isNullOrBlank()) {
                         Text(
                             text = ep.overview,
-                            color = Color(0xFFB3B3B3),
-                            fontSize = 13.sp,
-                            lineHeight = 18.5.sp,
+                            color = Color(0xFFC8C8C8),
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
