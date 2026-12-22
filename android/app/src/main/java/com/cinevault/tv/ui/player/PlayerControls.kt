@@ -490,7 +490,7 @@ internal fun TVSeekBarSection(
                 Text(
                     text = "Ends $endsAtLabel",
                     color = Color.White.copy(alpha = 0.62f),
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Normal
                 )
             }
@@ -614,14 +614,14 @@ internal fun UpNextTVCard(
                         Text(
                             text = "NEXT EPISODE",
                             color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.9.sp
                         )
                         Text(
                             text = "in ${countdown}s",
                             color = Color.White,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
@@ -643,7 +643,7 @@ internal fun UpNextTVCard(
                         Text(
                             text = overview,
                             color = CineTextSecondary,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             lineHeight = 15.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

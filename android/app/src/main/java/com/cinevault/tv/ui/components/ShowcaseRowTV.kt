@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -454,8 +455,8 @@ fun ShowcaseRowTV(
                         Text(
                             text = "TOP 10",
                             color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                             letterSpacing = 0.5.sp,
                             maxLines = 1
                         )
@@ -1179,13 +1180,24 @@ fun ShowcaseMetadataPanel(
                     )
                 } else {
                     if (rating != null) {
-                        Text(
-                            text = "★ ${currentItem.formattedRating}",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = currentItem.formattedRating,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
                 if (currentItem.year.isNotEmpty()) {
@@ -1236,7 +1248,7 @@ private fun ShowcaseMetaTag(
     Text(
         text = text,
         color = if (highlighted) Color.White else CineTextSecondary,
-        fontSize = 10.sp,
+        fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.2.sp,
         maxLines = 1,

@@ -360,7 +360,7 @@ internal fun AudioSubtitleSwitcherDialog(
                             Text(
                                 text = prefText,
                                 color = CineTextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 modifier = Modifier.weight(1f)
                             )
                             if (isPreferredFilterEnabled && (totalHiddenCount > 0 || showAllLanguagesOverride)) {
@@ -602,7 +602,7 @@ internal fun AudioSubtitleSwitcherDialog(
                             Text(
                                 text = "Switching reloads audio at the current position.",
                                 color = CineTextSecondary,
-                                fontSize = 11.sp
+                                fontSize = 12.sp
                             )
                         }
                     }

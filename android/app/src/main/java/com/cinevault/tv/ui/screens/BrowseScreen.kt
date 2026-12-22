@@ -24,7 +24,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
@@ -125,7 +125,7 @@ private val moodGenreHubs = listOf(
     MoodGenreHub("scifi", "Sci-Fi Worlds", "878", "10765", Icons.Default.RocketLaunch, 0xFF00ACC1),
     MoodGenreHub("suspense", "Dark Suspense", "53", "80|9648", Icons.Default.Visibility, 0xFF8E24AA),
     MoodGenreHub("drama", "Prestige Drama", "18", "18", Icons.Default.TheaterComedy, 0xFFE50914),
-    MoodGenreHub("animation", "Anime & Animation", "16", "16", Icons.Default.AutoAwesome, 0xFFFB8C00),
+    MoodGenreHub("animation", "Anime & Animation", "16", "16", Icons.Default.Animation, 0xFFFB8C00),
     MoodGenreHub("horror", "Late-Night Horror", "27", "9648|10765", Icons.Default.NightsStay, 0xFFC62828),
     MoodGenreHub("crime", "Crime & Mystery", "80|9648", "80|9648", Icons.Default.Gavel, 0xFF5C6BC0),
     MoodGenreHub("romance", "Romantic Nights", "10749", "10749|18", Icons.Default.Favorite, 0xFFEC407A),

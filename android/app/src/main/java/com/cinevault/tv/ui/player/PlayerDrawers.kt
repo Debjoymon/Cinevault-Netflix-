@@ -446,7 +446,7 @@ internal fun EpisodeDrawerRowItem(
                         Text(
                             text = "PLAYING",
                             color = Color.White,
-                            fontSize = 9.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
@@ -469,7 +469,7 @@ internal fun EpisodeDrawerRowItem(
                     Text(
                         text = episode.formattedRuntime,
                         color = CineTextSecondary,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         maxLines = 1
                     )
                 }
@@ -723,7 +723,7 @@ internal fun SourceDrawerRowItem(
                     Text(
                         text = "PLAYING",
                         color = Color.White,
-                        fontSize = 9.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -735,7 +735,7 @@ internal fun SourceDrawerRowItem(
                     Text(
                         text = res,
                         color = CineObsidian,
-                        fontSize = 10.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -747,7 +747,7 @@ internal fun SourceDrawerRowItem(
                     Text(
                         text = codec,
                         color = Color.White,
-                        fontSize = 10.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -760,7 +760,7 @@ internal fun SourceDrawerRowItem(
                     Text(
                         text = size,
                         color = CineTextSecondary,
-                        fontSize = 11.sp
+                        fontSize = 12.sp
                     )
                 }
             }
@@ -785,7 +785,7 @@ internal fun SourceDrawerRowItem(
                 Text(
                     text = metaParts.joinToString(" · "),
                     color = CineTextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )

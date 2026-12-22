@@ -673,7 +673,6 @@ fun PosterFallbackBox(
                     text = title,
                     color = CineTextSecondary,
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                     maxLines = 3,
@@ -842,8 +841,8 @@ fun MoviePosterCardTV(
                             .background(CineAccentRed)
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
-                        Text("$personalRating/10", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                        Text("$personalRating/10", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 } else if (showRatingBadge && (item.voteAverage ?: 0.0) > 0.0) {
                     Row(
@@ -857,8 +856,8 @@ fun MoviePosterCardTV(
                             .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(10.dp))
-                        Text(item.formattedRating, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Star, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(11.dp))
+                        Text(item.formattedRating, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -911,7 +910,7 @@ fun MoviePosterCardTV(
                 Text(
                     text = item.year,
                     color = if (isFocused) Color.White else CineTextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     maxLines = 1
                 )
             }

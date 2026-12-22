@@ -327,7 +327,7 @@ internal fun MoreLikeThisCardTV(
                     Text(
                         text = topRightText,
                         color = Color.White,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         modifier = Modifier
@@ -403,7 +403,7 @@ internal fun MoreLikeThisCardTV(
                         Text(
                             text = certBadge,
                             color = Color(0xFFE5E5E5),
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             modifier = Modifier
@@ -451,7 +451,7 @@ internal fun MoreLikeThisCardTV(
             Text(
                 text = synopsisText,
                 color = Color(0xFFD2D2D2),
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 lineHeight = 16.sp,
                 minLines = 3,
                 maxLines = 4,

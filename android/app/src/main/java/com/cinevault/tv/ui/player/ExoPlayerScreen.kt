@@ -213,12 +213,47 @@ fun ExoPlayerScreen(
     val subtitleStyleConfig by subtitleSettings.styleConfig.collectAsState()
 
     var reloadSeed by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
+    var timeoutRetryCount by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
+    var stallRetryStage by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
+    var sessionPassthroughOverride by remember(streamUrl, subtitle) { mutableStateOf<Boolean?>(null) }
+    var sessionDecoderOverride by remember(streamUrl, subtitle) { mutableStateOf<AudioDecoderMode?>(null) }
+    var sessionDisableLibass by remember(streamUrl, subtitle) { mutableStateOf(false) }
+    var sessionPreferSafeAudio by remember(streamUrl, subtitle) { mutableStateOf(false) }
+    var pendingRecoveryBanner by remember(streamUrl, subtitle) { mutableStateOf<String?>(null) }
     var pendingStartPosMs by remember(streamUrl, subtitle) { mutableStateOf<Long?>(null) }
     var pendingPlayWhenReady by remember(streamUrl, subtitle) { mutableStateOf(true) }
     var pendingPlaybackSpeed by remember(streamUrl, subtitle) { mutableFloatStateOf(1.0f) }
     var pendingExternalSub by remember(streamUrl, subtitle) { mutableStateOf<SubtitleTrackItem?>(null) }
 
+    val previousEngineRef = remember { arrayOfNulls<CineVaultExoEngine>(1) }
+    val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
+    var mountedAssHandler by remember { mutableStateOf<Any?>(null) }
+
+    fun detachPlayerView(view: PlayerView?, expectedPlayer: Any? = null) {
+        view ?: return
+        if (expectedPlayer == null || view.player === expectedPlayer) {
+            view.player = null
+        }
+        view.overlayFrameLayout?.let { overlay ->
+            for (i in overlay.childCount - 1 downTo 0) {
+                if (overlay.getChildAt(i).tag == "cinevault_libass_overlay") {
+                    overlay.removeViewAt(i)
+                }
+            }
+        }
+        mountedAssHandler = null
+    }
+
+    val effectiveDecoderMode = sessionDecoderOverride ?: audioDecoderMode
+    val effectivePassthrough = sessionPassthroughOverride ?: audioPassthroughEnabled
+    val effectiveLibass = libassEnabled && !sessionDisableLibass
+
     val engine = remember(streamUrl, subtitle, reloadSeed) {
+        previousEngineRef[0]?.let { prev ->
+            prev.release()
+            detachPlayerView(playerViewRef[0], prev.exoPlayer)
+            previousEngineRef[0] = null
+        }
         CineVaultExoEngine(
             context = context,
             downloadManager = downloadManager,
@@ -231,9 +266,9 @@ fun ExoPlayerScreen(
             onSaveProgress = onSaveProgress,
             onPlayNextEpisode = onPlayNextEpisode,
             onError = { errMsg -> onCloseWithError(errMsg) },
-            audioDecoderMode = audioSettings.decoderMode.value,
-            audioPassthroughEnabled = audioSettings.passthroughEnabled.value,
-            libassEnabled = libassEnabled,
+            audioDecoderMode = effectiveDecoderMode,
+            audioPassthroughEnabled = effectivePassthrough,
+            libassEnabled = effectiveLibass,
             libassRenderMode = libassRenderMode,
             initialStartPositionMs = pendingStartPosMs,
             initialPlayWhenReady = pendingPlayWhenReady,
@@ -241,8 +276,73 @@ fun ExoPlayerScreen(
             initialSelectedExternalSubtitle = pendingExternalSub,
             preferredSubtitleLanguages = subtitleSettings.preferredLanguages.value,
             subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value,
-            initialShowControls = initialShowControls
-        )
+            initialShowControls = initialShowControls,
+            preferSafeStereoAudio = sessionPreferSafeAudio,
+            autoPrepare = false,
+            onTimeoutError = { errMsg ->
+                if (timeoutRetryCount < 1) {
+                    timeoutRetryCount += 1
+                    val current = previousEngineRef[0]
+                    if (current != null) {
+                        pendingStartPosMs = current.currentPositionMs()
+                        pendingPlayWhenReady = current.shouldResumePlaying()
+                        pendingPlaybackSpeed = current.playbackSpeed.value
+                        pendingExternalSub = current.currentExternalSubtitle()
+                        current.release()
+                        detachPlayerView(playerViewRef[0], current.exoPlayer)
+                    }
+                    reloadSeed += 1
+                } else {
+                    onCloseWithError(errMsg)
+                }
+            },
+            onPlaybackStalled = {
+                val current = previousEngineRef[0]
+                if (current != null) {
+                    when (stallRetryStage) {
+                        0 -> {
+                            val wasPassthrough = current.audioPassthroughEnabled
+                            stallRetryStage = 1
+                            sessionPassthroughOverride = false
+                            sessionPreferSafeAudio = true
+                            pendingStartPosMs = current.currentPositionMs()
+                            pendingPlayWhenReady = current.shouldResumePlaying()
+                            pendingPlaybackSpeed = current.playbackSpeed.value
+                            pendingExternalSub = current.currentExternalSubtitle()
+                            pendingRecoveryBanner = if (wasPassthrough) {
+                                "Audio passthrough stalled · Switched to PCM"
+                            } else {
+                                "Reinitializing video surface…"
+                            }
+                            current.release()
+                            detachPlayerView(playerViewRef[0], current.exoPlayer)
+                            reloadSeed += 1
+                        }
+                        1 -> {
+                            stallRetryStage = 2
+                            sessionPassthroughOverride = false
+                            sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
+                            sessionDisableLibass = true
+                            sessionPreferSafeAudio = true
+                            pendingStartPosMs = current.currentPositionMs()
+                            pendingPlayWhenReady = current.shouldResumePlaying()
+                            pendingPlaybackSpeed = current.playbackSpeed.value
+                            pendingExternalSub = current.currentExternalSubtitle()
+                            pendingRecoveryBanner = "Retrying with software audio decoder"
+                            current.release()
+                            detachPlayerView(playerViewRef[0], current.exoPlayer)
+                            reloadSeed += 1
+                        }
+                        else -> {
+                            current.showControlsTemporarily(keepVisibleIfPaused = true)
+                            current.showStatusBanner("Playback stalled at 0:00 · Try another source")
+                        }
+                    }
+                }
+            }
+        ).also { created ->
+            previousEngineRef[0] = created
+        }
     }
 
     var showTrackPicker by remember { mutableStateOf(false) }
@@ -262,9 +362,13 @@ fun ExoPlayerScreen(
         pendingPlayWhenReady = engine.shouldResumePlaying()
         pendingPlaybackSpeed = engine.playbackSpeed.value
         pendingExternalSub = engine.currentExternalSubtitle()
+        sessionDecoderOverride = newMode
+        sessionPassthroughOverride = newPassthrough
         audioSettings.setDecoderMode(newMode)
         audioSettings.setPassthroughEnabled(newPassthrough)
         showTrackPicker = false
+        engine.release()
+        detachPlayerView(playerViewRef[0], engine.exoPlayer)
         reloadSeed += 1
     }
     var isRootFocused by remember { mutableStateOf(false) }
@@ -293,6 +397,10 @@ fun ExoPlayerScreen(
     DisposableEffect(engine) {
         onDispose {
             engine.release()
+            detachPlayerView(playerViewRef[0], engine.exoPlayer)
+            if (previousEngineRef[0] === engine) {
+                previousEngineRef[0] = null
+            }
         }
     }
 
@@ -326,7 +434,11 @@ fun ExoPlayerScreen(
         audioPlaybackError == null
 
     LaunchedEffect(engine) {
-        if (reloadSeed > 0) {
+        val recovery = pendingRecoveryBanner
+        if (recovery != null) {
+            pendingRecoveryBanner = null
+            engine.showStatusBanner(recovery)
+        } else if (reloadSeed > 0) {
             val ptLabel = if (engine.audioPassthroughEnabled) "Passthrough On" else "PCM"
             engine.showStatusBanner("Audio: ${engine.audioDecoderMode.shortLabel} · $ptLabel")
         }
@@ -340,7 +452,7 @@ fun ExoPlayerScreen(
 
     LaunchedEffect(isBuffering, isPlaying, hasRenderedFirstFrame) {
         if (!hasRenderedFirstFrame && !isBuffering && isPlaying) {
-            delay(450L)
+            delay(900L)
             onFirstFrameRendered?.invoke()
         }
     }
@@ -505,11 +617,11 @@ fun ExoPlayerScreen(
             .focusRequester(rootFocusRequester)
             .focusable()
     ) {
-        var mountedAssHandler by remember { mutableStateOf<Any?>(null) }
         // Native Media3 ExoPlayer Surface
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
+                    playerViewRef[0] = this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -518,7 +630,7 @@ fun ExoPlayerScreen(
                     isClickable = false
                     isFocusable = false
                     isFocusableInTouchMode = false
-                    setKeepContentOnPlayerReset(true)
+                    setKeepContentOnPlayerReset(false)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     subtitleView?.let { subView ->
                         subView.setStyle(subtitleStyleConfig.toCaptionStyleCompat())
@@ -528,12 +640,15 @@ fun ExoPlayerScreen(
                         subView.setBottomPaddingFraction(0.02f)
                     }
                     player = engine.exoPlayer
+                    post { engine.startPlayback() }
                 }
             },
             update = { view ->
+                playerViewRef[0] = view
                 if (view.player !== engine.exoPlayer) {
                     view.player = engine.exoPlayer
                 }
+                view.post { engine.startPlayback() }
                 val currentOverlayTag = "cinevault_libass_overlay"
                 if (mountedAssHandler !== engine.assHandler) {
                     view.overlayFrameLayout?.let { overlay ->
@@ -605,6 +720,15 @@ fun ExoPlayerScreen(
                     } else {
                         -(posDelta / 100f) * viewportHeightPx * 0.85f
                     }
+                }
+            },
+            onReset = { view ->
+                detachPlayerView(view)
+            },
+            onRelease = { view ->
+                detachPlayerView(view)
+                if (playerViewRef[0] === view) {
+                    playerViewRef[0] = null
                 }
             },
             modifier = Modifier.fillMaxSize()

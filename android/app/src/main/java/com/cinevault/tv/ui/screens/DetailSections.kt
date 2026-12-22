@@ -516,7 +516,7 @@ internal fun TrailerCardNetflix(
                 Text(
                     text = if (isPlaying) "PLAYING" else video.type.uppercase(Locale.US),
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.6.sp,
                     maxLines = 1,

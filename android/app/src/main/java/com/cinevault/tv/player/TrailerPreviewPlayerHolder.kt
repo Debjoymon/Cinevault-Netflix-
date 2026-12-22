@@ -243,23 +243,28 @@ class TrailerPreviewPlayerHolder(
                     .build(),
                 false
             )
+            .setReleaseTimeoutMs(2_500L)
+            .setDetachSurfaceTimeoutMs(4_000L)
             .build().apply {
                 repeatMode = Player.REPEAT_MODE_ONE
                 volume = 0f
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (isReleased) return
                         if (playbackState == Player.STATE_READY && currentActiveCardKey != null) {
                             _isVideoReady.value = true
                         }
                     }
 
                     override fun onRenderedFirstFrame() {
+                        if (isReleased) return
                         if (currentActiveCardKey != null) {
                             _isVideoReady.value = true
                         }
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        if (isReleased) return
                         _isVideoReady.value = false
                         _hasError.value = true
                     }
@@ -367,7 +372,7 @@ class TrailerPreviewPlayerHolder(
         }
     }
 
-    fun stopAndDetach(cardKey: String? = null) {
+    fun stopAndDetach(cardKey: String? = null, releaseExoPlayer: Boolean = false) {
         if (cardKey != null && currentActiveCardKey != cardKey) return
         currentActiveCardKey = null
         currentSource = null
@@ -376,19 +381,27 @@ class TrailerPreviewPlayerHolder(
         pendingYouTubeKey = null
         _isVideoReady.value = false
         _hasError.value = false
-        stopExoOnly()
+        stopExoOnly(releaseExoPlayer = releaseExoPlayer)
         stopYouTubeOnly()
         abandonAudioFocus()
     }
 
-    private fun stopExoOnly() {
-        exoPlayer?.apply {
-            playWhenReady = false
-            stop()
-            clearMediaItems()
-            volume = 0f
+    private fun stopExoOnly(releaseExoPlayer: Boolean = false) {
+        if (releaseExoPlayer) {
+            exoPlayerView?.player = null
+            (exoPlayerView?.parent as? ViewGroup)?.removeView(exoPlayerView)
+            exoPlayerView = null
+            runCatching { exoPlayer?.release() }
+            exoPlayer = null
+        } else {
+            exoPlayer?.apply {
+                playWhenReady = false
+                stop()
+                clearMediaItems()
+                volume = 0f
+            }
+            (exoPlayerView?.parent as? ViewGroup)?.removeView(exoPlayerView)
         }
-        (exoPlayerView?.parent as? ViewGroup)?.removeView(exoPlayerView)
     }
 
     private fun stopYouTubeOnly() {

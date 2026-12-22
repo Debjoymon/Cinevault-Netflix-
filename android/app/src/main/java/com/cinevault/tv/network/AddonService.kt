@@ -373,7 +373,7 @@ object AddonService {
 
         val reason = when {
             streamUrl != null -> null
-            isTorrent -> "P2P BitTorrent source — requires Debrid HTTP stream for ExoPlayer"
+            isTorrent -> "P2P BitTorrent source. Requires a Debrid HTTP stream for ExoPlayer."
             else -> "External link only"
         }
 

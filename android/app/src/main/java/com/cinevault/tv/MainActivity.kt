@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
@@ -251,7 +253,7 @@ fun CineVaultTVRoot(
 
     LaunchedEffect(currentRoute) {
         if (currentRoute is TVRoute.Watch) {
-            sharedTrailerPlayerHolder.stopAndDetach()
+            sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
         }
     }
 
@@ -265,6 +267,9 @@ fun CineVaultTVRoot(
     }
 
     fun navigate(route: TVRoute) {
+        if (route is TVRoute.Watch) {
+            sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
+        }
         backStack.add(route)
     }
 
@@ -481,21 +486,24 @@ fun CineVaultTVRoot(
                 targetState = currentRoute,
                 contentKey = ::routeStateKeyFor,
                 transitionSpec = {
+                    val involvesWatch = targetState is TVRoute.Watch || initialState is TVRoute.Watch
                     val involvesDetail = targetState is TVRoute.Detail || initialState is TVRoute.Detail
-                    if (involvesDetail) {
-                        (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
-                            scaleIn(
-                                initialScale = 0.94f,
-                                animationSpec = tween(300, easing = FastOutSlowInEasing)
-                            )) togetherWith
-                            (fadeOut(tween(220, easing = FastOutSlowInEasing)) +
-                                scaleOut(
-                                    targetScale = 0.97f,
-                                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                                ))
-                    } else {
-                        fadeIn(tween(300, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(200, easing = FastOutSlowInEasing))
+                    when {
+                        involvesWatch -> EnterTransition.None togetherWith ExitTransition.None
+                        involvesDetail ->
+                            (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                                scaleIn(
+                                    initialScale = 0.94f,
+                                    animationSpec = tween(300, easing = FastOutSlowInEasing)
+                                )) togetherWith
+                                (fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                                    scaleOut(
+                                        targetScale = 0.97f,
+                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                    ))
+                        else ->
+                            fadeIn(tween(300, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(200, easing = FastOutSlowInEasing))
                     }
                 },
                 label = "tvRouteNavTransition"

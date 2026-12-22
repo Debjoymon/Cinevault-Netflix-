@@ -295,7 +295,6 @@ private fun PreviewTitleOverlay(title: String) {
         text = title,
         color = Color.White,
         fontSize = 13.sp,
-        fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis

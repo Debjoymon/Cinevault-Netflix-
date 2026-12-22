@@ -159,7 +159,6 @@ internal fun DetailFallbackTitle(
         color = Color.White,
         fontSize = if (isCompact) 24.sp else 32.sp,
         lineHeight = if (isCompact) 30.sp else 38.sp,
-        fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,

@@ -379,7 +379,7 @@ fun ExpandableMovieCard(
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Icon(Icons.Default.Star, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(10.dp))
-                        Text(item.formattedRating, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(item.formattedRating, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -498,7 +498,7 @@ fun ExpandableMovieCard(
                 Text(
                     text = item.year,
                     color = if (isBaseFocused || isExpanded) accentColor else CineTextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     maxLines = 1
                 )
             }
@@ -617,7 +617,7 @@ fun ExpandableMovieCard(
                         elevation = 24.dp,
                         shape = popupShape,
                         ambientColor = Color.Black.copy(alpha = 0.75f),
-                        spotColor = accentColor.copy(alpha = 0.35f)
+                        spotColor = Color.Black.copy(alpha = 0.75f)
                     )
                     .clip(popupShape)
                     .background(CineCard)
@@ -788,13 +788,24 @@ private fun ExpandedCardInfoPanel(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (hasRating) {
-                Text(
-                    text = "★ ${item.formattedRating}",
-                    color = CineAccentRed,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = CineAccentRed,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = item.formattedRating,
+                        color = CineAccentRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
                 MetaSeparatorDot()
             }
             if (cert != null) {
@@ -805,7 +816,7 @@ private fun ExpandedCardInfoPanel(
                 Text(
                     text = durationOrSeasons,
                     color = CineTextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -821,7 +832,7 @@ private fun ExpandedCardInfoPanel(
             Text(
                 text = genresText,
                 color = CineTextPrimary.copy(alpha = 0.88f),
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -835,7 +846,7 @@ private fun MetaSeparatorDot() {
     Text(
         text = "•",
         color = CineTextSecondary.copy(alpha = 0.65f),
-        fontSize = 10.sp
+        fontSize = 12.sp
     )
 }
 
@@ -844,7 +855,7 @@ private fun CompactMetaTag(text: String) {
     Text(
         text = text,
         color = CineTextPrimary.copy(alpha = 0.90f),
-        fontSize = 9.5.sp,
+        fontSize = 12.sp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         modifier = Modifier

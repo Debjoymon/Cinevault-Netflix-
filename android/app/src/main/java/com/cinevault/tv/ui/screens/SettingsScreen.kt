@@ -522,7 +522,7 @@ fun SettingsScreen() {
                             text = if (passthroughEnabled) {
                                 "Sends compressed audio (such as AC-3 and E-AC-3) directly over HDMI when supported by your TV or receiver"
                             } else {
-                                "Off — decodes audio to PCM on the device for TV speakers or compatibility"
+                                "Off: decodes audio to PCM on the device for TV speakers or compatibility"
                             },
                             color = CineTextSecondary,
                             fontSize = 14.sp
@@ -601,9 +601,9 @@ fun SettingsScreen() {
                         )
                         Text(
                             text = if (libassEnabled) {
-                                "On — renders ASS/SSA tracks with libass and embedded fonts"
+                                "On: renders ASS/SSA tracks with libass and embedded fonts"
                             } else {
-                                "Off — uses Media3's built-in SubtitleView for all tracks"
+                                "Off: uses Media3's built-in SubtitleView for all tracks"
                             },
                             color = CineTextSecondary,
                             fontSize = 14.sp
@@ -750,11 +750,11 @@ fun SettingsScreen() {
                         Text(
                             text = when {
                                 onlyShowPreferredSubtitles && preferredSubLanguages.isNotEmpty() ->
-                                    "On — hides subtitles in other languages from the player's Subtitles list"
+                                    "On: hides subtitles in other languages from the player's Subtitles list"
                                 onlyShowPreferredSubtitles ->
-                                    "On — select at least one preferred language above to filter the player's Subtitles list"
+                                    "On: select at least one preferred language above to filter the player's Subtitles list"
                                 else ->
-                                    "Off — shows all available embedded and external subtitle languages in the player"
+                                    "Off: shows all available embedded and external subtitle languages in the player"
                             },
                             color = CineTextSecondary,
                             fontSize = 14.sp
@@ -883,7 +883,7 @@ fun SettingsScreen() {
                     Text(
                         text = "Live Preview · Size ${subtitleStyleConfig.fontSizePercent}% · Pos ${subtitleStyleConfig.verticalPositionPercent}%",
                         color = Color.White.copy(alpha = 0.55f),
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(top = 10.dp)
@@ -1193,9 +1193,9 @@ fun SettingsScreen() {
                         )
                         Text(
                             text = if (sourceFilterConfig.autoPlayFirstSource) {
-                                "On — jumps straight into playback using the #1 filtered source (switch anytime from Sources inside the player)"
+                                "On: starts playback with the top filtered source (switch anytime from Sources inside the player)"
                             } else {
-                                "Off — opens the source selection list before playback"
+                                "Off: opens the source selection list before playback"
                             },
                             color = CineTextSecondary,
                             fontSize = 14.sp
@@ -1273,7 +1273,7 @@ fun SettingsScreen() {
                         Text(
                             text = groupName.uppercase(),
                             color = CineTextSecondary,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.6.sp
                         )
@@ -1284,7 +1284,7 @@ fun SettingsScreen() {
                             tags.forEach { tag ->
                                 val isExcluded = tag in sourceFilterConfig.excludedTags
                                 CineChip(
-                                    text = if (isExcluded) "✕ ${tag.label}" else tag.label,
+                                    text = if (isExcluded) "Hide ${tag.label}" else tag.label,
                                     isSelected = isExcluded,
                                     onClick = { sourceFilterStore.toggleExcludedTag(tag) }
                                 )

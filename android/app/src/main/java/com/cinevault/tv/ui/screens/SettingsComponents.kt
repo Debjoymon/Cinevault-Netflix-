@@ -288,7 +288,7 @@ internal fun CompanionConnectionDetails(
             )
         }
         Spacer(modifier = Modifier.height(4.dp))
-        Text(text = "SECURITY PIN FOR PHONE", color = CineTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(text = "SECURITY PIN FOR PHONE", color = CineTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text(
             text = pin,
             color = CineAccentRed,

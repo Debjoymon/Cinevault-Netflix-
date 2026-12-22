@@ -953,7 +953,7 @@ fun WatchScreen(
                                                 Text(
                                                     text = res,
                                                     color = Color.White,
-                                                    fontSize = 11.sp,
+                                                    fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(4.dp))
@@ -965,7 +965,7 @@ fun WatchScreen(
                                                 Text(
                                                     text = codec,
                                                     color = Color.White,
-                                                    fontSize = 11.sp,
+                                                    fontSize = 12.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(4.dp))

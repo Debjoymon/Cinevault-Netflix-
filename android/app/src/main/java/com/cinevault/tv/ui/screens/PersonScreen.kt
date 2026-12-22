@@ -183,7 +183,6 @@ fun PersonScreen(
                                         text = p.name,
                                         color = CineTextPrimary,
                                         fontSize = 28.sp,
-                                        fontFamily = FontFamily.Serif,
                                         fontWeight = FontWeight.Bold
                                     )
                                     if (!p.knownForDepartment.isNullOrBlank()) {
