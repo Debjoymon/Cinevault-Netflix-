@@ -653,15 +653,23 @@ fun SettingsScreen() {
                         modifier = Modifier.weight(1f)
                     )
                     if (preferredSubLanguages.isNotEmpty()) {
+                        var clearFocused by remember { mutableStateOf(false) }
                         Text(
                             text = "Clear",
-                            color = CineAccentRed,
+                            color = if (clearFocused) Color.White else CineAccentRed,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
+                                .background(if (clearFocused) CineAccentRed else Color.Transparent)
+                                .border(
+                                    width = if (clearFocused) 2.dp else 0.dp,
+                                    color = if (clearFocused) Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .onFocusChanged { clearFocused = it.hasFocus }
                                 .clickable { subtitleStore.clearPreferredLanguages() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -1289,15 +1297,23 @@ fun SettingsScreen() {
                         modifier = Modifier.weight(1f)
                     )
                     if (sourceFilterConfig.excludedTags.isNotEmpty()) {
+                        var clearFocused by remember { mutableStateOf(false) }
                         Text(
                             text = "Clear (${sourceFilterConfig.excludedTags.size})",
-                            color = CineAccentRed,
+                            color = if (clearFocused) Color.White else CineAccentRed,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
+                                .background(if (clearFocused) CineAccentRed else Color.Transparent)
+                                .border(
+                                    width = if (clearFocused) 2.dp else 0.dp,
+                                    color = if (clearFocused) Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .onFocusChanged { clearFocused = it.hasFocus }
                                 .clickable { sourceFilterStore.clearExcludedTags() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -1346,15 +1362,23 @@ fun SettingsScreen() {
                         modifier = Modifier.weight(1f)
                     )
                     if (sourceFilterConfig.preferredLanguages.isNotEmpty()) {
+                        var clearFocused by remember { mutableStateOf(false) }
                         Text(
                             text = "Clear",
-                            color = CineAccentRed,
+                            color = if (clearFocused) Color.White else CineAccentRed,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
+                                .background(if (clearFocused) CineAccentRed else Color.Transparent)
+                                .border(
+                                    width = if (clearFocused) 2.dp else 0.dp,
+                                    color = if (clearFocused) Color.White else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .onFocusChanged { clearFocused = it.hasFocus }
                                 .clickable { sourceFilterStore.clearPreferredLanguages() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
