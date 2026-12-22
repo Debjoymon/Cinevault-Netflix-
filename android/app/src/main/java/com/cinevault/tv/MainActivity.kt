@@ -36,10 +36,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
@@ -68,13 +68,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -86,7 +87,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -103,13 +103,13 @@ import com.cinevault.tv.ui.screens.SearchScreen
 import com.cinevault.tv.ui.screens.SeeAllScreen
 import com.cinevault.tv.ui.screens.SettingsScreen
 import com.cinevault.tv.ui.screens.WatchScreen
-import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineVaultTVTheme
 import com.cinevault.tv.util.PerfLogger
 import com.cinevault.tv.viewmodel.HomeCategory
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.atomic.AtomicLong
 
@@ -217,6 +217,9 @@ fun CineVaultTVRoot(
     var homeFocusTrigger by remember { mutableIntStateOf(0) }
     var browseFocusTrigger by remember { mutableIntStateOf(0) }
     var hasHomeRows by remember { mutableStateOf(false) }
+    var isTopNavFocused by remember { mutableStateOf(false) }
+    var pendingTopNavFocusTab by remember { mutableStateOf<TopTab?>(null) }
+    var suppressHomeInitialFocus by remember { mutableStateOf(false) }
     val navTabFocusRequesters = remember { TopTab.entries.associateWith { FocusRequester() } }
     val attachedNavTabs = remember { mutableSetOf<TopTab>() }
 
@@ -300,12 +303,51 @@ fun CineVaultTVRoot(
         }
     }
 
+    fun requestTopNavFocus(preferredTab: TopTab = activeTab): Boolean {
+        val targetTab = if (attachedNavTabs.contains(preferredTab)) {
+            preferredTab
+        } else if (attachedNavTabs.contains(TopTab.HOME)) {
+            TopTab.HOME
+        } else {
+            return false
+        }
+        return runCatching {
+            navTabFocusRequesters.getValue(targetTab).requestFocus()
+            true
+        }.getOrDefault(false)
+    }
+
+    LaunchedEffect(pendingTopNavFocusTab, activeTab) {
+        val target = pendingTopNavFocusTab ?: return@LaunchedEffect
+        if (activeTab != target) return@LaunchedEffect
+        for (attempt in 0 until 12) {
+            withFrameNanos { }
+            if (attachedNavTabs.contains(target) && requestTopNavFocus(target)) {
+                isTopNavFocused = true
+                break
+            }
+            delay(25L)
+        }
+        pendingTopNavFocusTab = null
+    }
+
     androidx.activity.compose.BackHandler(enabled = backStack.size > 1) {
         popBack()
     }
-    androidx.activity.compose.BackHandler(enabled = backStack.size == 1 && activeTab != TopTab.HOME) {
-        activeTab = TopTab.HOME
-        homeFocusTrigger++
+    androidx.activity.compose.BackHandler(
+        enabled = backStack.size == 1 && (!isTopNavFocused || activeTab != TopTab.HOME)
+    ) {
+        if (!isTopNavFocused) {
+            if (!requestTopNavFocus(activeTab) && activeTab != TopTab.HOME) {
+                suppressHomeInitialFocus = true
+                pendingTopNavFocusTab = TopTab.HOME
+                activeTab = TopTab.HOME
+            }
+        } else if (activeTab != TopTab.HOME) {
+            suppressHomeInitialFocus = true
+            pendingTopNavFocusTab = TopTab.HOME
+            activeTab = TopTab.HOME
+        }
     }
 
     Column(
@@ -333,20 +375,9 @@ fun CineVaultTVRoot(
                                     HomeCategory.MOVIES -> TopTab.MOVIES
                                 }
                             }
-                            fun requestTopNavFocus(): Boolean {
-                                val targetTab = if (attachedNavTabs.contains(activeTab)) {
-                                    activeTab
-                                } else {
-                                    TopTab.HOME
-                                }
-                                if (!attachedNavTabs.contains(targetTab)) return false
-                                return runCatching {
-                                    navTabFocusRequesters.getValue(targetTab).requestFocus()
-                                    true
-                                }.getOrDefault(false)
-                            }
                             fun moveDownFromTopNav(): Boolean {
                                 if (isHomeTab && hasHomeRows) {
+                                    suppressHomeInitialFocus = false
                                     homeFocusTrigger++
                                     return true
                                 }
@@ -359,14 +390,30 @@ fun CineVaultTVRoot(
                                     TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES -> HomeScreen(
                                         category = homeCategory,
                                         onSelectCategory = ::selectHomeCategory,
-                                        onOpenDetail = ::openDetail,
-                                        onOpenWatch = { navigate(TVRoute.Watch(it)) },
-                                        onOpenSettings = { activeTab = TopTab.SETTINGS },
-                                        onOpenSearch = { activeTab = TopTab.SEARCH },
-                                        onOpenMyList = { activeTab = TopTab.LIBRARY },
-                                        onMoveToTopNav = ::requestTopNavFocus,
+                                        onOpenDetail = {
+                                            suppressHomeInitialFocus = false
+                                            openDetail(it)
+                                        },
+                                        onOpenWatch = {
+                                            suppressHomeInitialFocus = false
+                                            navigate(TVRoute.Watch(it))
+                                        },
+                                        onOpenSettings = {
+                                            suppressHomeInitialFocus = false
+                                            activeTab = TopTab.SETTINGS
+                                        },
+                                        onOpenSearch = {
+                                            suppressHomeInitialFocus = false
+                                            activeTab = TopTab.SEARCH
+                                        },
+                                        onOpenMyList = {
+                                            suppressHomeInitialFocus = false
+                                            activeTab = TopTab.LIBRARY
+                                        },
+                                        onMoveToTopNav = { requestTopNavFocus(activeTab) },
                                         onHasRowsChanged = { hasHomeRows = it },
                                         focusContentTrigger = homeFocusTrigger,
+                                        suppressInitialFocus = suppressHomeInitialFocus,
                                         sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
                                         isRouteActive = isRouteActive
                                     )
@@ -392,7 +439,16 @@ fun CineVaultTVRoot(
                                     onTabAttachmentChanged = { tab, attached ->
                                         if (attached) attachedNavTabs.add(tab) else attachedNavTabs.remove(tab)
                                     },
-                                    onSelectTab = { activeTab = it },
+                                    onFocusChanged = { focused ->
+                                        if (focused || pendingTopNavFocusTab == null) {
+                                            isTopNavFocused = focused
+                                        }
+                                    },
+                                    onSelectTab = {
+                                        suppressHomeInitialFocus = false
+                                        pendingTopNavFocusTab = null
+                                        activeTab = it
+                                    },
                                     onMoveDown = ::moveDownFromTopNav,
                                     modifier = Modifier.align(Alignment.TopCenter)
                                 )
@@ -406,7 +462,16 @@ fun CineVaultTVRoot(
                                     onTabAttachmentChanged = { tab, attached ->
                                         if (attached) attachedNavTabs.add(tab) else attachedNavTabs.remove(tab)
                                     },
-                                    onSelectTab = { activeTab = it },
+                                    onFocusChanged = { focused ->
+                                        if (focused || pendingTopNavFocusTab == null) {
+                                            isTopNavFocused = focused
+                                        }
+                                    },
+                                    onSelectTab = {
+                                        suppressHomeInitialFocus = false
+                                        pendingTopNavFocusTab = null
+                                        activeTab = it
+                                    },
                                     onMoveDown = ::moveDownFromTopNav
                                 )
                                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -492,19 +557,19 @@ fun CineVaultTVRoot(
                     when {
                         involvesWatch -> EnterTransition.None togetherWith ExitTransition.None
                         involvesDetail ->
-                            (fadeIn(tween(300, easing = FastOutSlowInEasing)) +
+                            (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
                                 scaleIn(
-                                    initialScale = 0.94f,
-                                    animationSpec = tween(300, easing = FastOutSlowInEasing)
+                                    initialScale = 0.96f,
+                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
                                 )) togetherWith
-                                (fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                                (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
                                     scaleOut(
-                                        targetScale = 0.97f,
-                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                        targetScale = 0.985f,
+                                        animationSpec = tween(150, easing = FastOutSlowInEasing)
                                     ))
                         else ->
-                            fadeIn(tween(300, easing = FastOutSlowInEasing)) togetherWith
-                                fadeOut(tween(200, easing = FastOutSlowInEasing))
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(120, easing = FastOutSlowInEasing))
                     }
                 },
                 label = "tvRouteNavTransition"
@@ -557,9 +622,11 @@ private fun CineTopNavBarTV(
     onTabAttachmentChanged: (TopTab, Boolean) -> Unit,
     onSelectTab: (TopTab) -> Unit,
     onMoveDown: () -> Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFocusChanged: (Boolean) -> Unit = {}
 ) {
-    val inactiveTint = Color.White.copy(alpha = 0.72f)
+    val inactiveTint = Color.White.copy(alpha = 0.90f)
+    val selectedPillColor = if (overHeroBackdrop) Color(0xDD2C2C2C) else Color(0xFF2C2C2C)
     val avatarRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val centerTabs = remember {
@@ -568,9 +635,9 @@ private fun CineTopNavBarTV(
     val scrimBrush = remember {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to Color.Black.copy(alpha = 0.90f),
-                0.48f to Color.Black.copy(alpha = 0.52f),
-                0.82f to Color.Black.copy(alpha = 0.14f),
+                0.0f to Color.Black.copy(alpha = 0.92f),
+                0.48f to Color.Black.copy(alpha = 0.56f),
+                0.82f to Color.Black.copy(alpha = 0.16f),
                 1.0f to Color.Transparent
             )
         )
@@ -579,9 +646,9 @@ private fun CineTopNavBarTV(
     val barBackgroundModifier = if (overHeroBackdrop) {
         Modifier
             .background(scrimBrush)
-            .height(124.dp)
+            .height(128.dp)
     } else {
-        Modifier.background(CineObsidian)
+        Modifier.background(Color.Black)
     }
 
     Box(
@@ -593,8 +660,8 @@ private fun CineTopNavBarTV(
             .padding(
                 start = 48.dp,
                 end = 48.dp,
-                top = 14.dp,
-                bottom = if (overHeroBackdrop) 0.dp else 10.dp
+                top = 16.dp,
+                bottom = if (overHeroBackdrop) 0.dp else 12.dp
             )
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
@@ -603,74 +670,82 @@ private fun CineTopNavBarTV(
                     false
                 }
             }
+            .onFocusChanged { onFocusChanged(it.hasFocus) }
             .focusGroup()
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(48.dp)
         ) {
-            // Left: Profile/Settings avatar.
+            // Left: Rounded-square profile/settings avatar with subtle dropdown chevron.
             val settingsSelected = activeTab == TopTab.SETTINGS
             var avatarFocused by remember { mutableStateOf(false) }
             DisposableEffect(TopTab.SETTINGS) {
                 onTabAttachmentChanged(TopTab.SETTINGS, true)
                 onDispose { onTabAttachmentChanged(TopTab.SETTINGS, false) }
             }
-            CineInteractiveSurface(
-                onClick = { onSelectTab(TopTab.SETTINGS) },
-                shape = RoundedCornerShape(8.dp),
-                containerColor = if (settingsSelected) Color.White else Color.Transparent,
-                focusedContainerColor = if (settingsSelected) Color.White else Color.Transparent,
-                borderWidth = if (avatarFocused) 2.5.dp else if (settingsSelected) 0.dp else 1.dp,
-                borderColor = if (avatarFocused) Color.White else Color.White.copy(alpha = 0.24f),
-                glowColor = Color.Transparent,
-                focusedScale = 1.08f,
-                focusedElevation = 0.dp,
-                restingElevation = 0.dp,
-                cornerRadius = 8.dp,
-                onFocusStateChange = { avatarFocused = it },
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(32.dp)
-                    .focusRequester(avatarRequester)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        left = FocusRequester.Cancel
-                        right = searchRequester
-                    }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.align(Alignment.CenterStart)
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
+                CineInteractiveSurface(
+                    onClick = { onSelectTab(TopTab.SETTINGS) },
+                    shape = RoundedCornerShape(6.dp),
+                    containerColor = if (settingsSelected) Color.White else Color.Transparent,
+                    focusedContainerColor = if (settingsSelected) Color.White else Color.Transparent,
+                    borderWidth = if (avatarFocused) 2.dp else 0.dp,
+                    borderColor = if (avatarFocused) Color.White else Color.Transparent,
+                    focusedBorderWidth = 2.dp,
+                    glowColor = Color.Transparent,
+                    focusedScale = 1.06f,
+                    focusedElevation = 0.dp,
+                    restingElevation = 0.dp,
+                    cornerRadius = 6.dp,
+                    onFocusStateChange = { avatarFocused = it },
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            if (settingsSelected) {
-                                Brush.linearGradient(listOf(Color.White, Color.White))
-                            } else {
-                                Brush.linearGradient(listOf(Color(0xFF3A7BD5), Color(0xFF1F4E8C)))
-                            }
-                        )
+                        .size(32.dp)
+                        .focusRequester(avatarRequester)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = searchRequester
+                        }
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = TopTab.SETTINGS.label,
-                        tint = if (settingsSelected) CineObsidian else Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                if (settingsSelected) {
+                                    Brush.linearGradient(listOf(Color.White, Color.White))
+                                } else {
+                                    Brush.linearGradient(listOf(Color(0xFF7B2FF7), Color(0xFF3A7BD5)))
+                                }
+                            )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = TopTab.SETTINGS.label,
+                            tint = if (settingsSelected) CineObsidian else Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = if (avatarFocused) 0.95f else 0.62f),
+                    modifier = Modifier.size(18.dp)
+                )
             }
 
-            // Center: Single floating dark translucent pill wrapping Search + Home + Shows + Movies + My List.
+            // Center: Clean borderless navigation row (no outer capsule wrapper).
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xCC181818))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(50))
-                    .padding(horizontal = 5.dp, vertical = 3.dp)
+                modifier = Modifier.align(Alignment.Center)
             ) {
                 val searchSelected = activeTab == TopTab.SEARCH
                 var searchFocused by remember { mutableStateOf(false) }
@@ -681,19 +756,19 @@ private fun CineTopNavBarTV(
                 CineInteractiveSurface(
                     onClick = { onSelectTab(TopTab.SEARCH) },
                     shape = CircleShape,
-                    containerColor = if (searchSelected) Color.White.copy(alpha = 0.18f) else Color.Transparent,
+                    containerColor = if (searchSelected) selectedPillColor else Color.Transparent,
                     focusedContainerColor = Color.White,
                     borderWidth = 0.dp,
                     borderColor = Color.Transparent,
                     focusedBorderWidth = 0.dp,
                     glowColor = Color.Transparent,
-                    focusedScale = 1.04f,
+                    focusedScale = 1.03f,
                     focusedElevation = 0.dp,
                     restingElevation = 0.dp,
                     isCircle = true,
                     onFocusStateChange = { searchFocused = it },
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(42.dp)
                         .focusRequester(searchRequester)
                         .focusProperties {
                             up = FocusRequester.Cancel
@@ -710,7 +785,7 @@ private fun CineTopNavBarTV(
                                 searchSelected -> Color.White
                                 else -> inactiveTint
                             },
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
@@ -730,19 +805,19 @@ private fun CineTopNavBarTV(
                     CineInteractiveSurface(
                         onClick = { onSelectTab(tab) },
                         shape = RoundedCornerShape(50),
-                        containerColor = if (selected) Color.White.copy(alpha = 0.18f) else Color.Transparent,
+                        containerColor = if (selected) selectedPillColor else Color.Transparent,
                         focusedContainerColor = Color.White,
                         borderWidth = 0.dp,
                         borderColor = Color.Transparent,
                         focusedBorderWidth = 0.dp,
                         glowColor = Color.Transparent,
-                        focusedScale = 1.03f,
+                        focusedScale = 1.02f,
                         focusedElevation = 0.dp,
                         restingElevation = 0.dp,
                         isPill = true,
                         onFocusStateChange = { tabFocused = it },
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(42.dp)
                             .focusRequester(requester)
                             .focusProperties {
                                 up = FocusRequester.Cancel
@@ -753,8 +828,8 @@ private fun CineTopNavBarTV(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .height(34.dp)
-                                .padding(horizontal = 18.dp)
+                                .height(42.dp)
+                                .padding(horizontal = 24.dp)
                         ) {
                             Text(
                                 text = tab.label,
@@ -763,8 +838,8 @@ private fun CineTopNavBarTV(
                                     selected -> Color.White
                                     else -> inactiveTint
                                 },
-                                fontSize = 14.sp,
-                                fontWeight = if (selected || tabFocused) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 15.sp,
+                                fontWeight = if (selected || tabFocused) FontWeight.Bold else FontWeight.SemiBold,
                                 maxLines = 1
                             )
                         }
@@ -778,7 +853,7 @@ private fun CineTopNavBarTV(
                 contentDescription = "CineVault",
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .size(32.dp)
+                    .size(36.dp)
             )
         }
     }

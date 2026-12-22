@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,14 +29,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,7 +82,6 @@ import com.cinevault.tv.model.OfflineDownloadState
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.PosterGradientPalette
 import com.cinevault.tv.model.StreamItem
-import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.SourceFilterEngine
@@ -133,9 +130,74 @@ fun WatchScreen(
     var loadedSeasons by remember(target.id) { mutableStateOf(target.seasons) }
     var episodes by remember(target.id) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
 
-    var streams by remember(target.id) { mutableStateOf<List<ParsedStream>>(emptyList()) }
-    var subtitles by remember(target.id) { mutableStateOf<List<SubtitleTrackItem>>(emptyList()) }
-    var addonErrors by remember(target.id) { mutableStateOf<List<String>>(emptyList()) }
+    val initialHasStreamAddon = remember(target.id) {
+        addons.any { it.enabled && it.supportsStreams }
+    }
+    val initialCachedResult = remember(target.id) {
+        val resolvedImdb = target.imdbId?.takeIf { it.isNotBlank() }
+        if (target.initialStreamURL.isNullOrBlank() &&
+            sourceFilterConfig.autoPlayFirstSource &&
+            initialHasStreamAddon &&
+            resolvedImdb != null
+        ) {
+            AddonService.getCachedStreams(
+                mediaType = target.mediaType,
+                imdbId = resolvedImdb,
+                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                addons = addons
+            )
+        } else {
+            null
+        }
+    }
+    val initialCachedPlayable = remember(target.id) {
+        val direct = initialCachedResult?.streams.orEmpty().filter { it.isDirectInAppPlayable }
+        if (direct.isEmpty()) {
+            null
+        } else {
+            SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched.firstOrNull()
+        }
+    }
+    val initialResumeStream = remember(target.id) {
+        target.initialStreamURL?.takeIf { it.isNotBlank() }?.let { url ->
+            StreamItem(
+                title = target.title,
+                providerName = target.initialStreamTitle ?: "Continue Watching",
+                url = url,
+                quality = "Resume",
+                isHLS = url.lowercase().contains(".m3u8")
+            )
+        }
+    }
+    val initialAutoStream = remember(target.id) {
+        initialResumeStream ?: initialCachedPlayable?.url?.let { url ->
+            StreamItem(
+                title = target.title,
+                providerName = initialCachedPlayable.addonName,
+                url = url,
+                quality = initialCachedPlayable.resolution ?: "Auto",
+                isHLS = initialCachedPlayable.isHLS,
+                requestHeaders = initialCachedPlayable.requestHeaders
+            )
+        }
+    }
+    val initialResumeSeconds = remember(target.id) {
+        when {
+            initialResumeStream != null -> target.resumeTimeSeconds
+            initialCachedPlayable != null -> store.savedProgress(
+                tmdbId = target.tmdbId,
+                mediaType = target.mediaType,
+                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
+            )?.positionSeconds
+            else -> null
+        }
+    }
+
+    var streams by remember(target.id) { mutableStateOf(initialCachedResult?.streams.orEmpty()) }
+    var subtitles by remember(target.id) { mutableStateOf(initialCachedResult?.subtitles.orEmpty()) }
+    var addonErrors by remember(target.id) { mutableStateOf(initialCachedResult?.errors.orEmpty()) }
     var isLoadingStreams by remember(target.id) { mutableStateOf(false) }
     var isRefreshingSubtitles by remember(target.id) { mutableStateOf(false) }
 
@@ -143,36 +205,26 @@ fun WatchScreen(
     var selectedLanguage by remember { mutableStateOf("All") }
     var bypassSourceFilters by remember(target.id) { mutableStateOf(false) }
 
-    var activeStream by remember { mutableStateOf<StreamItem?>(null) }
-    var activeStreamSeason by remember(target.id) { mutableIntStateOf(target.season ?: 1) }
-    var activeStreamEpisode by remember(target.id) { mutableIntStateOf(target.episode ?: 1) }
+    var activeStream by remember(target.id) { mutableStateOf(initialAutoStream) }
+    var activeStreamSeason by remember(target.id) { mutableIntStateOf(selectedSeason) }
+    var activeStreamEpisode by remember(target.id) { mutableIntStateOf(selectedEpisode) }
     var activeStreamEpisodeTitle by remember(target.id) { mutableStateOf(target.episodeTitle) }
-    var resumeSecondsForPlayer by remember { mutableStateOf<Double?>(null) }
-    var showPlayer by remember { mutableStateOf(false) }
-    var playbackError by remember { mutableStateOf<String?>(null) }
-    var didAutoLaunchInitial by remember(target.id) { mutableStateOf(false) }
+    var resumeSecondsForPlayer by remember(target.id) { mutableStateOf(initialResumeSeconds) }
+    var showPlayer by remember(target.id) { mutableStateOf(initialAutoStream != null) }
+    var playbackError by remember(target.id) { mutableStateOf<String?>(null) }
+    var didAutoLaunchInitial by remember(target.id) { mutableStateOf(initialAutoStream != null) }
     var isAutoSelectingFirstSource by remember(target.id) {
-        val hasStreamAddon = addons.any { it.enabled && it.supportsStreams }
-        val hasWarmCache = !target.imdbId.isNullOrBlank() &&
-            hasStreamAddon &&
-            AddonService.getCachedStreams(
-                mediaType = target.mediaType,
-                imdbId = target.imdbId,
-                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-                addons = addons
-            )?.streams?.any { it.isDirectInAppPlayable } == true
         mutableStateOf(
-            sourceFilterConfig.autoPlayFirstSource &&
+            initialAutoStream == null &&
+                sourceFilterConfig.autoPlayFirstSource &&
                 target.initialStreamURL.isNullOrBlank() &&
-                hasStreamAddon &&
-                !hasWarmCache
+                initialHasStreamAddon
         )
     }
-    var autoLaunchedSession by remember(target.id) { mutableStateOf(false) }
+    var autoLaunchedSession by remember(target.id) { mutableStateOf(initialAutoStream != null) }
     var didCompleteInitialReveal by remember(target.id) { mutableStateOf(false) }
     var palette by remember(target.id) { mutableStateOf<PosterGradientPalette?>(null) }
-    var drawerSeason by remember(target.id) { mutableIntStateOf(target.season ?: 1) }
+    var drawerSeason by remember(target.id) { mutableIntStateOf(selectedSeason) }
     var drawerEpisodes by remember(target.id) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var isLoadingDrawerEpisodes by remember(target.id) { mutableStateOf(false) }
     var switchingEpisodeLabel by remember(target.id) { mutableStateOf<String?>(null) }
@@ -296,12 +348,6 @@ fun WatchScreen(
     }
 
     LaunchedEffect(target.id) {
-        var currentImdb = imdbId
-        if (currentImdb.isNullOrBlank() && target.tmdbId > 0) {
-            currentImdb = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
-            imdbId = currentImdb
-        }
-
         if (!didAutoLaunchInitial && !target.initialStreamURL.isNullOrBlank()) {
             didAutoLaunchInitial = true
             autoLaunchedSession = true
@@ -320,7 +366,18 @@ fun WatchScreen(
             showPlayer = true
         }
 
-        val sortedMatches = fetchAddonStreams(currentImdb)
+        var currentImdb = imdbId
+        if (currentImdb.isNullOrBlank() && target.tmdbId > 0) {
+            currentImdb = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
+            imdbId = currentImdb
+        }
+
+        val sortedMatches = if (didAutoLaunchInitial && streams.isNotEmpty()) {
+            val direct = streams.filter { it.isDirectInAppPlayable }
+            SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
+        } else {
+            fetchAddonStreams(currentImdb)
+        }
 
         if (!didAutoLaunchInitial && sourceFilterConfig.autoPlayFirstSource && target.initialStreamURL.isNullOrBlank()) {
             didAutoLaunchInitial = true
@@ -368,9 +425,6 @@ fun WatchScreen(
 
     BackHandler(enabled = showNetflixLaunchCurtain) {
         didAutoLaunchInitial = true
-        isAutoSelectingFirstSource = false
-        didCompleteInitialReveal = true
-        showPlayer = false
         onBack()
     }
 
@@ -565,17 +619,17 @@ fun WatchScreen(
                         }
                     },
                     onCloseWithError = { err ->
-                        didCompleteInitialReveal = true
                         if (!err.isNullOrBlank()) {
+                            didCompleteInitialReveal = true
                             playbackError = err
                             autoLaunchedSession = false
                             switchingEpisodeLabel = null
                             showPlayer = false
                         } else if (autoLaunchedSession) {
                             switchingEpisodeLabel = null
-                            showPlayer = false
                             onBack()
                         } else {
+                            didCompleteInitialReveal = true
                             switchingEpisodeLabel = null
                             showPlayer = false
                         }
@@ -812,7 +866,7 @@ fun WatchScreen(
                 }
             }
 
-            val enabledAddons = addons.filter { it.enabled && it.manifest.resources.contains("stream") }
+            val enabledAddons = addons.filter { it.enabled && it.supportsStreams }
             when {
                 enabledAddons.isEmpty() -> {
                     item(key = "no_addons") {
@@ -1147,11 +1201,13 @@ private fun NetflixLaunchOverlay(
         label = "launchSpinnerRotation"
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
+        val spinnerSize = (maxHeight * 0.12f).coerceIn(52.dp, 84.dp)
+        val launchLogoHeight = (maxHeight * 0.19f).coerceIn(72.dp, 140.dp)
         if (!backdropUrl.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -1209,7 +1265,7 @@ private fun NetflixLaunchOverlay(
             // Sleek Netflix-style crimson rotating arc
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(68.dp)
+                modifier = Modifier.size(spinnerSize)
             ) {
                 Canvas(
                     modifier = Modifier
@@ -1253,7 +1309,7 @@ private fun NetflixLaunchOverlay(
                     contentScale = ContentScale.Fit,
                     onError = { launchLogoFailed = true },
                     modifier = Modifier
-                        .height(104.dp)
+                        .height(launchLogoHeight)
                         .fillMaxWidth(0.55f)
                 )
             } else {

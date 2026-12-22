@@ -114,7 +114,6 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.InterFontFamily
@@ -131,7 +130,7 @@ import kotlin.math.roundToInt
  */
 val SHOWCASE_SPRING = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 260f,
+    stiffness = 420f,
     visibilityThreshold = 0.0005f
 )
 
@@ -415,7 +414,7 @@ fun ShowcaseRowTV(
         quick.logoUrl?.let { prefetchedLogos[activeItemKey] = it }
         quick.backdropUrl?.let { prefetchedBackdrops[activeItemKey] = it }
         if (!isRowActive || !isRouteActive) return@LaunchedEffect
-        delay(140L)
+        delay(60L)
         val resolved = trailerRepository.resolvePreviewMetadata(activeItem, allowNetwork = true)
         activeMetadata = resolved
         resolved.logoUrl?.let { url ->
@@ -425,7 +424,7 @@ fun ShowcaseRowTV(
         resolved.backdropUrl?.let { prefetchedBackdrops[activeItemKey] = it }
 
         // Quietly warm immediate left/right neighbors after the active card settles.
-        delay(140L)
+        delay(80L)
         for (delta in intArrayOf(1, -1)) {
             val neighbor = items.getOrNull(safeSelectedCol + delta) ?: continue
             val nKey = "${neighbor.resolvedMediaType.rawValue}:${neighbor.id}"
@@ -470,10 +469,10 @@ fun ShowcaseRowTV(
         settledOnCard = false
         dwellForTrailer = false
         if (!isRowActive || !isContentFocused || !isRouteActive) return@LaunchedEffect
-        delay(280L)
+        delay(160L)
         settledOnCard = true
         if (!autoplayAllowed) return@LaunchedEffect
-        delay(920L)
+        delay(720L)
         dwellForTrailer = true
     }
     val shouldPlayActiveVideo = dwellForTrailer &&
@@ -504,7 +503,7 @@ fun ShowcaseRowTV(
         if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
             return@LaunchedEffect
         }
-        delay(600L)
+        delay(380L)
         dwellForChips = true
     }
 
@@ -829,7 +828,7 @@ private fun ShowcaseCardNode(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "poster-${item.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 210, easing = FastOutSlowInEasing) }
             )
         }
     } else {
@@ -957,7 +956,7 @@ private fun ShowcaseCardNode(
                 if (expandProvider() <= 0.35f) {
                     backdropReadyAlpha.snapTo(1f)
                 } else if (backdropReadyAlpha.value < 1f) {
-                    backdropReadyAlpha.animateTo(1f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
+                    backdropReadyAlpha.animateTo(1f, tween(durationMillis = 120, easing = FastOutSlowInEasing))
                 }
             }
         }
@@ -1045,7 +1044,7 @@ private fun ShowcaseCardNode(
             val chipsAlpha = remember(cardKey) { Animatable(0f) }
             LaunchedEffect(showChips, cardKey) {
                 if (showChips) {
-                    chipsAlpha.animateTo(1f, tween(durationMillis = 250, easing = FastOutSlowInEasing))
+                    chipsAlpha.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
                 } else {
                     chipsAlpha.snapTo(0f)
                 }
@@ -1377,9 +1376,9 @@ fun ShowcaseMetadataPanel(
     AnimatedContent(
         targetState = contentKey,
         transitionSpec = {
-            (fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(durationMillis = 220, easing = FastOutSlowInEasing)) { 10 }) togetherWith
-                fadeOut(tween(durationMillis = 90))
+            (fadeIn(tween(durationMillis = 150, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(durationMillis = 150, easing = FastOutSlowInEasing)) { 6 }) togetherWith
+                fadeOut(tween(durationMillis = 60))
         },
         label = "showcaseMetadataCrossfade",
         modifier = Modifier

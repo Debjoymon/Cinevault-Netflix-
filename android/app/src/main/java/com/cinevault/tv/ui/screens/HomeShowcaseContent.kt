@@ -2,34 +2,20 @@
 
 package com.cinevault.tv.ui.screens
 
-import android.app.Activity
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,37 +23,20 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -77,7 +46,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -86,7 +54,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -104,18 +71,11 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
@@ -123,17 +83,12 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
-import com.cinevault.tv.LocalActiveSharedCardKey
-import com.cinevault.tv.data.LibraryStore
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.MediaItem
-import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.model.CardChip
-import com.cinevault.tv.ui.components.CineInteractiveSurface
-import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
@@ -141,29 +96,39 @@ import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
 import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
-import com.cinevault.tv.ui.components.Top10RankNumber
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.components.showcaseRowOffsetPx
-import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineSurface
-import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.util.PerfLogger
 import com.cinevault.tv.util.PosterColorExtractor
 import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
-import com.cinevault.tv.viewmodel.HomeViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+
+private val HomeAmbientHorizontalScrim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to CineObsidian.copy(alpha = 0.94f),
+        0.38f to CineObsidian.copy(alpha = 0.58f),
+        0.76f to Color.Transparent,
+        1.0f to Color.Transparent
+    )
+)
+
+private val HomeAmbientVerticalScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to CineObsidian.copy(alpha = 0.72f),
+        0.32f to Color.Transparent,
+        0.74f to CineObsidian.copy(alpha = 0.70f),
+        1.0f to CineObsidian
+    )
+)
 
 @Composable
 internal fun TVShowcaseHomeContent(
@@ -185,7 +150,8 @@ internal fun TVShowcaseHomeContent(
     onResumeContinueWatching: (MediaItem, String) -> Unit,
     onOpenWatch: (WatchTarget) -> Unit = {},
     onRequestMoreRows: () -> Unit,
-    onRequestRemoveContinue: (MediaItem) -> Unit
+    onRequestRemoveContinue: (MediaItem) -> Unit,
+    suppressInitialFocus: Boolean = false
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -266,7 +232,7 @@ internal fun TVShowcaseHomeContent(
     }
     val ambientColorState = animateColorAsState(
         targetValue = targetAmbientColor,
-        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "homeAmbientBackdropTint"
     )
     LaunchedEffect(activeTintKey, activeTintUrl) {
@@ -285,7 +251,7 @@ internal fun TVShowcaseHomeContent(
             targetAmbientColor = Color.Transparent
             return@LaunchedEffect
         }
-        delay(160L)
+        delay(80L)
         val extracted = PosterColorExtractor.extractPalette(
             context = context,
             imageLoader = context.imageLoader,
@@ -341,8 +307,12 @@ internal fun TVShowcaseHomeContent(
     }
 
     // Focus the showcase stage once on initial launch (when no restore is pending).
-    LaunchedEffect(rows.isNotEmpty(), isRouteActive, pendingFocusRestoreKey, isStageAttached) {
+    LaunchedEffect(rows.isNotEmpty(), isRouteActive, pendingFocusRestoreKey, isStageAttached, suppressInitialFocus) {
         if (!hasRequestedInitialFocus && rows.isNotEmpty() && isRouteActive && pendingFocusRestoreKey == null && isStageAttached) {
+            if (suppressInitialFocus) {
+                hasRequestedInitialFocus = true
+                return@LaunchedEffect
+            }
             withFrameNanos { }
             val focused = runCatching {
                 stageFocusRequester.requestFocus()
@@ -455,17 +425,16 @@ internal fun TVShowcaseHomeContent(
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
         val posterWidth = (cardHeight * 0.65f).coerceIn(120.dp, 166.dp)
 
-        val rowAmbientBackdropUrl = activeTitleItem?.backdropURL?.replace("/t/p/w780/", "/t/p/w1280/")
-            ?: activeTitleItem?.cardBackdropURL
+        // Reuse the exact w780 URL and decode size as ShowcaseRowTV so the ambient wash is a 100% Coil memory hit.
+        val rowAmbientBackdropUrl = activeTitleItem?.cardBackdropURL
         val rowAmbientRequest = remember(rowAmbientBackdropUrl) {
             rowAmbientBackdropUrl?.let { url ->
                 ImageRequest.Builder(context)
                     .data(url)
-                    .crossfade(true)
-                    .allowRgb565(false)
+                    .crossfade(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(960, 540)
+                    .size(780, 439)
                     .scale(Scale.FILL)
                     .build()
             }
@@ -664,30 +633,12 @@ internal fun TVShowcaseHomeContent(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to CineObsidian.copy(alpha = 0.94f),
-                                        0.38f to CineObsidian.copy(alpha = 0.58f),
-                                        0.76f to Color.Transparent,
-                                        1.0f to Color.Transparent
-                                    )
-                                )
-                            )
+                            .background(HomeAmbientHorizontalScrim)
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to CineObsidian.copy(alpha = 0.72f),
-                                        0.32f to Color.Transparent,
-                                        0.74f to CineObsidian.copy(alpha = 0.70f),
-                                        1.0f to CineObsidian
-                                    )
-                                )
-                            )
+                            .background(HomeAmbientVerticalScrim)
                     )
                 }
             }
@@ -854,7 +805,7 @@ private fun SpotlightHeroBanner(
         backdropUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
-                .crossfade(true)
+                .crossfade(false)
                 .allowRgb565(false)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
@@ -867,7 +818,7 @@ private fun SpotlightHeroBanner(
         meta.logoUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
-                .crossfade(true)
+                .crossfade(false)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(640, 200)
@@ -1063,7 +1014,7 @@ private fun HeroPillButton(
             isPrimary -> Color.White.copy(alpha = 0.92f)
             else -> Color.White.copy(alpha = 0.20f)
         },
-        animationSpec = tween(durationMillis = 140),
+        animationSpec = tween(durationMillis = 100),
         label = "heroPillBg"
     )
     val fgColor = if (isFocused || isPrimary) Color.Black else Color.White

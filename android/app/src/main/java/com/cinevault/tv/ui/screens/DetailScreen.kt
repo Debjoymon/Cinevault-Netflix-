@@ -3,14 +3,13 @@
 package com.cinevault.tv.ui.screens
 
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -18,8 +17,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,7 +27,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,14 +38,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
@@ -59,7 +53,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,36 +71,25 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -133,7 +115,6 @@ import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.PosterFallbackBox
@@ -154,6 +135,27 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 internal val detailTrailerKeyCounter = AtomicLong(0L)
+
+private val DetailHeroHorizontalScrim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Black.copy(alpha = 0.96f),
+        0.30f to Color.Black.copy(alpha = 0.78f),
+        0.50f to Color.Black.copy(alpha = 0.30f),
+        0.66f to Color.Transparent,
+        1.0f to Color.Transparent
+    )
+)
+
+private val DetailHeroVerticalScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.52f to Color.Transparent,
+        0.82f to CineObsidian.copy(alpha = 0.76f),
+        1.0f to CineObsidian
+    )
+)
+
+private val WHITESPACE_REGEX = Regex("\\s+")
 
 internal enum class DetailSectionTab(val label: String) {
     EPISODES("EPISODES"),
@@ -278,7 +280,7 @@ fun DetailScreen(
             Modifier.sharedElement(
                 rememberSharedContentState(key = "poster-${item.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 210, easing = FastOutSlowInEasing) }
             )
         }
     } else {
@@ -332,6 +334,7 @@ fun DetailScreen(
 
     // Background source & subtitle preloading so pressing Play starts instantly
     val prefetchImdbId = movieDetail?.resolvedImdbId ?: showDetail?.resolvedImdbId
+    var resolvedPrefetchImdbId by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
     val prefetchSeason = if (isTV) {
         activeProgress?.season
             ?: showDetail?.seasons?.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
@@ -358,12 +361,13 @@ fun DetailScreen(
             return@LaunchedEffect
         }
         if (!isDetailLoaded && prefetchImdbId.isNullOrBlank()) return@LaunchedEffect
-        delay(250L)
+        delay(60L)
         val resolvedImdb = prefetchImdbId?.takeIf { it.isNotBlank() }
             ?: runCatching { tmdb.resolveImdbId(item.id, item.resolvedMediaType) }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
             ?: return@LaunchedEffect
+        resolvedPrefetchImdbId = resolvedImdb
         AddonService.prefetchStreams(
             mediaType = item.resolvedMediaType,
             imdbId = resolvedImdb,
@@ -382,7 +386,7 @@ fun DetailScreen(
         }
         isRecsLoaded = false
         withFrameNanos { }
-        delay(140L)
+        delay(60L)
         try {
             val fetched = tmdb.fetchRecommendations(item.id, item.resolvedMediaType)
             if (fetched.isNotEmpty() || reloadNonce > 0) {
@@ -434,7 +438,7 @@ fun DetailScreen(
                 year = movieDetail?.year ?: showDetail?.year ?: item.year,
                 posterPath = movieDetail?.posterPath ?: showDetail?.posterPath ?: item.posterPath,
                 backdropURL = movieDetail?.backdropURL ?: showDetail?.backdropURL ?: item.backdropURL,
-                imdbId = movieDetail?.resolvedImdbId ?: showDetail?.resolvedImdbId,
+                imdbId = movieDetail?.resolvedImdbId ?: showDetail?.resolvedImdbId ?: resolvedPrefetchImdbId,
                 season = season,
                 episode = episode,
                 episodeTitle = episodeTitle,
@@ -602,22 +606,44 @@ fun DetailScreen(
         else -> heroOrDefault
     }
 
-    // Place initial focus on Play whenever this Details page opens or returns to foreground at the top
-    LaunchedEffect(uniqueMediaKey, isRouteActive) {
-        if (!isRouteActive) return@LaunchedEffect
-        for (attempt in 0 until 4) {
+    var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
+
+    // Place initial focus on Play whenever this Details page opens or returns to foreground at the top.
+    // Retries across the AnimatedContent enter window until focus actually attaches inside the hero.
+    LaunchedEffect(uniqueMediaKey, isRouteActive, isHeroComposed) {
+        if (!isRouteActive || !isHeroComposed) return@LaunchedEffect
+        if (detailListState.firstVisibleItemIndex > 0) return@LaunchedEffect
+        for (attempt in 0 until 15) {
             withFrameNanos { }
-            if (!isHeroComposed) {
-                if (detailListState.firstVisibleItemIndex > 0) break
-                delay(30L)
-                continue
+            if (hasHeroFocus) break
+            if (detailListState.firstVisibleItemIndex > 0) break
+            runCatching { playFocusRequester.requestFocus() }
+            delay(40L)
+        }
+    }
+
+    val isDetailScrolled by remember(detailListState) {
+        derivedStateOf {
+            detailListState.firstVisibleItemIndex > 0 ||
+                detailListState.firstVisibleItemScrollOffset > 0
+        }
+    }
+    BackHandler(enabled = isRouteActive && isDetailScrolled) {
+        scope.launch {
+            detailListState.animateScrollToItem(0)
+            withFrameNanos { }
+            val targetRequester = if (selectedTab == DetailSectionTab.EPISODES && showEpisodesOrTrailersButton) {
+                episodesMoreFocusRequester
+            } else {
+                playFocusRequester
             }
             val focused = runCatching {
-                playFocusRequester.requestFocus()
+                targetRequester.requestFocus()
                 true
             }.getOrDefault(false)
-            if (focused) break
-            delay(30L)
+            if (!focused) {
+                runCatching { playFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -658,7 +684,7 @@ fun DetailScreen(
             if (playerHolder.activeCardKey.value == detailCardKey && manualTrailerVideo == null) {
                 playerHolder.resume(detailCardKey, muted = isMuted)
             } else {
-                if (manualTrailerVideo == null) delay(1000L)
+                if (manualTrailerVideo == null) delay(650L)
                 if (!isScrolledPastHero && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
                     playerHolder.play(cardKey = detailCardKey, source = source, muted = isMuted)
                 }
@@ -703,7 +729,7 @@ fun DetailScreen(
             resolvedArt?.let { url ->
                 ImageRequest.Builder(context)
                     .data(url)
-                    .crossfade(true)
+                    .crossfade(false)
                     .allowRgb565(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
@@ -716,7 +742,7 @@ fun DetailScreen(
             resolvedLogo?.let { url ->
                 ImageRequest.Builder(context)
                     .data(url)
-                    .crossfade(true)
+                    .crossfade(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(640, 220)
@@ -824,33 +850,14 @@ fun DetailScreen(
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Black.copy(alpha = 0.96f),
-                                        0.30f to Color.Black.copy(alpha = 0.78f),
-                                        0.50f to Color.Black.copy(alpha = 0.30f),
-                                        0.66f to Color.Transparent,
-                                        1.0f to Color.Transparent
-                                    )
-                                )
-                            )
+                            .background(DetailHeroHorizontalScrim)
                     )
 
                     // Smooth bottom dark gradient blending directly into CineObsidian
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Transparent,
-                                        0.52f to Color.Transparent,
-                                        0.82f to CineObsidian.copy(alpha = 0.76f),
-                                        1.0f to CineObsidian
-                                    )
-                                )
-                            )
+                            .background(DetailHeroVerticalScrim)
                     )
 
                     // Left-column hero layout: SERIES/FILM eyebrow, title logo, 2-line metadata, synopsis, cast, borderless icons, vertical ghost menu
@@ -882,7 +889,10 @@ fun DetailScreen(
                                 top = vPad,
                                 bottom = vPad
                             )
-                            .onFocusChanged { if (it.hasFocus) scrollHeroIntoViewIfNeeded() }
+                            .onFocusChanged {
+                                hasHeroFocus = it.hasFocus
+                                if (it.hasFocus) scrollHeroIntoViewIfNeeded()
+                            }
                     ) {
                         // Branded SERIES / FILM eyebrow above title logo
                         Row(
@@ -917,7 +927,7 @@ fun DetailScreen(
                                 val isLogoReady = logoPainter.state is AsyncImagePainter.State.Success
                                 val logoAlphaState = animateFloatAsState(
                                     targetValue = if (isLogoReady) 1f else 0f,
-                                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                                     label = "detailLogoAlpha"
                                 )
                                 if (!isLogoReady) {
@@ -1102,7 +1112,7 @@ fun DetailScreen(
                         // Clean borderless icon action row directly above vertical menu
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(top = 4.dp)
                         ) {
                             DetailHeroCircleButton(
@@ -1192,7 +1202,7 @@ fun DetailScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .width(276.dp)
+                                    .width((maxWidth * 0.30f).coerceIn(228.dp, 340.dp))
                                     .focusRequester(playFocusRequester)
                                     .focusProperties {
                                         up = addFocusRequester
@@ -1217,7 +1227,7 @@ fun DetailScreen(
                                         }
                                     },
                                     modifier = Modifier
-                                        .width(276.dp)
+                                        .width((maxWidth * 0.30f).coerceIn(228.dp, 340.dp))
                                         .focusRequester(episodesMoreFocusRequester)
                                         .focusProperties {
                                             up = playFocusRequester
@@ -1240,7 +1250,7 @@ fun DetailScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .width(276.dp)
+                                    .width((maxWidth * 0.30f).coerceIn(228.dp, 340.dp))
                                     .focusRequester(moreLikeFocusRequester)
                                     .focusProperties {
                                         up = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else playFocusRequester
@@ -1739,7 +1749,7 @@ fun DetailScreen(
 }
 internal fun formatMoodTag(raw: String): String =
     raw.trim()
-        .split(Regex("\\s+"))
+        .split(WHITESPACE_REGEX)
         .filter { it.isNotEmpty() }
         .joinToString(" ") { word ->
             word.replaceFirstChar { ch ->

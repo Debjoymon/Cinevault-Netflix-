@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.Image
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,12 +95,14 @@ fun PersonScreen(
 
     val hPad = 42.dp
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
             .padding(horizontal = hPad, vertical = 28.dp)
     ) {
+        val avatarSize = (maxWidth * 0.11f).coerceIn(84.dp, 140.dp)
+        val gridMinSize = (maxWidth * 0.16f).coerceIn(124.dp, 196.dp)
         when {
             isLoading -> {
                 CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.align(Alignment.Center))
@@ -123,7 +125,7 @@ fun PersonScreen(
             person != null -> {
                 val p = person!!
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 144.dp),
+                    columns = GridCells.Adaptive(minSize = gridMinSize),
                     contentPadding = PaddingValues(bottom = 32.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -150,7 +152,7 @@ fun PersonScreen(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(104.dp)
+                                        .size(avatarSize)
                                         .clip(CircleShape)
                                         .background(CineCard)
                                         .border(1.5.dp, CineBorder, CircleShape)

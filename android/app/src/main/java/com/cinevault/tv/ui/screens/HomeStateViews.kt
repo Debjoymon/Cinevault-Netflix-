@@ -2,236 +2,134 @@
 
 package com.cinevault.tv.ui.screens
 
-import android.app.Activity
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImagePainter
-import coil.compose.rememberAsyncImagePainter
-import coil.imageLoader
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import coil.size.Scale
-import com.cinevault.tv.CineVaultApplication
-import com.cinevault.tv.LocalActiveSharedCardKey
-import com.cinevault.tv.data.LibraryStore
-import com.cinevault.tv.data.TrailerRepository
-import com.cinevault.tv.model.MediaItem
-import com.cinevault.tv.model.MediaType
-import com.cinevault.tv.model.PlaybackProgressItem
-import com.cinevault.tv.model.WatchTarget
-import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.components.PosterFallbackBox
-import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
-import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
-import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
-import com.cinevault.tv.ui.components.SHOWCASE_SPRING
-import com.cinevault.tv.ui.components.ShowcaseRowTV
-import com.cinevault.tv.ui.components.Top10RankNumber
-import com.cinevault.tv.ui.components.showcaseCardKeyFor
-import com.cinevault.tv.ui.components.showcaseRowOffsetPx
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.util.PerfLogger
-import com.cinevault.tv.util.PosterColorExtractor
-import com.cinevault.tv.viewmodel.HomeCategory
-import com.cinevault.tv.viewmodel.HomeRow
-import com.cinevault.tv.viewmodel.HomeViewModel
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.roundToInt
 
 @Composable
 internal fun HomeSkeletonTV() {
     val hPad = 48.dp
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = hPad, end = hPad, top = 80.dp)
-    ) {
-        Box(
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val heroCardW = (maxWidth * 0.42f).coerceIn(280.dp, 540.dp)
+        val heroCardH = (maxHeight * 0.38f).coerceIn(180.dp, 300.dp)
+        val posterW = (maxWidth * 0.16f).coerceIn(120.dp, 220.dp)
+        val titleBarW = (maxWidth * 0.13f).coerceIn(96.dp, 180.dp)
+        val metaBarW1 = (maxWidth * 0.25f).coerceIn(180.dp, 320.dp)
+        val metaBarW2 = (maxWidth * 0.46f).coerceIn(260.dp, 560.dp)
+        val metaBarW3 = (maxWidth * 0.40f).coerceIn(220.dp, 480.dp)
+        val secondRowTitleW = (maxWidth * 0.17f).coerceIn(120.dp, 220.dp)
+        val secondRowH = (maxHeight * 0.20f).coerceIn(96.dp, 180.dp)
+        val topPad = (maxHeight * 0.14f).coerceIn(72.dp, 112.dp)
+        val rowGap = (maxWidth * 0.012f).coerceIn(8.dp, 16.dp)
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
-                .width(120.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CineSurface)
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                .fillMaxSize()
+                .padding(start = hPad, end = hPad, top = topPad)
+        ) {
             Box(
                 modifier = Modifier
-                    .width(420.dp)
-                    .height(236.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .width(titleBarW)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(4.dp))
                     .background(CineSurface)
             )
-            repeat(3) {
+            Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
                 Box(
                     modifier = Modifier
-                        .width(154.dp)
-                        .height(236.dp)
+                        .width(heroCardW)
+                        .height(heroCardH)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(CineCard)
+                        .background(CineSurface)
                 )
+                repeat(3) {
+                    Box(
+                        modifier = Modifier
+                            .width(posterW)
+                            .height(heroCardH)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CineCard)
+                    )
+                }
             }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .width(240.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CineSurface)
-        )
-        Box(
-            modifier = Modifier
-                .width(440.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CineCard)
-        )
-        Box(
-            modifier = Modifier
-                .width(380.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CineCard)
-        )
-        Spacer(modifier = Modifier.height(18.dp))
-        Box(
-            modifier = Modifier
-                .width(160.dp)
-                .height(18.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(CineCard)
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            repeat(5) {
-                Box(
-                    modifier = Modifier
-                        .width(154.dp)
-                        .height(120.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(CineCard)
-                )
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .width(metaBarW1)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CineSurface)
+            )
+            Box(
+                modifier = Modifier
+                    .width(metaBarW2)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CineCard)
+            )
+            Box(
+                modifier = Modifier
+                    .width(metaBarW3)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CineCard)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Box(
+                modifier = Modifier
+                    .width(secondRowTitleW)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CineCard)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
+                repeat(5) {
+                    Box(
+                        modifier = Modifier
+                            .width(posterW)
+                            .height(secondRowH)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CineCard)
+                    )
+                }
             }
         }
     }

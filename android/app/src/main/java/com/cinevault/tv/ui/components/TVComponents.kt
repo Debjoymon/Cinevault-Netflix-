@@ -3,13 +3,9 @@ package com.cinevault.tv.ui.components
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -20,7 +16,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -55,14 +50,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
@@ -82,9 +75,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -98,7 +88,6 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,28 +107,9 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
-@Composable
-fun shimmerBrush(): Brush {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val progress by transition.animateFloat(
-        initialValue = -400f,
-        targetValue = 1200f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerOffset"
-    )
-    return Brush.linearGradient(
-        colors = listOf(
-            CineCard,
-            Color.White.copy(alpha = 0.08f),
-            CineCard
-        ),
-        start = Offset(progress, 0f),
-        end = Offset(progress + 400f, 300f)
-    )
-}
+private val PosterFallbackGradient = Brush.linearGradient(
+    listOf(Color(0xFF181820), Color(0xFF0C0C11))
+)
 
 /**
  * Custom Android TV D-pad focus animation modifier adding spring scaling
@@ -577,68 +547,6 @@ fun CineSeasonDropdown(
 }
 
 @Composable
-fun SectionHeaderTV(
-    title: String,
-    icon: ImageVector? = null,
-    onSeeAll: (() -> Unit)? = null,
-    accentColor: Color = CineAccentRed
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 42.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
-            }
-            Text(
-                text = title,
-                color = CineTextPrimary,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
-                maxLines = 1
-            )
-        }
-
-        if (onSeeAll != null) {
-            var seeAllFocused by remember { mutableStateOf(false) }
-            val pillShape = RoundedCornerShape(50)
-            CineInteractiveSurface(
-                onClick = onSeeAll,
-                shape = pillShape,
-                containerColor = Color.Transparent,
-                focusedContainerColor = CineSurface,
-                borderWidth = if (seeAllFocused) 2.dp else 0.dp,
-                borderColor = if (seeAllFocused) Color.White else Color.Transparent,
-                glowColor = Color.White,
-                focusedScale = 1.05f,
-                focusedElevation = 12.dp,
-                restingElevation = 0.dp,
-                isPill = true,
-                pulseGlow = false,
-                onFocusStateChange = { seeAllFocused = it }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("See all", color = if (seeAllFocused) Color.White else CineTextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun PosterFallbackBox(
     title: String? = null,
     icon: ImageVector = Icons.Default.Movie,
@@ -648,11 +556,7 @@ fun PosterFallbackBox(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF181820), Color(0xFF0C0C11))
-                )
-            )
+            .background(PosterFallbackGradient)
             .padding(10.dp)
     ) {
         Column(
@@ -911,170 +815,6 @@ fun MoviePosterCardTV(
                     text = item.year,
                     color = if (isFocused) Color.White else CineTextSecondary,
                     fontSize = 12.sp,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun ContinueWatchingCardTV(
-    item: PlaybackProgressItem,
-    accentColor: Color,
-    onResume: () -> Unit,
-    onRemove: () -> Unit,
-    focusRequester: FocusRequester? = null,
-    onFocused: (() -> Unit)? = null
-) {
-    val context = LocalContext.current
-    var isFocused by remember { mutableStateOf(false) }
-    val cardShape = RoundedCornerShape(8.dp)
-
-    val resolvedWidth = 340.dp
-    val artUrl = item.cardBackdropURL ?: item.cardPosterURL
-    val backdropUrl = item.cardBackdropURL
-
-    // Display-sized 16:9 thumbnail ImageRequest
-    val cwImageRequest = remember(artUrl) {
-        artUrl?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .crossfade(true)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(640, 360)
-                .scale(Scale.FILL)
-                .build()
-        }
-    }
-
-    // Debounced w780 backdrop preload matching DetailScreen's cache key
-    LaunchedEffect(isFocused, backdropUrl) {
-        if (isFocused && !backdropUrl.isNullOrBlank()) {
-            delay(160L)
-            val preloadRequest = ImageRequest.Builder(context)
-                .data(backdropUrl)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(780, 439)
-                .scale(Scale.FILL)
-                .build()
-            context.imageLoader.enqueue(preloadRequest)
-        }
-    }
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .width(resolvedWidth)
-            .zIndex(if (isFocused) 10f else 0f)
-    ) {
-        CineInteractiveSurface(
-            onClick = onResume,
-            onLongClick = onRemove,
-            shape = cardShape,
-            containerColor = CineCard,
-            focusedContainerColor = CineCard,
-            borderWidth = 1.dp,
-            borderColor = CineBorder,
-            glowColor = accentColor,
-            focusedScale = 1.05f,
-            focusedElevation = 0.dp,
-            cornerRadius = 8.dp,
-            onFocusStateChange = { focused ->
-                isFocused = focused
-                if (focused) onFocused?.invoke()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (cwImageRequest != null) {
-                    val painter = rememberAsyncImagePainter(model = cwImageRequest)
-                    if (painter.state is AsyncImagePainter.State.Error) {
-                        PosterFallbackBox(title = item.title)
-                    } else {
-                        Image(
-                            painter = painter,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(CineCard)
-                        )
-                    }
-                } else {
-                    PosterFallbackBox(title = item.title)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(72.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                            )
-                        )
-                )
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.24f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(item.progressFraction.toFloat().coerceIn(0.02f, 1f))
-                            .background(CineAccentRed)
-                    )
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = item.title,
-                color = if (isFocused) Color.White else CineTextPrimary,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val epLabel = if (item.season != null && item.episode != null) {
-                    item.episodeTitle?.takeIf { it.isNotBlank() }
-                        ?.let { "S${item.season} E${item.episode} · $it" }
-                        ?: "S${item.season} E${item.episode}"
-                } else {
-                    "Resume"
-                }
-                Text(
-                    text = epLabel,
-                    color = CineTextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = item.formattedRemaining,
-                    color = if (isFocused) Color.White else accentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
             }

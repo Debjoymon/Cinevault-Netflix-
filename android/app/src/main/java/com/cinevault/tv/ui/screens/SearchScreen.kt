@@ -2,16 +2,19 @@ package com.cinevault.tv.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,19 +27,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,51 +42,52 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
-import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.theme.CineAccentRed
-import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
-import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
-private val movieGenres = listOf(
-    "28" to "Action",
-    "878" to "Sci-Fi",
-    "16" to "Animation",
-    "53" to "Thriller",
-    "35" to "Comedy",
-    "18" to "Drama",
-    "27" to "Horror"
-)
-
-private val tvGenres = listOf(
-    "10759" to "Action & Adv",
-    "10765" to "Sci-Fi & Fantasy",
-    "16" to "Animation",
-    "80" to "Crime",
-    "35" to "Comedy",
-    "18" to "Drama"
+private val searchGenreShortcuts = listOf(
+    Triple("35", "Comedies", "movie"),
+    Triple("28", "Action", "movie"),
+    Triple("10751", "Kids & Family", "movie"),
+    Triple("27", "Horror", "movie"),
+    Triple("99", "Documentaries", "movie"),
+    Triple("878", "Sci-Fi", "movie"),
+    Triple("18", "Dramas", "movie"),
+    Triple("53", "Thrillers", "movie"),
+    Triple("16", "Animation", "movie")
 )
 
 private val keyboardRows = listOf(
@@ -100,6 +99,13 @@ private val keyboardRows = listOf(
     listOf("5", "6", "7", "8", "9", "0")
 )
 
+private val KEY_BG_UNFOCUSED = Color(0xFF1F1F1F)
+private val KEY_TEXT_UNFOCUSED = Color(0xFFC4C4C4)
+private val KEY_DIVIDER = Color.Black
+private val SEARCH_CARD_CORNER = 6.dp
+private const val SEARCH_POSTER_W = 342
+private const val SEARCH_POSTER_H = 513
+
 @Composable
 fun SearchScreen(
     onOpenDetail: (MediaItem) -> Unit,
@@ -109,41 +115,32 @@ fun SearchScreen(
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
     val store = app.libraryStore
-    val scope = rememberCoroutineScope()
 
-    val entries by store.entries.collectAsState()
-    val continueWatching by store.continueWatching.collectAsState()
-    val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
     val recentSearches by store.recentSearches.collectAsState()
-    val searchCategories = remember {
-        listOf(
-            "all" to "All",
-            "movie" to "Movies",
-            "tv" to "Series",
-            "person" to "People"
-        )
-    }
 
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("all") }
     var selectedGenre by remember { mutableStateOf<String?>(null) }
+    var selectedGenreLabel by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendations by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
-    // Preload default recommendations so the right pane is populated immediately on blank query.
+    val initialKeyRequester = remember { FocusRequester() }
+
     LaunchedEffect(Unit) {
         if (recommendations.isEmpty()) {
             runCatching { tmdb.search("", "movie", null) }
                 .onSuccess { recommendations = it }
         }
+        runCatching { initialKeyRequester.requestFocus() }
     }
 
     LaunchedEffect(query, category, selectedGenre) {
         val trimmed = query.trim()
-        val isDefaultRecommendations = trimmed.isEmpty() && category == "all" && selectedGenre == null
-        if (isDefaultRecommendations) {
+        val isDefault = trimmed.isEmpty() && category == "all" && selectedGenre == null
+        if (isDefault) {
             searchError = null
             if (recommendations.isNotEmpty()) {
                 results = recommendations
@@ -162,16 +159,10 @@ fun SearchScreen(
             }
             return@LaunchedEffect
         }
-        if (trimmed.isEmpty() && category == "person") {
-            results = emptyList()
-            searchError = null
-            isSearching = false
-            return@LaunchedEffect
-        }
         isSearching = true
         searchError = null
         if (trimmed.isNotEmpty()) {
-            delay(260L)
+            delay(160L)
         }
         try {
             val effectiveCategory = if (trimmed.isEmpty() && category == "all" && selectedGenre != null) {
@@ -187,234 +178,217 @@ fun SearchScreen(
         isSearching = false
     }
 
-    val activeGenreList = if (category == "tv") tvGenres else movieGenres
-    val activeGenreLabel = activeGenreList.firstOrNull { it.first == selectedGenre }?.second
     val rightPaneTitle = when {
-        query.trim().isNotEmpty() -> "Results for \"${query.trim()}\""
-        category == "movie" && activeGenreLabel != null -> "$activeGenreLabel Movies"
-        category == "movie" -> "Popular Movies"
-        category == "tv" && activeGenreLabel != null -> "$activeGenreLabel Series"
-        category == "tv" -> "Popular Series"
-        category == "person" -> "Search People"
-        activeGenreLabel != null -> "$activeGenreLabel Titles"
+        query.trim().isNotEmpty() -> query
+        selectedGenreLabel != null -> selectedGenreLabel.orEmpty()
+        category == "movie" -> "Movies"
+        category == "tv" -> "Series"
         else -> "Your Search Recommendations"
     }
 
-    val hPad = 48.dp
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(28.dp),
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(CineObsidian)
-            .padding(
-                start = hPad,
-                end = hPad,
-                top = 14.dp,
-                bottom = 27.dp
-            )
+            .background(Color.Black)
     ) {
-        // Left rail: query input, Space/Delete/Clear, 6x6 TV keyboard grid, and quick shortcuts
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .width(264.dp)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-        ) {
-            var searchFocused by remember { mutableStateOf(false) }
-            val searchShape = RoundedCornerShape(8.dp)
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = {
-                    Text(
-                        text = "Search titles, people...",
-                        color = CineTextSecondary,
-                        fontSize = 13.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = if (searchFocused) Color.White else CineAccentRed,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        val trimmed = query.trim()
-                        if (trimmed.isNotEmpty()) {
-                            store.addRecentSearch(trimmed)
-                            scope.launch {
-                                isSearching = true
-                                searchError = null
-                                try {
-                                    results = tmdb.search(trimmed, category, selectedGenre)
-                                } catch (e: Exception) {
-                                    results = emptyList()
-                                    searchError = e.localizedMessage ?: "Search failed."
-                                }
-                                isSearching = false
-                            }
+    val leftRailWidth = (maxWidth * 0.21f).coerceIn(176.dp, 260.dp)
+    val paneGap = (maxWidth * 0.032f).coerceIn(20.dp, 40.dp)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(paneGap),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 0.dp)
+            .onPreviewKeyEvent { event ->
+                // Allow hardware keyboard typing seamlessly even without a visible text box.
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Backspace -> {
+                        if (query.isNotEmpty()) {
+                            query = query.dropLast(1)
+                            true
+                        } else {
+                            false
                         }
                     }
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = CineCard,
-                    unfocusedContainerColor = Color.White.copy(alpha = 0.06f),
-                    focusedTextColor = CineTextPrimary,
-                    unfocusedTextColor = CineTextPrimary,
-                    focusedBorderColor = Color.White,
-                    unfocusedBorderColor = CineBorder,
-                    cursorColor = CineAccentRed
-                ),
-                shape = searchShape,
+                    Key.Spacebar -> {
+                        if (query.isNotEmpty()) {
+                            query += " "
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> {
+                        val ch = event.nativeKeyEvent.unicodeChar
+                        if (ch in 32..126 && !event.nativeKeyEvent.isCtrlPressed && !event.nativeKeyEvent.isAltPressed) {
+                            query += ch.toChar().lowercaseChar()
+                            selectedGenre = null
+                            selectedGenreLabel = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }
+    ) {
+        // Left rail: connected sharp-edge TV keypad + plain genre shortcut list
+        Column(
+            modifier = Modifier
+                .width(leftRailWidth)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 27.dp)
+        ) {
+            // Connected keypad grid (black 1.5dp dividers between flush charcoal cells)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(1.5.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { searchFocused = it.isFocused }
-            )
-
-            // Action row: Space / Backspace / Clear
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
+                    .background(KEY_DIVIDER)
             ) {
-                TvSearchKey(
-                    label = "Space",
-                    onClick = { query += " " },
-                    modifier = Modifier.weight(1.4f)
-                )
-                TvSearchIconKey(
-                    icon = Icons.AutoMirrored.Filled.Backspace,
-                    contentDescription = "Backspace",
-                    onClick = {
-                        if (query.isNotEmpty()) query = query.dropLast(1)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                TvSearchKey(
-                    label = "Clear",
-                    onClick = {
-                        query = ""
-                        selectedGenre = null
-                        searchError = null
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+                // Top row: EXACTLY 2 wide equal keys (Space bar icon + Backspace icon)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ConnectedIconKey(
+                        icon = Icons.Default.SpaceBar,
+                        contentDescription = "Space",
+                        onClick = { query += " " },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ConnectedIconKey(
+                        icon = Icons.AutoMirrored.Filled.Backspace,
+                        contentDescription = "Backspace",
+                        onClick = {
+                            if (query.isNotEmpty()) query = query.dropLast(1)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-            // 6x6 A-Z + 0-9 D-pad keyboard grid
-            Column(
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                keyboardRows.forEach { rowKeys ->
+                // 6x6 A-Z + 1-9,0 grid
+                keyboardRows.forEachIndexed { rowIdx, rowKeys ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        rowKeys.forEach { keyChar ->
-                            TvSearchKey(
+                        rowKeys.forEachIndexed { colIdx, keyChar ->
+                            val reqModifier = if (rowIdx == 0 && colIdx == 0) {
+                                Modifier.focusRequester(initialKeyRequester)
+                            } else {
+                                Modifier
+                            }
+                            ConnectedCharKey(
                                 label = keyChar,
-                                onClick = { query += keyChar },
-                                modifier = Modifier.weight(1f)
+                                onClick = {
+                                    query += keyChar
+                                    selectedGenre = null
+                                    selectedGenreLabel = null
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(reqModifier)
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Quick category & browse shortcuts
+            // Plain left-aligned genre/category shortcuts (zero icons, zero borders, zero pill clutter)
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                TvShortcutItem(
+                if (query.isNotEmpty()) {
+                    PlainSearchLinkRow(
+                        text = "Clear Search",
+                        isSelected = false,
+                        onClick = {
+                            query = ""
+                            selectedGenre = null
+                            selectedGenreLabel = null
+                            category = "all"
+                            searchError = null
+                        }
+                    )
+                }
+
+                searchGenreShortcuts.forEach { (id, label, mediaCat) ->
+                    PlainSearchLinkRow(
+                        text = label,
+                        isSelected = selectedGenre == id && query.isEmpty(),
+                        onClick = {
+                            query = ""
+                            if (selectedGenre == id) {
+                                selectedGenre = null
+                                selectedGenreLabel = null
+                                category = "all"
+                            } else {
+                                category = mediaCat
+                                selectedGenre = id
+                                selectedGenreLabel = label
+                            }
+                        }
+                    )
+                }
+
+                PlainSearchLinkRow(
+                    text = "Series",
+                    isSelected = category == "tv" && selectedGenre == null && query.isEmpty(),
+                    onClick = {
+                        query = ""
+                        selectedGenre = null
+                        selectedGenreLabel = null
+                        category = if (category == "tv") "all" else "tv"
+                    }
+                )
+
+                PlainSearchLinkRow(
+                    text = "Movies",
+                    isSelected = category == "movie" && selectedGenre == null && query.isEmpty(),
+                    onClick = {
+                        query = ""
+                        selectedGenre = null
+                        selectedGenreLabel = null
+                        category = if (category == "movie") "all" else "movie"
+                    }
+                )
+
+                PlainSearchLinkRow(
                     text = "Browse Categories",
-                    icon = Icons.Default.Explore,
                     isSelected = false,
                     onClick = onOpenBrowse
                 )
 
-                searchCategories.forEach { (id, label) ->
-                    TvShortcutItem(
-                        text = label,
-                        isSelected = category == id && selectedGenre == null,
-                        onClick = {
-                            category = id
-                            selectedGenre = null
-                        }
-                    )
-                }
-
                 if (recentSearches.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp)
-                    ) {
-                        Text(
-                            text = "Recent",
-                            color = CineTextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Clear",
-                            color = CineTextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable { store.clearRecentSearches() }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    recentSearches.take(3).forEach { recent ->
-                        TvShortcutItem(
-                            text = recent,
-                            icon = Icons.Default.History,
-                            isSelected = false,
-                            onClick = { query = recent }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Genres",
-                    color = CineTextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
-                activeGenreList.forEach { (id, label) ->
-                    TvShortcutItem(
-                        text = label,
-                        isSelected = selectedGenre == id,
-                        onClick = {
-                            if (category == "all" || category == "person") {
-                                category = "movie"
-                            }
-                            selectedGenre = if (selectedGenre == id) null else id
-                        }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Recent",
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
                     )
+                    recentSearches.take(4).forEach { recent ->
+                        PlainSearchLinkRow(
+                            text = recent,
+                            isSelected = query == recent,
+                            onClick = {
+                                selectedGenre = null
+                                selectedGenreLabel = null
+                                query = recent
+                            }
+                        )
+                    }
                 }
             }
         }
 
-        // Right pane: Recommendations / Live search results in a 4-column poster grid
+        // Right pane: Heading + clean 4-column pure poster wall (no rating badges, no titles/years below)
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
@@ -423,14 +397,23 @@ fun SearchScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                if (query.trim().isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Text(
                     text = rightPaneTitle,
-                    color = CineTextPrimary,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = (-0.2).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -460,7 +443,7 @@ fun SearchScreen(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
                                 tint = CineAccentRed,
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(38.dp)
                             )
                             Text(
                                 text = searchError.orEmpty(),
@@ -480,7 +463,7 @@ fun SearchScreen(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = null,
                                 tint = CineTextSecondary,
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(38.dp)
                             )
                             Text(
                                 text = "No titles matching \"${query.trim()}\"",
@@ -490,88 +473,64 @@ fun SearchScreen(
                         }
                     }
                 }
-                results.isEmpty() && category == "person" -> {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Text(
-                            text = "Type a name using the keyboard to find actors and directors.",
-                            color = CineTextSecondary,
-                            fontSize = 15.sp
-                        )
-                    }
-                }
                 else -> {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(4),
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
                             items = results,
                             key = { "${it.mediaType ?: "m"}-${it.id}" },
-                            contentType = { "search_result_${it.mediaType ?: "item"}" }
+                            contentType = { "search_poster_${it.mediaType ?: "item"}" }
                         ) { item ->
-                            if (item.resolvedMediaType == MediaType.PERSON) {
-                                MoviePosterCardTV(
-                                    item = item,
-                                    cardKey = "search_person_${item.id}",
-                                    showRatingBadge = false,
-                                    onClick = { onOpenPerson(item.id) }
-                                )
-                            } else {
-                                val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
-                                MoviePosterCardTV(
-                                    item = item,
-                                    cardKey = "search_${typeKey}_${item.id}",
-                                    libraryEntry = entries["$typeKey:${item.id}"],
-                                    progressItem = progressById[item.id],
-                                    onClick = {
+                            SearchPosterTile(
+                                item = item,
+                                onClick = {
+                                    if (item.resolvedMediaType == MediaType.PERSON) {
+                                        onOpenPerson(item.id)
+                                    } else {
                                         if (query.trim().isNotEmpty()) {
                                             store.addRecentSearch(query.trim())
                                         }
                                         onOpenDetail(item)
                                     }
-                                )
-                            }
+                                }
+                            )
                         }
                     }
                 }
             }
         }
     }
+    }
 }
 
 @Composable
-private fun TvSearchKey(
+private fun ConnectedCharKey(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val bgColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else Color.White.copy(alpha = 0.08f),
-        animationSpec = tween(durationMillis = 120),
-        label = "tvSearchKeyBg"
+        targetValue = if (isFocused) Color.White else KEY_BG_UNFOCUSED,
+        animationSpec = tween(durationMillis = 70),
+        label = "connectedCharKeyBg"
     )
     val fgColor by animateColorAsState(
-        targetValue = if (isFocused) Color.Black else Color.White,
-        animationSpec = tween(durationMillis = 120),
-        label = "tvSearchKeyFg"
+        targetValue = if (isFocused) Color.Black else KEY_TEXT_UNFOCUSED,
+        animationSpec = tween(durationMillis = 70),
+        label = "connectedCharKeyFg"
     )
-    val shape = RoundedCornerShape(6.dp)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .graphicsLayer {
-                val s = if (isFocused) 1.06f else 1f
-                scaleX = s
-                scaleY = s
-            }
-            .height(32.dp)
-            .clip(shape)
-            .background(bgColor, shape)
+            .height(33.dp)
+            .background(bgColor)
             .onFocusChanged { isFocused = it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -583,15 +542,15 @@ private fun TvSearchKey(
         Text(
             text = label,
             color = fgColor,
-            fontSize = 13.sp,
-            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 15.5.sp,
+            fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1
         )
     }
 }
 
 @Composable
-private fun TvSearchIconKey(
+private fun ConnectedIconKey(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -599,28 +558,21 @@ private fun TvSearchIconKey(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val bgColor by animateColorAsState(
-        targetValue = if (isFocused) Color.White else Color.White.copy(alpha = 0.08f),
-        animationSpec = tween(durationMillis = 120),
-        label = "tvSearchIconKeyBg"
+        targetValue = if (isFocused) Color.White else KEY_BG_UNFOCUSED,
+        animationSpec = tween(durationMillis = 70),
+        label = "connectedIconKeyBg"
     )
     val fgColor by animateColorAsState(
-        targetValue = if (isFocused) Color.Black else Color.White,
-        animationSpec = tween(durationMillis = 120),
-        label = "tvSearchIconKeyFg"
+        targetValue = if (isFocused) Color.Black else KEY_TEXT_UNFOCUSED,
+        animationSpec = tween(durationMillis = 70),
+        label = "connectedIconKeyFg"
     )
-    val shape = RoundedCornerShape(6.dp)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .graphicsLayer {
-                val s = if (isFocused) 1.06f else 1f
-                scaleX = s
-                scaleY = s
-            }
-            .height(32.dp)
-            .clip(shape)
-            .background(bgColor, shape)
+            .height(33.dp)
+            .background(bgColor)
             .onFocusChanged { isFocused = it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -633,50 +585,93 @@ private fun TvSearchIconKey(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = fgColor,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(19.dp)
         )
     }
 }
 
 @Composable
-private fun TvShortcutItem(
+private fun PlainSearchLinkRow(
     text: String,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    icon: ImageVector? = null
+    onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val bgColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isSelected -> Color.White.copy(alpha = 0.16f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 120),
-        label = "tvShortcutBg"
+        targetValue = if (isFocused) Color.White else Color.Transparent,
+        animationSpec = tween(durationMillis = 75),
+        label = "plainSearchLinkBg"
     )
     val fgColor by animateColorAsState(
         targetValue = when {
             isFocused -> Color.Black
             isSelected -> Color.White
-            else -> Color.White.copy(alpha = 0.80f)
+            else -> Color.White.copy(alpha = 0.78f)
         },
-        animationSpec = tween(durationMillis = 120),
-        label = "tvShortcutFg"
+        animationSpec = tween(durationMillis = 75),
+        label = "plainSearchLinkFg"
     )
-    val shape = RoundedCornerShape(8.dp)
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Box(
+        contentAlignment = Alignment.CenterStart,
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(32.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(bgColor)
+            .onFocusChanged { isFocused = it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp)
+    ) {
+        Text(
+            text = text,
+            color = fgColor,
+            fontSize = 14.5.sp,
+            fontWeight = if (isFocused || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SearchPosterTile(
+    item: MediaItem,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    var isFocused by remember { mutableStateOf(false) }
+    val isPerson = item.resolvedMediaType == MediaType.PERSON
+    val imageUrl = item.cardPosterURL ?: item.posterURL
+    val shape = RoundedCornerShape(SEARCH_CARD_CORNER)
+
+    val request = remember(imageUrl) {
+        imageUrl?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(false)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(SEARCH_POSTER_W, SEARCH_POSTER_H)
+                .scale(Scale.FILL)
+                .build()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(2f / 3f)
             .clip(shape)
-            .background(bgColor, shape)
+            .background(CineCard)
             .then(
-                if (isSelected && !isFocused) {
-                    Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+                if (isFocused) {
+                    Modifier.border(2.5.dp, Color.White, shape)
                 } else {
                     Modifier
                 }
@@ -688,23 +683,50 @@ private fun TvShortcutItem(
                 role = Role.Button,
                 onClick = onClick
             )
-            .padding(horizontal = 10.dp)
     ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = fgColor,
-                modifier = Modifier.size(16.dp)
-            )
+        if (request != null) {
+            val painter = rememberAsyncImagePainter(model = request)
+            if (painter.state is AsyncImagePainter.State.Error) {
+                PosterFallbackBox(title = item.displayTitle)
+            } else {
+                Image(
+                    painter = painter,
+                    contentDescription = item.displayTitle,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else {
+            PosterFallbackBox(title = item.displayTitle)
         }
-        Text(
-            text = text,
-            color = fgColor,
-            fontSize = 13.5.sp,
-            fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+
+        // Only show a bottom name gradient for person headshots (posters are pure art like the target UI).
+        if (isPerson) {
+            Box(
+                contentAlignment = Alignment.BottomStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.85f)
+                            )
+                        )
+                    )
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = item.displayTitle,
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
