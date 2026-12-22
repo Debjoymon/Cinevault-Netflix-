@@ -3,10 +3,13 @@ package com.cinevault.tv.network
 import android.content.Context
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
+import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.model.CastMember
+import com.cinevault.tv.model.ChipType
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ExternalIDs
 import com.cinevault.tv.model.Genre
+import com.cinevault.tv.model.LastEpisodeInfo
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
@@ -127,6 +130,7 @@ class TMDBService(
     private val videosCache = LruCache<String, List<VideoItem>>(80)
     private val quickEnrichmentCache = LruCache<String, QuickCardEnrichment>(100)
     private val discoverCache = LruCache<String, List<MediaItem>>(40)
+    private val cardChipsCache = LruCache<String, List<CardChip>>(100)
 
     fun currentCachedHomeFeed(): HomeFeed? =
         if (cachedHomeFeedKey == effectiveKey) cachedHomeFeed else null
@@ -206,6 +210,7 @@ class TMDBService(
         videosCache.evictAll()
         quickEnrichmentCache.evictAll()
         discoverCache.evictAll()
+        cardChipsCache.evictAll()
         _userApiKey.value = trimmed
     }
 
@@ -346,7 +351,33 @@ class TMDBService(
         val similar: PagedMedia? = null,
         val images: TMDBImagesBlock? = null,
         @SerialName("content_ratings") val contentRatings: TMDBContentRatingsBlock? = null,
-        val keywords: TMDBKeywordsBlock? = null
+        val keywords: TMDBKeywordsBlock? = null,
+        @SerialName("last_episode_to_air") val lastEpisodeToAir: LastEpisodeInfo? = null
+    )
+
+    @Serializable
+    private data class ChipMetaPayload(
+        @SerialName("release_date") val releaseDate: String? = null,
+        val tagline: String? = null,
+        @SerialName("last_episode_to_air") val lastEpisodeToAir: LastEpisodeInfo? = null
+    )
+
+    @Serializable
+    private data class ReviewAuthorDetails(
+        val username: String? = null,
+        val rating: Double? = null
+    )
+
+    @Serializable
+    private data class TMDBReview(
+        val author: String? = null,
+        @SerialName("author_details") val authorDetails: ReviewAuthorDetails? = null,
+        val content: String = ""
+    )
+
+    @Serializable
+    private data class ReviewsResponse(
+        val results: List<TMDBReview> = emptyList()
     )
 
     @Serializable
@@ -791,7 +822,8 @@ class TMDBService(
             logoPath = selectBestLogoPath(payload.images?.logos),
             certification = selectTVCertification(payload.contentRatings?.results),
             keywords = payload.keywords?.names.orEmpty(),
-            contentWarnings = selectTVContentWarnings(payload.contentRatings?.results)
+            contentWarnings = selectTVContentWarnings(payload.contentRatings?.results),
+            lastEpisodeToAir = payload.lastEpisodeToAir
         )
         val allVideos = payload.videos?.results.orEmpty()
         val trailer = selectBestTrailer(allVideos)
@@ -926,6 +958,240 @@ class TMDBService(
         }
         quickEnrichmentCache.put(cacheKey, result)
         return result
+    }
+
+    /**
+     * Lazily loads non-rank info chips (NEW, QUOTE, FANS) for an expanded showcase card.
+     * Runs TMDB calls in parallel with per-call fault isolation and caches results (including empty lists).
+     */
+    suspend fun loadCardChips(item: MediaItem): List<CardChip> = withContext(Dispatchers.IO) {
+        val mediaType = item.resolvedMediaType
+        if (mediaType == MediaType.PERSON || item.id <= 0 || !hasKey) return@withContext emptyList()
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        val cacheKey = "$type:${item.id}"
+        cardChipsCache.get(cacheKey)?.let { return@withContext it }
+
+        val keySnapshot = effectiveKey
+        coroutineScope {
+            val metaDeferred = async(Dispatchers.IO) {
+                try {
+                    if (mediaType == MediaType.TV) {
+                        val cached = tvDetailCache.get(item.id)?.detail
+                        if (cached != null) {
+                            ChipMetaPayload(
+                                tagline = cached.tagline,
+                                lastEpisodeToAir = cached.lastEpisodeToAir
+                            )
+                        } else {
+                            tmdbGet<ChipMetaPayload>("/tv/${item.id}")
+                        }
+                    } else {
+                        val cached = movieDetailCache.get(item.id)?.detail
+                        if (cached != null) {
+                            ChipMetaPayload(
+                                releaseDate = cached.releaseDate,
+                                tagline = cached.tagline
+                            )
+                        } else {
+                            tmdbGet<ChipMetaPayload>("/movie/${item.id}")
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+
+            val reviewsDeferred = async(Dispatchers.IO) {
+                try {
+                    tmdbGet<ReviewsResponse>("/$type/${item.id}/reviews").results
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+
+            val recsDeferred = async(Dispatchers.IO) {
+                try {
+                    val cached = recommendationsCache.get(cacheKey)
+                    val list = if (cached != null) {
+                        cached
+                    } else {
+                        val primary = tmdbGet<PagedMedia>("/$type/${item.id}/recommendations").results
+                        val tagged = tagMediaType(primary.distinctBy { it.id }.filter { it.id != item.id }, type)
+                        if (tagged.size >= 10 && recommendationsCache.get(cacheKey) == null) {
+                            recommendationsCache.put(cacheKey, tagged.take(16))
+                        }
+                        tagged
+                    }
+                    list.filter { it.resolvedMediaType == mediaType && it.id != item.id }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+
+            val meta = metaDeferred.await()
+            val reviews = reviewsDeferred.await()
+            val recs = recsDeferred.await()
+
+            val chips = ArrayList<CardChip>(3)
+
+            buildNewChip(mediaType = mediaType, meta = meta, fallbackReleaseDate = item.releaseDate)?.let {
+                chips.add(it)
+            }
+
+            buildQuoteChip(reviews = reviews, tagline = meta?.tagline)?.let {
+                chips.add(it)
+            }
+
+            buildFansChip(recs)?.let {
+                chips.add(it)
+            }
+
+            if (effectiveKey == keySnapshot) {
+                cardChipsCache.put(cacheKey, chips)
+            }
+            chips
+        }
+    }
+
+    private fun buildNewChip(
+        mediaType: MediaType,
+        meta: ChipMetaPayload?,
+        fallbackReleaseDate: String?
+    ): CardChip? {
+        if (mediaType == MediaType.TV) {
+            val lastEp = meta?.lastEpisodeToAir ?: return null
+            val daysAgo = daysSinceIsoDate(lastEp.airDate) ?: return null
+            return when {
+                lastEp.episodeNumber == 1 && daysAgo in 0L..60L -> CardChip(ChipType.NEW, "New Season")
+                daysAgo in 0L..21L -> CardChip(ChipType.NEW, "New Episodes")
+                else -> null
+            }
+        } else {
+            val releaseDate = meta?.releaseDate?.takeIf { it.isNotBlank() } ?: fallbackReleaseDate
+            val daysAgo = daysSinceIsoDate(releaseDate) ?: return null
+            return if (daysAgo in 0L..45L) CardChip(ChipType.NEW, "New") else null
+        }
+    }
+
+    private fun daysSinceIsoDate(dateStr: String?): Long? {
+        val raw = dateStr?.trim()?.takeIf { it.length >= 10 }?.substring(0, 10) ?: return null
+        return runCatching {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+            val parsed = sdf.parse(raw) ?: return null
+            val diffMs = System.currentTimeMillis() - parsed.time
+            if (diffMs < -TimeUnit.DAYS.toMillis(1)) return null
+            TimeUnit.MILLISECONDS.toDays(diffMs).coerceAtLeast(0L)
+        }.getOrNull()
+    }
+
+    private fun buildQuoteChip(reviews: List<TMDBReview>, tagline: String?): CardChip? {
+        val eligible = reviews
+            .filter { review ->
+                val rating = review.authorDetails?.rating
+                (rating == null || rating >= 7.0) &&
+                    !review.content.contains("spoiler", ignoreCase = true)
+            }
+            .sortedByDescending { it.authorDetails?.rating ?: 0.0 }
+
+        for (review in eligible) {
+            val sentence = extractPraiseSentence(review.content) ?: continue
+            val rawName = review.authorDetails?.username?.trim()?.takeIf { it.isNotEmpty() }
+                ?: review.author?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "TMDB reviewer"
+            val shortName = if (rawName.length > 16) rawName.take(15).trimEnd() + "…" else rawName
+            return CardChip(
+                type = ChipType.QUOTE,
+                text = "\"$sentence\"",
+                source = " - $shortName"
+            )
+        }
+
+        val cleanTagline = tagline?.let { cleanChipText(it) }?.trim()?.trim('"')
+        if (!cleanTagline.isNullOrEmpty() && cleanTagline.length in 10..70) {
+            return CardChip(
+                type = ChipType.QUOTE,
+                text = cleanTagline,
+                source = null
+            )
+        }
+        return null
+    }
+
+    private fun extractPraiseSentence(rawContent: String): String? {
+        val cleaned = cleanChipText(rawContent)
+        if (cleaned.isEmpty()) return null
+        val sentences = cleaned.split(Regex("(?<=[.!?])\\s+"))
+        for (rawSentence in sentences) {
+            val s = rawSentence.trim().trim('"').trim()
+            if (s.length in 15..70 && PRAISE_WORD_REGEX.containsMatchIn(s)) {
+                return s
+            }
+        }
+        return null
+    }
+
+    private fun cleanChipText(input: String): String {
+        var text = input
+        // Remove HTML tags
+        text = text.replace(HTML_TAG_REGEX, " ")
+        // Remove URLs
+        text = text.replace(URL_REGEX, " ")
+        // Unwrap markdown links [label](url) -> label
+        text = text.replace(MD_LINK_REGEX, "$1")
+        // Remove common markdown formatting tokens
+        text = text.replace(MD_FORMAT_REGEX, "")
+        // Remove emoji / surrogate symbols
+        val sb = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val type = Character.getType(cp)
+            if (type != Character.OTHER_SYMBOL.toInt() && type != Character.FORMAT.toInt()) {
+                sb.appendCodePoint(cp)
+            }
+            i += charCount
+        }
+        return sb.toString()
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+    }
+
+    private fun buildFansChip(recs: List<MediaItem>): CardChip? {
+        val titles = recs
+            .map { it.displayTitle.trim() }
+            .filter { it.isNotEmpty() && !it.equals("Untitled", ignoreCase = true) }
+            .distinct()
+        if (titles.size < 2) return null
+        val first = truncateChipTitle(titles[0], 18)
+        val second = truncateChipTitle(titles[1], 18)
+        return CardChip(
+            type = ChipType.FANS,
+            text = "Fans of \"$first\" and \"$second\""
+        )
+    }
+
+    private fun truncateChipTitle(title: String, maxChars: Int): String =
+        if (title.length > maxChars) title.take(maxChars - 1).trimEnd() + "…" else title
+
+    private companion object {
+        val PRAISE_WORD_REGEX = Regex(
+            "\\b(great|brilliant|funny|moving|stunning|gripping|hilarious|beautiful|superb|excellent|charming)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val HTML_TAG_REGEX = Regex("<[^>]+>")
+        val URL_REGEX = Regex("https?://\\S+|www\\.\\S+", RegexOption.IGNORE_CASE)
+        val MD_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]*\\)")
+        val MD_FORMAT_REGEX = Regex("[*_~`>#]+")
+        val MULTI_SPACE_REGEX = Regex("\\s+")
     }
 
     fun selectBestTrailer(

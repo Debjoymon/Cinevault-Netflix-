@@ -483,7 +483,7 @@ class HomeViewModel : ViewModel() {
 
         when (category) {
             HomeCategory.HOME -> {
-                addRow("top10_today", "Top 10 Today", feed.trending, isRanked = true, maxItems = 10)
+                addRow("top10_today", "Today", feed.trending, isRanked = true, maxItems = 10)
                 addPersonalizedRows(maxRows = 2)
                 addRow("trending", "Trending Now", remainingAfterTop10(feed.trending))
                 addRow("popular_movies", "Popular Movies", feed.popularMovies)
@@ -504,7 +504,7 @@ class HomeViewModel : ViewModel() {
                 val trendingShows = feed.trendingTV.ifEmpty {
                     feed.trending.filter { it.resolvedMediaType == MediaType.TV }
                 }
-                addRow("top10_shows", "Top 10 Shows Today", trendingShows, isRanked = true, maxItems = 10)
+                addRow("top10_shows", "Shows Today", trendingShows, isRanked = true, maxItems = 10)
                 addPersonalizedRows(maxRows = 2)
                 addRow("trending_tv", "Trending TV Shows", remainingAfterTop10(trendingShows))
                 addRow("popular_tv", "Popular TV Shows", feed.popularTV)
@@ -516,7 +516,7 @@ class HomeViewModel : ViewModel() {
             }
             HomeCategory.MOVIES -> {
                 val trendingMovies = feed.trending.filter { it.resolvedMediaType == MediaType.MOVIE }
-                addRow("top10_movies", "Top 10 Movies Today", trendingMovies, isRanked = true, maxItems = 10)
+                addRow("top10_movies", "Movies Today", trendingMovies, isRanked = true, maxItems = 10)
                 addPersonalizedRows(maxRows = 2)
                 addRow("trending_movies", "Trending Movies", remainingAfterTop10(trendingMovies))
                 addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying)

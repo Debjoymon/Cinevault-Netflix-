@@ -8,8 +8,11 @@ import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.StremioManifest
 import com.cinevault.tv.model.SubtitleTrackItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -50,7 +53,207 @@ data class FetchedManifest(
 object AddonService {
     private const val ADDON_STREAM_TIMEOUT_MS = 30_000L
     private const val ADDON_SUBTITLE_TIMEOUT_MS = 12_000L
+    private const val PREFETCH_CACHE_TTL_MS = 10L * 60L * 1000L
+    private const val PREFETCH_CACHE_MAX_ENTRIES = 4
     private const val USER_AGENT = "CineVaultTV/1.0"
+
+    private data class CachedStreamsEntry(
+        val mediaKey: String?,
+        val result: FetchStreamsResult,
+        val cachedAtMs: Long
+    )
+
+    private data class InFlightStreamsEntry(
+        val mediaKey: String?,
+        val deferred: Deferred<FetchStreamsResult>
+    )
+
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cacheLock = Any()
+    private var activeMediaKey: String? = null
+    private val streamsCache = object : LinkedHashMap<String, CachedStreamsEntry>(PREFETCH_CACHE_MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStreamsEntry>?): Boolean =
+            size > PREFETCH_CACHE_MAX_ENTRIES
+    }
+    private val inFlightFetches = HashMap<String, InFlightStreamsEntry>()
+
+    private fun buildCacheKey(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>
+    ): String {
+        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
+        val addonSig = addons
+            .filter { it.enabled && (it.supportsStreams || it.supportsSubtitles) }
+            .map {
+                val flags = (if (it.supportsStreams) "s" else "") + (if (it.supportsSubtitles) "c" else "")
+                "${it.installKey}|${it.baseUrl}|$flags"
+            }
+            .sorted()
+            .joinToString(";")
+        val epKey = if (mediaType == MediaType.TV) "${season ?: 0}:${episode ?: 0}" else "0:0"
+        return "$stremioType:$imdbId:$epKey#$addonSig"
+    }
+
+    private fun getFreshCachedLocked(key: String, nowMs: Long): FetchStreamsResult? {
+        val entry = streamsCache[key] ?: return null
+        return if (nowMs - entry.cachedAtMs <= PREFETCH_CACHE_TTL_MS) {
+            entry.result
+        } else {
+            streamsCache.remove(key)
+            null
+        }
+    }
+
+    /**
+     * Retains cached/in-flight sources only for [mediaKey], immediately clearing previous titles'
+     * cached lists and cancelling their pending addon network requests to keep navigation fast.
+     */
+    fun focusTitle(mediaKey: String) {
+        val toCancel = synchronized(cacheLock) {
+            if (activeMediaKey == mediaKey) return
+            activeMediaKey = mediaKey
+
+            val cacheIter = streamsCache.entries.iterator()
+            while (cacheIter.hasNext()) {
+                val entry = cacheIter.next()
+                if (entry.value.mediaKey != mediaKey) {
+                    cacheIter.remove()
+                }
+            }
+
+            val cancelled = mutableListOf<Deferred<FetchStreamsResult>>()
+            val flightIter = inFlightFetches.entries.iterator()
+            while (flightIter.hasNext()) {
+                val entry = flightIter.next()
+                if (entry.value.mediaKey != mediaKey) {
+                    cancelled.add(entry.value.deferred)
+                    flightIter.remove()
+                }
+            }
+            cancelled
+        }
+        toCancel.forEach { it.cancel() }
+    }
+
+    private fun startSharedFetchLocked(
+        key: String,
+        mediaKey: String?,
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>
+    ): Deferred<FetchStreamsResult> {
+        val deferred = prefetchScope.async {
+            val res = fetchStreams(
+                mediaType = mediaType,
+                imdbId = imdbId,
+                season = season,
+                episode = episode,
+                addons = addons
+            )
+            if (res.streams.isNotEmpty() || res.errors.isEmpty()) {
+                synchronized(cacheLock) {
+                    if (activeMediaKey == null || activeMediaKey == mediaKey) {
+                        streamsCache[key] = CachedStreamsEntry(
+                            mediaKey = mediaKey,
+                            result = res,
+                            cachedAtMs = System.currentTimeMillis()
+                        )
+                    }
+                }
+            }
+            res
+        }
+        inFlightFetches[key] = InFlightStreamsEntry(mediaKey = mediaKey, deferred = deferred)
+        deferred.invokeOnCompletion {
+            synchronized(cacheLock) {
+                if (inFlightFetches[key]?.deferred === deferred) {
+                    inFlightFetches.remove(key)
+                }
+            }
+        }
+        return deferred
+    }
+
+    fun getCachedStreams(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>
+    ): FetchStreamsResult? {
+        if (imdbId.isBlank()) return null
+        val key = buildCacheKey(mediaType, imdbId, season, episode, addons)
+        val now = System.currentTimeMillis()
+        return synchronized(cacheLock) { getFreshCachedLocked(key, now) }
+    }
+
+    fun prefetchStreams(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>,
+        mediaKey: String? = null
+    ) {
+        if (imdbId.isBlank()) return
+        if (addons.none { it.enabled && it.supportsStreams }) return
+        if (mediaKey != null) focusTitle(mediaKey)
+        val key = buildCacheKey(mediaType, imdbId, season, episode, addons)
+        val now = System.currentTimeMillis()
+        synchronized(cacheLock) {
+            if (mediaKey != null && activeMediaKey != null && activeMediaKey != mediaKey) return
+            if (getFreshCachedLocked(key, now) != null) return
+            if (inFlightFetches[key]?.deferred?.isActive == true) return
+            startSharedFetchLocked(key, mediaKey, mediaType, imdbId, season, episode, addons)
+        }
+    }
+
+    suspend fun fetchStreamsCached(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>,
+        forceRefresh: Boolean = false,
+        mediaKey: String? = null
+    ): FetchStreamsResult {
+        if (imdbId.isBlank()) {
+            return FetchStreamsResult(streams = emptyList(), subtitles = emptyList(), errors = emptyList())
+        }
+        if (mediaKey != null) focusTitle(mediaKey)
+        val key = buildCacheKey(mediaType, imdbId, season, episode, addons)
+        val now = System.currentTimeMillis()
+        val (cached, deferred) = synchronized(cacheLock) {
+            if (!forceRefresh) {
+                val hit = getFreshCachedLocked(key, now)
+                if (hit != null) {
+                    return@synchronized hit to null
+                }
+                val existing = inFlightFetches[key]?.deferred?.takeIf { it.isActive }
+                if (existing != null) {
+                    return@synchronized null to existing
+                }
+            }
+            null to startSharedFetchLocked(key, mediaKey, mediaType, imdbId, season, episode, addons)
+        }
+        return cached ?: deferred!!.await()
+    }
+
+    fun clearPrefetchCache() {
+        val toCancel = synchronized(cacheLock) {
+            activeMediaKey = null
+            streamsCache.clear()
+            val cancelled = inFlightFetches.values.map { it.deferred }
+            inFlightFetches.clear()
+            cancelled
+        }
+        toCancel.forEach { it.cancel() }
+    }
 
     private val LANG_PAIRS = listOf(
         "english" to "English",

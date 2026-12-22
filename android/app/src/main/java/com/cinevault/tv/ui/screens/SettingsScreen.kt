@@ -265,8 +265,9 @@ fun SettingsScreen() {
             }
             SettingsCategory.SOURCES -> {
                 val ap = if (sourceFilterConfig.autoPlayFirstSource) "Auto-play ON" else "Picker"
+                val preload = if (sourceFilterConfig.preloadSourcesOnDetail) "Preload ON" else "Preload OFF"
                 val excl = sourceFilterConfig.excludedTags.size
-                if (excl > 0) "$ap · $excl excluded" else ap
+                if (excl > 0) "$ap · $preload · $excl excluded" else "$ap · $preload"
             }
             SettingsCategory.ADDONS_API -> {
                 val enabledCount = addons.count { it.enabled }
@@ -1139,7 +1140,8 @@ fun SettingsScreen() {
                     if (sourceFilterConfig.excludedTags.isNotEmpty() ||
                         sourceFilterConfig.preferredLanguages.isNotEmpty() ||
                         sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
-                        !sourceFilterConfig.autoPlayFirstSource
+                        !sourceFilterConfig.autoPlayFirstSource ||
+                        !sourceFilterConfig.preloadSourcesOnDetail
                     ) {
                         CineTVButton(
                             text = "Reset",
@@ -1204,6 +1206,63 @@ fun SettingsScreen() {
                     Switch(
                         checked = sourceFilterConfig.autoPlayFirstSource,
                         onCheckedChange = { enabled -> sourceFilterStore.setAutoPlayFirstSource(enabled) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = CineAccentRed
+                        )
+                    )
+                }
+
+                var preloadSwitchFocused by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusHighlight(
+                            isFocused = preloadSwitchFocused,
+                            shape = RoundedCornerShape(12.dp),
+                            glowColor = Color.White,
+                            focusedScale = 1.02f,
+                            focusedElevation = 0.dp,
+                            restingElevation = 0.dp,
+                            cornerRadius = 12.dp
+                        )
+                        .background(CineSurface, RoundedCornerShape(12.dp))
+                        .border(
+                            width = if (preloadSwitchFocused) 2.dp else 0.dp,
+                            color = if (preloadSwitchFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .onFocusChanged { preloadSwitchFocused = it.hasFocus }
+                        .clickable { sourceFilterStore.setPreloadSourcesOnDetail(!sourceFilterConfig.preloadSourcesOnDetail) }
+                        .defaultMinSize(minHeight = 72.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .wrapContentHeight()
+                    ) {
+                        Text(
+                            text = "Preload sources on Details",
+                            color = CineTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (sourceFilterConfig.preloadSourcesOnDetail) {
+                                "On: loads stream sources in the background when opening a movie or show for instant playback"
+                            } else {
+                                "Off: fetches sources only after you press Play"
+                            },
+                            color = CineTextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Switch(
+                        checked = sourceFilterConfig.preloadSourcesOnDetail,
+                        onCheckedChange = { enabled -> sourceFilterStore.setPreloadSourcesOnDetail(enabled) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = CineAccentRed
@@ -1360,7 +1419,7 @@ fun SettingsScreen() {
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        text = "$summaryLang · ${sourceFilterConfig.sortPriority.label} · $summaryExcl · Auto-play ${if (sourceFilterConfig.autoPlayFirstSource) "ON" else "OFF"}",
+                        text = "$summaryLang · ${sourceFilterConfig.sortPriority.label} · $summaryExcl · Auto-play ${if (sourceFilterConfig.autoPlayFirstSource) "ON" else "OFF"} · Preload ${if (sourceFilterConfig.preloadSourcesOnDetail) "ON" else "OFF"}",
                         color = CineTextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 17.sp

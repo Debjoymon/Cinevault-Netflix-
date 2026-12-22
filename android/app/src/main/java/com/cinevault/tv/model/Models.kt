@@ -54,6 +54,28 @@ data class SeasonInfo(
 
 @Immutable
 @Serializable
+data class LastEpisodeInfo(
+    @SerialName("air_date") val airDate: String? = null,
+    @SerialName("season_number") val seasonNumber: Int? = null,
+    @SerialName("episode_number") val episodeNumber: Int? = null
+)
+
+enum class ChipType {
+    NEW,
+    RANK,
+    QUOTE,
+    FANS
+}
+
+@Immutable
+data class CardChip(
+    val type: ChipType,
+    val text: String,
+    val source: String? = null
+)
+
+@Immutable
+@Serializable
 data class MediaItem(
     val id: Int,
     val title: String? = null,
@@ -206,7 +228,8 @@ data class ShowDetail(
     @SerialName("logo_path") val logoPath: String? = null,
     val certification: String? = null,
     val keywords: List<String> = emptyList(),
-    val contentWarnings: List<String> = emptyList()
+    val contentWarnings: List<String> = emptyList(),
+    @SerialName("last_episode_to_air") val lastEpisodeToAir: LastEpisodeInfo? = null
 ) {
     val resolvedImdbId: String?
         get() = externalIds?.imdbId?.takeIf { it.isNotBlank() }

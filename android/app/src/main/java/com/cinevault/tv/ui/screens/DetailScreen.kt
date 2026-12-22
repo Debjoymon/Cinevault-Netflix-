@@ -127,6 +127,7 @@ import com.cinevault.tv.model.MovieDetail
 import com.cinevault.tv.model.ShowDetail
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.model.WatchTarget
+import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
@@ -182,6 +183,8 @@ fun DetailScreen(
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
     val isMuted by layoutStore.trailerMuted.collectAsState()
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
+    val addons by store.addons.collectAsState()
+    val sourceFilterConfig by app.sourceFilterStore.config.collectAsState()
 
     val localTrailerPlayerHolder = if (sharedTrailerPlayerHolder == null) {
         remember(context.applicationContext) {
@@ -316,6 +319,57 @@ fun DetailScreen(
         PerfLogger.markDetailsVisible(item.id, item.resolvedMediaType.rawValue, loaded = isDetailLoaded)
     }
 
+    // Clear previous movie/show sources immediately and cancel its in-flight requests
+    LaunchedEffect(uniqueMediaKey, isRouteActive) {
+        if (isRouteActive) {
+            AddonService.focusTitle(uniqueMediaKey)
+        }
+    }
+
+    // Background source & subtitle preloading so pressing Play starts instantly
+    val prefetchImdbId = movieDetail?.resolvedImdbId ?: showDetail?.resolvedImdbId
+    val prefetchSeason = if (isTV) {
+        activeProgress?.season
+            ?: showDetail?.seasons?.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
+            ?: 1
+    } else {
+        null
+    }
+    val prefetchEpisode = if (isTV) activeProgress?.episode ?: 1 else null
+    val hasEnabledStreamAddon = remember(addons) {
+        addons.any { it.enabled && it.supportsStreams }
+    }
+    LaunchedEffect(
+        isRouteActive,
+        isDetailLoaded,
+        prefetchImdbId,
+        isTV,
+        prefetchSeason,
+        prefetchEpisode,
+        sourceFilterConfig.preloadSourcesOnDetail,
+        hasEnabledStreamAddon,
+        addons
+    ) {
+        if (!isRouteActive || !sourceFilterConfig.preloadSourcesOnDetail || !hasEnabledStreamAddon) {
+            return@LaunchedEffect
+        }
+        if (!isDetailLoaded && prefetchImdbId.isNullOrBlank()) return@LaunchedEffect
+        delay(250L)
+        val resolvedImdb = prefetchImdbId?.takeIf { it.isNotBlank() }
+            ?: runCatching { tmdb.resolveImdbId(item.id, item.resolvedMediaType) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+            ?: return@LaunchedEffect
+        AddonService.prefetchStreams(
+            mediaType = item.resolvedMediaType,
+            imdbId = resolvedImdb,
+            season = prefetchSeason,
+            episode = prefetchEpisode,
+            addons = addons,
+            mediaKey = uniqueMediaKey
+        )
+    }
+
     // Lazily load "More Like This" after the page appears
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
         if (recs.isNotEmpty() && reloadNonce == 0) {
@@ -445,7 +499,7 @@ fun DetailScreen(
 
     val resolvedTitle = movieDetail?.title ?: showDetail?.name ?: item.displayTitle
     val resolvedOverview = (movieDetail?.overview ?: showDetail?.overview ?: item.overview)?.trim()?.takeIf { it.isNotEmpty() }
-    val resolvedArt = movieDetail?.cardBackdropURL ?: showDetail?.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL
+    val resolvedArt = movieDetail?.backdropURL ?: showDetail?.backdropURL ?: item.backdropURL ?: item.posterURL
     val resolvedLogo = movieDetail?.logoURL ?: showDetail?.logoURL
     val resolvedYear = movieDetail?.year ?: showDetail?.year ?: item.year
     val resolvedRuntime = movieDetail?.formattedRuntime?.takeIf { it.isNotEmpty() }
@@ -643,9 +697,10 @@ fun DetailScreen(
                 ImageRequest.Builder(context)
                     .data(url)
                     .crossfade(true)
+                    .allowRgb565(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(780, 439)
+                    .size(1280, 720)
                     .scale(Scale.FILL)
                     .build()
             }

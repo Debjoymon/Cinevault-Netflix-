@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Popcorn puffs (white & warm amber) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M7.5,10.5C6.12,10.5 5,9.38 5,8C5,6.83 5.8,5.84 6.89,5.57C7.17,4.11 8.46,3 10,3C10.59,3 11.15,3.16 11.62,3.45C12.16,2.58 13.12,2 14.22,2C15.89,2 17.25,3.34 17.25,5C17.25,5.15 17.24,5.29 17.21,5.44C18.26,5.83 19,6.83 19,8C19,9.38 17.88,10.5 16.5,10.5H7.5Z" />
+    <path
+        android:fillColor="#FFB020"
+        android:pathData="M9.6,5.6C9.6,4.72 10.32,4 11.2,4C12.08,4 12.8,4.72 12.8,5.6C12.8,6.48 12.08,7.2 11.2,7.2C10.32,7.2 9.6,6.48 9.6,5.6Z" />
+    <path
+        android:fillColor="#FFB020"
+        android:pathData="M14.2,6.4C14.2,5.63 14.83,5 15.6,5C16.37,5 17,5.63 17,6.4C17,7.17 16.37,7.8 15.6,7.8C14.83,7.8 14.2,7.17 14.2,6.4Z" />
+    <path
+        android:fillColor="#FFD27A"
+        android:pathData="M6.9,7.4C6.9,6.74 7.44,6.2 8.1,6.2C8.76,6.2 9.3,6.74 9.3,7.4C9.3,8.06 8.76,8.6 8.1,8.6C7.44,8.6 6.9,8.06 6.9,7.4Z" />
+    <!-- Striped popcorn bucket -->
+    <path
+        android:fillColor="#FFB020"
+        android:pathData="M5.5,10H18.5L16.6,21.2C16.48,21.9 15.87,22.4 15.16,22.4H8.84C8.13,22.4 7.52,21.9 7.4,21.2L5.5,10Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M9.1,10H11.1L10.7,22.4H9.5L9.1,10ZM12.9,10H14.9L14.5,22.4H13.3L12.9,10Z" />
+    <path
+        android:fillColor="#E09412"
+        android:pathData="M5.2,9.8C5.2,9.36 5.56,9 6,9H18C18.44,9 18.8,9.36 18.8,9.8V10.6C18.8,11.04 18.44,11.4 18,11.4H6C5.56,11.4 5.2,11.04 5.2,10.6V9.8Z" />
+</vector>

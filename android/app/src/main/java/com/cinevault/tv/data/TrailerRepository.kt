@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
+import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.VideoItem
@@ -60,6 +61,9 @@ class TrailerRepository(
             overview = item.overview?.takeIf { it.isNotBlank() } ?: heroDetail?.overview?.takeIf { it.isNotBlank() }
         )
     }
+
+    suspend fun loadCardChips(item: MediaItem): List<CardChip> =
+        tmdbService.loadCardChips(item)
 
     suspend fun resolvePreviewMetadata(
         item: MediaItem,

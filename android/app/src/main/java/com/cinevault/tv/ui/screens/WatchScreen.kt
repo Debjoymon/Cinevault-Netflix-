@@ -152,10 +152,21 @@ fun WatchScreen(
     var playbackError by remember { mutableStateOf<String?>(null) }
     var didAutoLaunchInitial by remember(target.id) { mutableStateOf(false) }
     var isAutoSelectingFirstSource by remember(target.id) {
+        val hasStreamAddon = addons.any { it.enabled && it.supportsStreams }
+        val hasWarmCache = !target.imdbId.isNullOrBlank() &&
+            hasStreamAddon &&
+            AddonService.getCachedStreams(
+                mediaType = target.mediaType,
+                imdbId = target.imdbId,
+                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                addons = addons
+            )?.streams?.any { it.isDirectInAppPlayable } == true
         mutableStateOf(
             sourceFilterConfig.autoPlayFirstSource &&
                 target.initialStreamURL.isNullOrBlank() &&
-                addons.any { it.enabled && it.manifest.resources.contains("stream") }
+                hasStreamAddon &&
+                !hasWarmCache
         )
     }
     var autoLaunchedSession by remember(target.id) { mutableStateOf(false) }
@@ -232,7 +243,8 @@ fun WatchScreen(
     suspend fun fetchAddonStreams(
         resolvedImdb: String?,
         seasonOverride: Int? = if (target.mediaType == MediaType.TV) selectedSeason else null,
-        episodeOverride: Int? = if (target.mediaType == MediaType.TV) selectedEpisode else null
+        episodeOverride: Int? = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+        forceRefresh: Boolean = false
     ): List<ParsedStream> {
         if (addons.none { it.enabled }) return emptyList()
         isLoadingStreams = true
@@ -248,12 +260,14 @@ fun WatchScreen(
                 addonErrors = listOf("Unable to resolve IMDb ID for this title")
                 return emptyList()
             }
-            val res = AddonService.fetchStreams(
+            val res = AddonService.fetchStreamsCached(
                 mediaType = target.mediaType,
                 imdbId = idToUse,
                 season = seasonOverride,
                 episode = episodeOverride,
-                addons = addons
+                addons = addons,
+                forceRefresh = forceRefresh,
+                mediaKey = "${target.mediaType.rawValue}:${target.tmdbId}"
             )
             streams = res.streams
             subtitles = res.subtitles
@@ -268,7 +282,9 @@ fun WatchScreen(
     LaunchedEffect(target.id) {
         val art = target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" } ?: target.backdropURL
         palette = PosterColorExtractor.extractPalette(context, context.imageLoader, "${target.mediaType.rawValue}:${target.tmdbId}", art)
+    }
 
+    LaunchedEffect(target.id) {
         if (target.mediaType == MediaType.TV && target.tmdbId > 0) {
             if (loadedSeasons.isEmpty()) {
                 runCatching { tmdb.fetchTVDetail(target.tmdbId) }.getOrNull()?.let { bundle ->
@@ -277,6 +293,9 @@ fun WatchScreen(
             }
             episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, selectedSeason) }.getOrDefault(emptyList())
         }
+    }
+
+    LaunchedEffect(target.id) {
         var currentImdb = imdbId
         if (currentImdb.isNullOrBlank() && target.tmdbId > 0) {
             currentImdb = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
@@ -623,14 +642,8 @@ fun WatchScreen(
                     subtitle = playerSubtitleLabel,
                     backdropUrl = target.backdropURL
                         ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
-                    accentColor = bgPrimary,
-                    onShowSources = {
-                        didAutoLaunchInitial = true
-                        isAutoSelectingFirstSource = false
-                        didCompleteInitialReveal = true
-                        autoLaunchedSession = false
-                        showPlayer = false
-                    }
+                    logoUrl = target.logoURL,
+                    accentColor = bgPrimary
                 )
             }
         }
@@ -1110,8 +1123,8 @@ private fun NetflixLaunchOverlay(
     title: String,
     subtitle: String?,
     backdropUrl: String?,
-    accentColor: Color,
-    onShowSources: () -> Unit
+    logoUrl: String?,
+    accentColor: Color
 ) {
     val context = LocalContext.current
     val infiniteTransition = rememberInfiniteTransition(label = "netflixLaunch")
@@ -1229,16 +1242,32 @@ private fun NetflixLaunchOverlay(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 36.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.5).sp,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            var launchLogoFailed by remember(logoUrl) { mutableStateOf(false) }
+            if (!logoUrl.isNullOrBlank() && !launchLogoFailed) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(logoUrl)
+                        .crossfade(200)
+                        .build(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    onError = { launchLogoFailed = true },
+                    modifier = Modifier
+                        .height(104.dp)
+                        .fillMaxWidth(0.55f)
+                )
+            } else {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.5).sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1251,38 +1280,6 @@ private fun NetflixLaunchOverlay(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Quiet frosted secondary action tucked at the bottom so the cinema artwork dominates
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 44.dp)
-        ) {
-            var sourceBtnFocused by remember { mutableStateOf(false) }
-            CineInteractiveSurface(
-                onClick = onShowSources,
-                shape = CircleShape,
-                containerColor = Color.White.copy(alpha = 0.10f),
-                focusedContainerColor = Color.White.copy(alpha = 0.22f),
-                borderWidth = if (sourceBtnFocused) 1.5.dp else 1.dp,
-                borderColor = if (sourceBtnFocused) Color.White else Color.White.copy(alpha = 0.22f),
-                glowColor = Color.Transparent,
-                focusedScale = 1.05f,
-                focusedElevation = 0.dp,
-                restingElevation = 0.dp,
-                isPill = true,
-                onFocusStateChange = { sourceBtnFocused = it }
-            ) {
-                Text(
-                    text = "Choose Source",
-                    color = Color.White.copy(alpha = if (sourceBtnFocused) 1f else 0.80f),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp)
                 )
             }
         }

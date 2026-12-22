@@ -34,6 +34,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -73,11 +76,15 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -96,9 +103,12 @@ import coil.size.Scale
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
+import com.cinevault.tv.R
 import com.cinevault.tv.data.TrailerMetadata
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.TrailerSource
+import com.cinevault.tv.model.CardChip
+import com.cinevault.tv.model.ChipType
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
@@ -107,6 +117,7 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.InterFontFamily
 import com.cinevault.tv.viewmodel.HomeRow
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -125,7 +136,7 @@ val SHOWCASE_SPRING = spring<Float>(
 )
 
 val SHOWCASE_ROW_TITLE_HEIGHT = 32.dp
-val SHOWCASE_META_HEIGHT = 98.dp
+val SHOWCASE_META_HEIGHT = 108.dp
 val SHOWCASE_ROW_SPACING = 18.dp
 val SHOWCASE_CARD_SPACING = 12.dp
 
@@ -135,6 +146,84 @@ private const val BACKDROP_DECODE_W = 780
 private const val BACKDROP_DECODE_H = 439
 private const val LOGO_DECODE_W = 440
 private const val LOGO_DECODE_H = 140
+
+private val ChipTextStyle = TextStyle(
+    fontFamily = InterFontFamily,
+    fontSize = 13.sp,
+    fontWeight = FontWeight.Medium,
+    color = Color.White,
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
+
+private val ChipSourceSpanStyle = SpanStyle(
+    color = Color.White.copy(alpha = 0.70f),
+    fontWeight = FontWeight.Normal
+)
+
+private fun buildRankChip(row: HomeRow, rank: Int): CardChip? {
+    if (!row.isRanked || rank <= 0) return null
+    val label = when {
+        row.title.contains("Movie", ignoreCase = true) -> "#$rank in Movies"
+        row.title.contains("Show", ignoreCase = true) -> "#$rank in Shows"
+        else -> "#$rank Today"
+    }
+    return CardChip(type = ChipType.RANK, text = label)
+}
+
+private fun mergeChipsInPriorityOrder(
+    remote: List<CardChip>,
+    rankChip: CardChip?
+): List<CardChip> {
+    val all = ArrayList<CardChip>(remote.size + 1)
+    all.addAll(remote)
+    if (rankChip != null) all.add(rankChip)
+    return all
+        .distinctBy { it.type }
+        .sortedBy { it.type.ordinal }
+}
+
+private fun CardChip.toAnnotatedText(): AnnotatedString = buildAnnotatedString {
+    append(text)
+    if (!source.isNullOrEmpty()) {
+        withStyle(ChipSourceSpanStyle) {
+            append(source)
+        }
+    }
+}
+
+private fun selectFittingChips(
+    candidates: List<CardChip>,
+    maxTotalWidthPx: Float,
+    spacingPx: Float,
+    chromePerChipPx: Float,
+    textMeasurer: TextMeasurer
+): Pair<List<CardChip>, Float> {
+    if (candidates.isEmpty() || maxTotalWidthPx <= 0f) return emptyList<CardChip>() to 0f
+    val first = candidates[0]
+    val firstTextW = textMeasurer.measure(
+        text = first.toAnnotatedText(),
+        style = ChipTextStyle,
+        maxLines = 1,
+        softWrap = false
+    ).size.width.toFloat()
+    val firstTotalW = (firstTextW + chromePerChipPx).coerceAtMost(maxTotalWidthPx)
+
+    if (candidates.size >= 2) {
+        val second = candidates[1]
+        val secondTextW = textMeasurer.measure(
+            text = second.toAnnotatedText(),
+            style = ChipTextStyle,
+            maxLines = 1,
+            softWrap = false
+        ).size.width.toFloat()
+        val secondTotalW = secondTextW + chromePerChipPx
+        val pairWidth = (firstTextW + chromePerChipPx) + spacingPx + secondTotalW
+        if (pairWidth <= maxTotalWidthPx) {
+            return listOf(first, second) to pairWidth
+        }
+    }
+    return listOf(first) to firstTotalW
+}
 
 private val ShowcaseBottomScrim = Brush.verticalGradient(
     colorStops = arrayOf(
@@ -284,8 +373,8 @@ fun ShowcaseRowTV(
     val expandedWPx = with(density) { expandedWidth.toPx() }
     val cardHPx = with(density) { cardHeight.toPx() }
     val spacingPx = with(density) { SHOWCASE_CARD_SPACING.toPx() }
-    val rankSlotWidth = if (row.isRanked) (cardHeight * 0.40f).coerceIn(72.dp, 98.dp) else 0.dp
-    val rankOverlap = if (row.isRanked) 14.dp else 0.dp
+    val rankSlotWidth = if (row.isRanked) (cardHeight * 0.30f).coerceIn(58.dp, 78.dp) else 0.dp
+    val rankOverlap = if (row.isRanked) 18.dp else 0.dp
     val rankLeadPx = with(density) { rankSlotWidth.toPx() }
     val nodeWInt = (rankLeadPx + expandedWPx).roundToInt().coerceAtLeast(1)
     val cardHInt = cardHPx.roundToInt().coerceAtLeast(1)
@@ -392,6 +481,55 @@ fun ShowcaseRowTV(
         isRouteActive &&
         autoplayAllowed &&
         activeMetadata.source != null
+
+    // Lazy, isolated info-chip loader so chips never delay main metadata or trailer previews.
+    var loadedChipsKey by remember(row.id) { mutableStateOf<String?>(null) }
+    var loadedRemoteChips by remember(row.id) { mutableStateOf<List<CardChip>>(emptyList()) }
+    var dwellForChips by remember(activeItemKey) { mutableStateOf(false) }
+
+    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching) {
+        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
+            return@LaunchedEffect
+        }
+        val requestedKey = activeItemKey
+        val chips = trailerRepository.loadCardChips(activeItem)
+        if (requestedKey == activeItemKey) {
+            loadedChipsKey = requestedKey
+            loadedRemoteChips = chips
+        }
+    }
+    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching) {
+        dwellForChips = false
+        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
+            return@LaunchedEffect
+        }
+        delay(600L)
+        dwellForChips = true
+    }
+
+    val activeCandidateChips = remember(
+        activeItemKey,
+        loadedChipsKey,
+        loadedRemoteChips,
+        row.isRanked,
+        row.title,
+        row.isContinueWatching,
+        safeSelectedCol
+    ) {
+        if (row.isContinueWatching) {
+            emptyList()
+        } else {
+            val remote = if (loadedChipsKey == activeItemKey) loadedRemoteChips else emptyList()
+            val rankChip = buildRankChip(row, safeSelectedCol + 1)
+            mergeChipsInPriorityOrder(remote, rankChip)
+        }
+    }
+    val showActiveChips = dwellForChips &&
+        isRowActive &&
+        isContentFocused &&
+        isRouteActive &&
+        !row.isContinueWatching &&
+        activeCandidateChips.isNotEmpty()
 
     // Tiny integer-keyed sliding window so intermediate spring frames trigger zero recomposition.
     val visibleRange by remember(items.size, isRowActive) {
@@ -539,7 +677,9 @@ fun ShowcaseRowTV(
                             playerHolder = trailerPlayerHolder,
                             rank = if (row.isRanked) colIndex + 1 else null,
                             rankSlotWidth = rankSlotWidth,
-                            rankOverlap = rankOverlap
+                            rankOverlap = rankOverlap,
+                            chips = if (isRowActive && isSelected) activeCandidateChips else emptyList(),
+                            showChips = isRowActive && isSelected && showActiveChips
                         )
                     }
                 }
@@ -605,7 +745,7 @@ fun ShowcaseRowTV(
                     progressItem = if (row.isContinueWatching) progressByKey[activeItemKey] else null,
                     isContinueWatching = row.isContinueWatching,
                     horizontalPadding = horizontalPadding,
-                    maxWidth = (expandedWidth + 72.dp).coerceAtMost(560.dp)
+                    maxWidth = (expandedWidth + 160.dp).coerceAtMost(720.dp)
                 )
             }
         }
@@ -639,7 +779,9 @@ private fun ShowcaseCardNode(
     playerHolder: TrailerPreviewPlayerHolder,
     rank: Int? = null,
     rankSlotWidth: Dp = 0.dp,
-    rankOverlap: Dp = 0.dp
+    rankOverlap: Dp = 0.dp,
+    chips: List<CardChip> = emptyList(),
+    showChips: Boolean = false
 ) {
     val context = LocalContext.current
     val extraWPx = expandedWPx - posterWPx
@@ -709,8 +851,8 @@ private fun ShowcaseCardNode(
                 outlineAlphaProvider = {
                     val rowE = rowExpandProvider().coerceIn(0f, 1f)
                     val cardE = expandProvider().coerceIn(0f, 1f)
-                    val focusedBoost = if (isContentFocusedProvider()) cardE * 0.28f else 0f
-                    (0.38f + 0.34f * rowE + focusedBoost).coerceIn(0f, 1f)
+                    val focusedBoost = if (isContentFocusedProvider()) cardE * 0.16f else 0f
+                    (0.62f + 0.22f * rowE + focusedBoost).coerceIn(0f, 1f)
                 },
                 modifier = Modifier
                     .width(rankSlotWidth + rankOverlap)
@@ -895,8 +1037,40 @@ private fun ShowcaseCardNode(
             SideEffect { isVideoShowing = false }
         }
 
-        // Layer 4: Static gradient scrim + clear title logo (fades in smoothly as card widens).
+        // Layer 4: Static gradient scrim + clear title logo + lazy bottom-right info chips.
         if (keepBackdropMounted) {
+            val density = LocalDensity.current
+            val textMeasurer = rememberTextMeasurer()
+            val chipsAlpha = remember(cardKey) { Animatable(0f) }
+            LaunchedEffect(showChips, cardKey) {
+                if (showChips) {
+                    chipsAlpha.animateTo(1f, tween(durationMillis = 250, easing = FastOutSlowInEasing))
+                } else {
+                    chipsAlpha.snapTo(0f)
+                }
+            }
+
+            val chipSpacingDp = 8.dp
+            val maxChipsWidthDp = expandedWidth * 0.62f
+            val (fittedChips, fittedChipsWidthPx) = remember(chips, expandedWPx, density) {
+                val maxPx = with(density) { maxChipsWidthDp.toPx() }
+                val spacePx = with(density) { chipSpacingDp.toPx() }
+                val chromePx = with(density) { (10.dp + 16.dp + 6.dp + 10.dp).toPx() }
+                selectFittingChips(
+                    candidates = chips,
+                    maxTotalWidthPx = maxPx,
+                    spacingPx = spacePx,
+                    chromePerChipPx = chromePx,
+                    textMeasurer = textMeasurer
+                )
+            }
+            val logoMaxWidth = if (showChips && fittedChips.isNotEmpty()) {
+                val chipsDp = with(density) { fittedChipsWidthPx.toDp() }
+                (expandedWidth - chipsDp - 40.dp).coerceIn(88.dp, 224.dp)
+            } else {
+                224.dp
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -910,8 +1084,8 @@ private fun ShowcaseCardNode(
                     contentAlignment = Alignment.BottomStart,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 18.dp, end = 48.dp, bottom = 14.dp)
-                        .widthIn(max = 224.dp)
+                        .padding(start = 18.dp, end = 12.dp, bottom = 14.dp)
+                        .widthIn(max = logoMaxWidth)
                         .heightIn(max = 68.dp)
                         .graphicsLayer {
                             val t = smoothStep(0.36f, 0.92f, expandProvider().coerceIn(0f, 1f))
@@ -930,12 +1104,26 @@ private fun ShowcaseCardNode(
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.BottomStart,
                             modifier = Modifier
-                                .widthIn(max = 220.dp)
+                                .widthIn(max = (logoMaxWidth - 4.dp).coerceAtLeast(80.dp))
                                 .heightIn(max = 66.dp)
                         )
                     } else {
                         ShowcaseTitleFallback(item.displayTitle)
                     }
+                }
+
+                if (showChips && fittedChips.isNotEmpty()) {
+                    ShowcaseCardChipsRow(
+                        chips = fittedChips,
+                        maxWidth = maxChipsWidthDp,
+                        spacing = chipSpacingDp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp)
+                            .graphicsLayer {
+                                alpha = chipsAlpha.value
+                            }
+                    )
                 }
             }
         }
@@ -953,29 +1141,31 @@ fun Top10RankNumber(
     val density = LocalDensity.current
     val isDoubleDigit = rank >= 10
     val fontSizeSp = when {
-        isCompact && isDoubleDigit -> 84.sp
-        isCompact -> 114.sp
-        isDoubleDigit -> 118.sp
-        else -> 162.sp
+        isCompact && isDoubleDigit -> 80.sp
+        isCompact -> 104.sp
+        isDoubleDigit -> 108.sp
+        else -> 136.sp
     }
     val letterSpacingSp = when {
-        isCompact && isDoubleDigit -> (-10).sp
+        isCompact && isDoubleDigit -> (-8).sp
         isCompact -> (-3).sp
-        isDoubleDigit -> (-14).sp
+        isDoubleDigit -> (-10).sp
         else -> (-4).sp
     }
-    val strokeWidthPx = with(density) { (if (isCompact) 2.5.dp else 3.5.dp).toPx() }
-    val baselineOffsetPx = with(density) { (if (isCompact) 14.dp else 20.dp).toPx() }
+    val strokeWidthPx = with(density) { (if (isCompact) 2.5.dp else 3.dp).toPx() }
     val label = rank.toString()
 
-    val baseStyle = TextStyle(
-        fontSize = fontSizeSp,
-        lineHeight = fontSizeSp,
-        fontWeight = FontWeight.Black,
-        letterSpacing = letterSpacingSp,
-        platformStyle = PlatformTextStyle(includeFontPadding = false)
-    )
-    val strokeStyle = remember(fontSizeSp, letterSpacingSp, strokeWidthPx) {
+    val baseStyle = remember(fontSizeSp, letterSpacingSp) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontSize = fontSizeSp,
+            lineHeight = fontSizeSp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = letterSpacingSp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        )
+    }
+    val strokeStyle = remember(baseStyle, strokeWidthPx) {
         baseStyle.copy(
             drawStyle = Stroke(
                 miter = 6f,
@@ -987,20 +1177,18 @@ fun Top10RankNumber(
 
     Box(
         contentAlignment = Alignment.BottomEnd,
-        modifier = modifier.graphicsLayer {
-            translationY = baselineOffsetPx
-        }
+        modifier = modifier
     ) {
         Text(
             text = label,
-            color = CineObsidian,
+            color = Color(0xFF1A1A1A),
             style = baseStyle,
             maxLines = 1,
             softWrap = false
         )
         Text(
             text = label,
-            color = Color.White,
+            color = Color(0xFFD0D0D0),
             style = strokeStyle,
             maxLines = 1,
             softWrap = false,
@@ -1070,8 +1258,8 @@ private fun ShowcaseVideoOverlay(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 12.dp)
+                        .align(Alignment.TopEnd)
+                        .padding(end = 12.dp, top = 12.dp)
                         .size(26.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f))
@@ -1085,6 +1273,71 @@ private fun ShowcaseVideoOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ShowcaseCardChipsRow(
+    chips: List<CardChip>,
+    maxWidth: Dp,
+    spacing: Dp,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.widthIn(max = maxWidth)
+    ) {
+        chips.forEach { chip ->
+            ShowcaseInfoChip(chip = chip)
+        }
+    }
+}
+
+@Composable
+private fun ShowcaseInfoChip(chip: CardChip) {
+    val label = remember(chip) { chip.toAnnotatedText() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.60f))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        when (chip.type) {
+            ChipType.NEW -> Icon(
+                imageVector = Icons.Filled.Campaign,
+                contentDescription = null,
+                tint = Color(0xFFFF4D6D),
+                modifier = Modifier.size(16.dp)
+            )
+            ChipType.RANK -> Icon(
+                imageVector = Icons.Filled.LocalFireDepartment,
+                contentDescription = null,
+                tint = Color(0xFFFF7A3D),
+                modifier = Modifier.size(16.dp)
+            )
+            ChipType.QUOTE -> Icon(
+                imageVector = Icons.Filled.FormatQuote,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(16.dp)
+            )
+            ChipType.FANS -> Icon(
+                painter = painterResource(id = R.drawable.ic_chip_popcorn),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = ChipTextStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1149,17 +1402,21 @@ fun ShowcaseMetadataPanel(
                 ""
             }
 
+        val hasContinueProgress = isContinueWatching && currentProgress != null
+        var trimmedSynopsis by remember(renderedKey, synopsis) { mutableStateOf<String?>(null) }
+        val displayedSynopsis = trimmedSynopsis ?: synopsis
+
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (isContinueWatching && currentProgress != null) {
-                    val resumeLabel = if (currentProgress.season != null && currentProgress.episode != null) {
+                if (hasContinueProgress) {
+                    val resumeLabel = if (currentProgress!!.season != null && currentProgress.episode != null) {
                         "S${currentProgress.season} E${currentProgress.episode}"
                     } else {
                         "Resume"
@@ -1167,14 +1424,14 @@ fun ShowcaseMetadataPanel(
                     Text(
                         text = resumeLabel,
                         color = Color.White,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                     Text(
                         text = currentProgress.formattedRemaining,
                         color = CineTextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
                     )
@@ -1188,30 +1445,35 @@ fun ShowcaseMetadataPanel(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = currentItem.formattedRating,
                                 color = Color.White,
-                                fontSize = 12.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                         }
                     }
+                    if (certification != null) {
+                        ShowcaseMetaTag(text = certification, highlighted = true)
+                    }
                 }
                 if (currentItem.year.isNotEmpty()) {
-                    ShowcaseMetaTag(text = currentItem.year)
+                    Text(
+                        text = currentItem.year,
+                        color = CineTextSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
                 }
-                if (certification != null) {
-                    ShowcaseMetaTag(text = certification, highlighted = true)
-                }
-                ShowcaseMetaTag(text = "HD")
-                if (runtimeOrSeasons != null) {
+                if (!hasContinueProgress && runtimeOrSeasons != null) {
                     Text(
                         text = runtimeOrSeasons,
                         color = CineTextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
                     )
@@ -1220,7 +1482,7 @@ fun ShowcaseMetadataPanel(
                     Text(
                         text = primaryGenre,
                         color = CineTextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1228,13 +1490,30 @@ fun ShowcaseMetadataPanel(
                 }
             }
             Text(
-                text = synopsis,
+                text = displayedSynopsis,
                 color = CineTextPrimary.copy(alpha = 0.88f),
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.height(60.dp)
+                onTextLayout = { result ->
+                    if (trimmedSynopsis == null && result.lineCount >= 3 && result.isLineEllipsized(2)) {
+                        val lineEnd = result.getLineEnd(2, visibleEnd = true)
+                        if (lineEnd in 1 until synopsis.length) {
+                            val slice = synopsis.substring(0, lineEnd)
+                            val lastSpace = slice.lastIndexOf(' ')
+                            val wordSafe = if (lastSpace > 0) {
+                                slice.substring(0, lastSpace).trimEnd(',', ';', ':', '.', '-', ' ')
+                            } else {
+                                slice.trimEnd()
+                            }
+                            if (wordSafe.isNotEmpty()) {
+                                trimmedSynopsis = "$wordSafe…"
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.heightIn(min = 21.dp, max = 66.dp)
             )
         }
     }

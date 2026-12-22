@@ -40,17 +40,17 @@ enum class SourceSortPriority(
     BIGGEST_SIZE(
         prefValue = "biggest_size",
         label = "Largest file first",
-        description = "Sorts bigger file sizes first within your selected filters and preferred audio language."
+        description = "Puts the largest file size first across all matching sources, then preferred audio language."
     ),
     HIGHEST_QUALITY(
         prefValue = "highest_quality",
         label = "Highest resolution first",
-        description = "Sorts 4K → 1080p → 720p → 480p first, then largest file size."
+        description = "Sorts 4K → 1080p → 720p → 480p first, then largest file size, then preferred audio language."
     ),
     SMALLEST_SIZE(
         prefValue = "smallest_size",
         label = "Smallest file first",
-        description = "Sorts smaller file sizes first for slower internet connections."
+        description = "Puts the smallest file size first across all matching sources, then preferred audio language."
     );
 
     companion object {
@@ -77,7 +77,8 @@ data class SourceFilterConfig(
     val excludedTags: Set<SourceExcludeTag> = emptySet(),
     val preferredLanguages: List<String> = emptyList(),
     val sortPriority: SourceSortPriority = SourceSortPriority.BIGGEST_SIZE,
-    val autoPlayFirstSource: Boolean = true
+    val autoPlayFirstSource: Boolean = true,
+    val preloadSourcesOnDetail: Boolean = true
 )
 
 @Immutable
@@ -106,12 +107,14 @@ class SourceFilterStore(context: Context) {
 
         val sortPriority = SourceSortPriority.fromPref(prefs.getString(KEY_SORT_PRIORITY, null))
         val autoPlay = prefs.getBoolean(KEY_AUTO_PLAY_FIRST, true)
+        val preloadOnDetail = prefs.getBoolean(KEY_PRELOAD_SOURCES_ON_DETAIL, true)
 
         return SourceFilterConfig(
             excludedTags = excluded,
             preferredLanguages = langs,
             sortPriority = sortPriority,
-            autoPlayFirstSource = autoPlay
+            autoPlayFirstSource = autoPlay,
+            preloadSourcesOnDetail = preloadOnDetail
         )
     }
 
@@ -124,6 +127,7 @@ class SourceFilterStore(context: Context) {
             .putString(KEY_PREFERRED_LANGS, next.preferredLanguages.joinToString(","))
             .putString(KEY_SORT_PRIORITY, next.sortPriority.prefValue)
             .putBoolean(KEY_AUTO_PLAY_FIRST, next.autoPlayFirstSource)
+            .putBoolean(KEY_PRELOAD_SOURCES_ON_DETAIL, next.preloadSourcesOnDetail)
             .apply()
     }
 
@@ -163,6 +167,10 @@ class SourceFilterStore(context: Context) {
         update { it.copy(autoPlayFirstSource = enabled) }
     }
 
+    fun setPreloadSourcesOnDetail(enabled: Boolean) {
+        update { it.copy(preloadSourcesOnDetail = enabled) }
+    }
+
     fun resetAll() {
         update { SourceFilterConfig() }
     }
@@ -173,6 +181,7 @@ class SourceFilterStore(context: Context) {
         private const val KEY_PREFERRED_LANGS = "preferred_languages"
         private const val KEY_SORT_PRIORITY = "sort_priority"
         private const val KEY_AUTO_PLAY_FIRST = "auto_play_first_source"
+        private const val KEY_PRELOAD_SOURCES_ON_DETAIL = "preload_sources_on_detail"
     }
 }
 
@@ -309,19 +318,19 @@ object SourceFilterEngine {
 
         val comparator = when (config.sortPriority) {
             SourceSortPriority.BIGGEST_SIZE ->
-                compareBy<ScoredStream> { it.langRank }
-                    .thenByDescending { it.sizeBytes }
+                compareByDescending<ScoredStream> { it.sizeBytes }
+                    .thenBy { it.langRank }
                     .thenBy { it.resRank }
                     .thenBy { it.originalIndex }
             SourceSortPriority.HIGHEST_QUALITY ->
-                compareBy<ScoredStream> { it.langRank }
-                    .thenBy { it.resRank }
+                compareBy<ScoredStream> { it.resRank }
                     .thenByDescending { it.sizeBytes }
+                    .thenBy { it.langRank }
                     .thenBy { it.originalIndex }
             SourceSortPriority.SMALLEST_SIZE ->
-                compareBy<ScoredStream> { it.langRank }
-                    .thenBy { if (it.sizeBytes > 0L) 0 else 1 }
+                compareBy<ScoredStream> { if (it.sizeBytes > 0L) 0 else 1 }
                     .thenBy { it.sizeBytes }
+                    .thenBy { it.langRank }
                     .thenBy { it.resRank }
                     .thenBy { it.originalIndex }
         }

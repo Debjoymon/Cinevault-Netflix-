@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,7 +85,8 @@ private val tvGenres = listOf(
 @Composable
 fun SearchScreen(
     onOpenDetail: (MediaItem) -> Unit,
-    onOpenPerson: (Int) -> Unit
+    onOpenPerson: (Int) -> Unit,
+    onOpenBrowse: () -> Unit = {}
 ) {
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
@@ -264,25 +266,39 @@ fun SearchScreen(
             }
         }
 
-        // Recent Searches
-        if (query.isEmpty() && results.isEmpty() && recentSearches.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Recent Searches", color = CineTextSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    CineTVButton(text = "Clear", onClick = { store.clearRecentSearches() })
-                }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(recentSearches, key = { it }, contentType = { "recent_search_pill" }) { recent ->
-                        CineChip(
-                            text = recent,
-                            isSelected = false,
-                            onClick = { query = recent }
-                        )
+        // Recent Searches & Browse categories on blank query
+        if (query.trim().isEmpty() && results.isEmpty()) {
+            if (recentSearches.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Recent Searches", color = CineTextSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        CineTVButton(text = "Clear", onClick = { store.clearRecentSearches() })
                     }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(recentSearches, key = { it }, contentType = { "recent_search_pill" }) { recent ->
+                            CineChip(
+                                text = recent,
+                                isSelected = false,
+                                onClick = { query = recent }
+                            )
+                        }
+                    }
+                }
+            }
+            if (!isSearching && searchError == null && category != "movie" && category != "tv") {
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier.padding(top = 6.dp)
+                ) {
+                    CineTVButton(
+                        text = "Browse categories",
+                        icon = Icons.Default.Explore,
+                        onClick = onOpenBrowse
+                    )
                 }
             }
         }

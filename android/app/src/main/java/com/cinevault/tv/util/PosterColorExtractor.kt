@@ -56,17 +56,26 @@ object PosterColorExtractor {
     }
 
     private fun buildPaletteFromBitmap(bitmap: Bitmap): PosterGradientPalette? {
-        val palette = Palette.from(bitmap).maximumColorCount(16).generate()
-        val dominantInt = palette.getDarkMutedColor(
-            palette.getDominantColor(AndroidColor.rgb(22, 20, 24))
-        )
-        val secondaryInt = palette.getMutedColor(dominantInt)
-        val vibrantInt = palette.getVibrantColor(
-            palette.getLightVibrantColor(AndroidColor.rgb(229, 9, 20))
-        )
+        val palette = Palette.from(bitmap).maximumColorCount(24).generate()
+        val neutralFallback = AndroidColor.rgb(28, 30, 36)
+        val bestDominantSwatch = palette.vibrantSwatch
+            ?: palette.darkVibrantSwatch
+            ?: palette.dominantSwatch
+            ?: palette.mutedSwatch
+            ?: palette.darkMutedSwatch
+            ?: palette.swatches.maxByOrNull { it.population }
+        val dominantInt = bestDominantSwatch?.rgb ?: neutralFallback
+        val secondaryInt = palette.darkMutedSwatch?.rgb
+            ?: palette.mutedSwatch?.rgb
+            ?: palette.dominantSwatch?.rgb
+            ?: dominantInt
+        val vibrantInt = palette.vibrantSwatch?.rgb
+            ?: palette.lightVibrantSwatch?.rgb
+            ?: palette.darkVibrantSwatch?.rgb
+            ?: dominantInt
 
-        val primary = contrastSafeDarkRGB(dominantInt, maxLuminance = 0.036, minLuminance = 0.008)
-        val secondary = contrastSafeDarkRGB(secondaryInt, maxLuminance = 0.028, minLuminance = 0.006)
+        val primary = contrastSafeDarkRGB(dominantInt, maxLuminance = 0.085, minLuminance = 0.014)
+        val secondary = contrastSafeDarkRGB(secondaryInt, maxLuminance = 0.048, minLuminance = 0.008)
         val accent = selectAccessibleAccentRGB(vibrantInt, palette.swatches)
 
         return PosterGradientPalette(
@@ -83,8 +92,8 @@ object PosterColorExtractor {
     ): FloatArray {
         val hsv = FloatArray(3)
         AndroidColor.colorToHSV(colorInt, hsv)
-        hsv[1] = if (hsv[1] > 0.08f) (hsv[1] * 1.15f).coerceIn(0.28f, 0.78f) else hsv[1]
-        hsv[2] = (hsv[2] * 0.42f).coerceIn(0.14f, 0.28f)
+        hsv[1] = if (hsv[1] > 0.08f) (hsv[1] * 1.18f).coerceIn(0.32f, 0.85f) else hsv[1]
+        hsv[2] = (hsv[2] * 0.56f).coerceIn(0.22f, 0.48f)
         val tuned = AndroidColor.HSVToColor(hsv)
         return clampLuminance(
             AndroidColor.red(tuned) / 255.0,
@@ -99,31 +108,33 @@ object PosterColorExtractor {
         fallbackVibrant: Int,
         swatches: List<Palette.Swatch>
     ): FloatArray {
+        val totalPopulation = swatches.sumOf { it.population }.coerceAtLeast(1)
         val bestSwatch = swatches
             .filter {
                 val hsl = it.hsl
-                hsl[1] >= 0.20f && hsl[2] >= 0.16f
+                hsl[1] >= 0.16f && hsl[2] >= 0.12f && hsl[2] <= 0.90f
             }
             .maxByOrNull {
                 val hsl = it.hsl
-                hsl[1] * (0.45f + 0.55f * hsl[2].coerceAtMost(0.92f))
+                val popWeight = 0.35f + 0.65f * (it.population.toFloat() / totalPopulation.toFloat())
+                hsl[1] * popWeight
             }
 
         val chosenInt = bestSwatch?.rgb ?: fallbackVibrant
         val hsv = FloatArray(3)
         AndroidColor.colorToHSV(chosenInt, hsv)
-        if (hsv[1] < 0.18f) {
-            return floatArrayOf(229f / 255f, 9f / 255f, 20f / 255f)
+        if (hsv[1] < 0.14f) {
+            return floatArrayOf(0.22f, 0.24f, 0.28f)
         }
-        hsv[1] = (hsv[1] * 1.15f).coerceIn(0.46f, 0.88f)
-        hsv[2] = hsv[2].coerceIn(0.72f, 0.94f)
+        hsv[1] = (hsv[1] * 1.15f).coerceIn(0.42f, 0.88f)
+        hsv[2] = hsv[2].coerceIn(0.62f, 0.92f)
         val lifted = AndroidColor.HSVToColor(hsv)
         return clampLuminance(
             AndroidColor.red(lifted) / 255.0,
             AndroidColor.green(lifted) / 255.0,
             AndroidColor.blue(lifted) / 255.0,
-            minL = 0.38,
-            maxL = 0.72
+            minL = 0.28,
+            maxL = 0.68
         )
     }
 

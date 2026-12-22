@@ -175,7 +175,6 @@ internal fun TVShowcaseHomeContent(
     onClearPendingFocusRestore: () -> Unit,
     onStopHomePreviews: () -> Unit,
     onMoveToTopNav: () -> Boolean,
-    onOpenBrowse: () -> Unit,
     onOpenDetail: (MediaItem, String) -> Unit,
     onResumeContinueWatching: (MediaItem, String) -> Unit,
     onRequestMoreRows: () -> Unit,
@@ -185,7 +184,6 @@ internal fun TVShowcaseHomeContent(
     val app = CineVaultApplication.instance
     val scope = rememberCoroutineScope()
     val stageFocusRequester = remember { FocusRequester() }
-    val browsePillFocusRequester = remember { FocusRequester() }
 
     // Resolve any pending Back-from-Details position synchronously on frame 0 so the shared
     // element transition and resting showcase slot align immediately without a sweep.
@@ -232,33 +230,43 @@ internal fun TVShowcaseHomeContent(
         mutableStateOf(
             activeTintKey?.let { key ->
                 PosterColorExtractor.cachedPalette(key)?.let { p ->
-                    lerp(p.primaryColor, p.accentColor, 0.24f).copy(alpha = 0.42f)
+                    lerp(p.primaryColor, p.accentColor, 0.55f).copy(alpha = 0.30f)
                 }
             } ?: Color.Transparent
         )
     }
     val ambientColorState = animateColorAsState(
         targetValue = targetAmbientColor,
-        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
         label = "homeAmbientBackdropTint"
     )
     LaunchedEffect(activeTintKey, activeTintUrl) {
-        val key = activeTintKey ?: return@LaunchedEffect
-        val cached = PosterColorExtractor.cachedPalette(key)
-        if (cached != null) {
-            targetAmbientColor = lerp(cached.primaryColor, cached.accentColor, 0.24f).copy(alpha = 0.42f)
+        val key = activeTintKey
+        if (key == null) {
+            targetAmbientColor = Color.Transparent
             return@LaunchedEffect
         }
-        val url = activeTintUrl ?: return@LaunchedEffect
-        delay(220L)
+        val cached = PosterColorExtractor.cachedPalette(key)
+        if (cached != null) {
+            targetAmbientColor = lerp(cached.primaryColor, cached.accentColor, 0.55f).copy(alpha = 0.30f)
+            return@LaunchedEffect
+        }
+        val url = activeTintUrl
+        if (url.isNullOrBlank()) {
+            targetAmbientColor = Color.Transparent
+            return@LaunchedEffect
+        }
+        delay(160L)
         val extracted = PosterColorExtractor.extractPalette(
             context = context,
             imageLoader = context.imageLoader,
             cacheKey = key,
             url = url
         )
-        if (extracted != null) {
-            targetAmbientColor = lerp(extracted.primaryColor, extracted.accentColor, 0.24f).copy(alpha = 0.42f)
+        targetAmbientColor = if (extracted != null) {
+            lerp(extracted.primaryColor, extracted.accentColor, 0.55f).copy(alpha = 0.30f)
+        } else {
+            Color.Transparent
         }
     }
 
@@ -510,8 +518,7 @@ internal fun TVShowcaseHomeContent(
                             }
                             Key.DirectionUp -> {
                                 if (rIdx == 0) {
-                                    runCatching { browsePillFocusRequester.requestFocus(); true }
-                                        .getOrElse { latestOnMoveToTopNav() }
+                                    latestOnMoveToTopNav()
                                 } else {
                                     activeRowByCategory[latestCategory] = rIdx - 1
                                     true
@@ -602,72 +609,6 @@ internal fun TVShowcaseHomeContent(
                             )
                         }
                     }
-                }
-            }
-        }
-
-        val browsePillAlpha by remember(vPosAnim) {
-            derivedStateOf { (1f - vPosAnim.value * 1.4f).coerceIn(0f, 1f) }
-        }
-        if (browsePillAlpha > 0.02f) {
-            var browseFocused by remember { mutableStateOf(false) }
-            CineInteractiveSurface(
-                onClick = {
-                    onStopHomePreviews()
-                    onOpenBrowse()
-                },
-                shape = RoundedCornerShape(50),
-                containerColor = Color.White.copy(alpha = 0.09f),
-                focusedContainerColor = Color.White,
-                borderWidth = 0.8.dp,
-                borderColor = Color.White.copy(alpha = 0.22f),
-                glowColor = Color.Transparent,
-                focusedScale = 1.06f,
-                focusedElevation = 0.dp,
-                restingElevation = 0.dp,
-                isPill = true,
-                onFocusStateChange = { browseFocused = it },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 74.dp, end = horizontalPadding)
-                    .graphicsLayer { alpha = browsePillAlpha }
-                    .focusRequester(browsePillFocusRequester)
-                    .focusProperties {
-                        down = stageFocusRequester
-                    }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown) {
-                            when (event.key) {
-                                Key.DirectionUp -> latestOnMoveToTopNav()
-                                Key.DirectionDown -> runCatching {
-                                    stageFocusRequester.requestFocus()
-                                    true
-                                }.getOrDefault(false)
-                                else -> false
-                            }
-                        } else {
-                            false
-                        }
-                    }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Explore,
-                        contentDescription = null,
-                        tint = if (browseFocused) CineObsidian else Color.White.copy(alpha = 0.86f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Browse",
-                        color = if (browseFocused) CineObsidian else Color.White.copy(alpha = 0.86f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
                 }
             }
         }

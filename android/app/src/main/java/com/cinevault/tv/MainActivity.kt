@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -363,7 +364,6 @@ fun CineVaultTVRoot(
                                         onOpenSettings = { activeTab = TopTab.SETTINGS },
                                         onOpenSearch = { activeTab = TopTab.SEARCH },
                                         onOpenMyList = { activeTab = TopTab.LIBRARY },
-                                        onOpenBrowse = { navigate(TVRoute.Browse) },
                                         onMoveToTopNav = ::requestTopNavFocus,
                                         onHasRowsChanged = { hasHomeRows = it },
                                         focusContentTrigger = homeFocusTrigger,
@@ -372,7 +372,8 @@ fun CineVaultTVRoot(
                                     )
                                     TopTab.SEARCH -> SearchScreen(
                                         onOpenDetail = ::openDetail,
-                                        onOpenPerson = { navigate(TVRoute.Person(it)) }
+                                        onOpenPerson = { navigate(TVRoute.Person(it)) },
+                                        onOpenBrowse = { navigate(TVRoute.Browse) }
                                     )
                                     TopTab.LIBRARY -> LibraryScreen(
                                         onOpenDetail = ::openDetail
@@ -558,8 +559,7 @@ private fun CineTopNavBarTV(
     onMoveDown: () -> Boolean,
     modifier: Modifier = Modifier
 ) {
-    val focusedFrostedColor = Color.White.copy(alpha = 0.20f)
-    val inactiveTint = Color.White.copy(alpha = 0.74f)
+    val inactiveTint = Color.White.copy(alpha = 0.70f)
     val avatarRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val centerTabs = remember {
@@ -585,6 +585,7 @@ private fun CineTopNavBarTV(
         modifier = modifier
             .fillMaxWidth()
             .then(barBackgroundModifier)
+            .statusBarsPadding()
             .padding(
                 start = 48.dp,
                 end = 48.dp,
@@ -664,8 +665,8 @@ private fun CineTopNavBarTV(
             CineInteractiveSurface(
                 onClick = { onSelectTab(TopTab.SEARCH) },
                 shape = CircleShape,
-                containerColor = if (searchSelected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
-                focusedContainerColor = if (searchSelected) Color.White else focusedFrostedColor,
+                containerColor = if (searchSelected) Color.White.copy(alpha = 0.20f) else Color.Transparent,
+                focusedContainerColor = Color.White,
                 borderWidth = 0.dp,
                 borderColor = Color.Transparent,
                 glowColor = Color.Transparent,
@@ -688,8 +689,8 @@ private fun CineTopNavBarTV(
                         imageVector = Icons.Default.Search,
                         contentDescription = TopTab.SEARCH.label,
                         tint = when {
-                            searchSelected && searchFocused -> CineObsidian
-                            searchSelected || searchFocused -> Color.White
+                            searchFocused -> Color.Black
+                            searchSelected -> Color.White
                             else -> inactiveTint
                         },
                         modifier = Modifier.size(20.dp)
@@ -719,17 +720,18 @@ private fun CineTopNavBarTV(
                 CineInteractiveSurface(
                     onClick = { onSelectTab(tab) },
                     shape = RoundedCornerShape(50),
-                    containerColor = if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent,
-                    focusedContainerColor = if (selected) Color.White else focusedFrostedColor,
+                    containerColor = if (selected) Color.White.copy(alpha = 0.20f) else Color.Transparent,
+                    focusedContainerColor = Color.White,
                     borderWidth = 0.dp,
                     borderColor = Color.Transparent,
                     glowColor = Color.Transparent,
-                    focusedScale = 1.06f,
+                    focusedScale = 1.04f,
                     focusedElevation = 0.dp,
                     restingElevation = 0.dp,
                     isPill = true,
                     onFocusStateChange = { tabFocused = it },
                     modifier = Modifier
+                        .height(36.dp)
                         .focusRequester(requester)
                         .focusProperties {
                             up = FocusRequester.Cancel
@@ -737,31 +739,23 @@ private fun CineTopNavBarTV(
                             right = rightRequester
                         }
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .padding(horizontal = 16.dp)
                     ) {
                         Text(
                             text = tab.label,
                             color = when {
-                                selected && tabFocused -> CineObsidian
-                                selected || tabFocused -> Color.White
+                                tabFocused -> Color.Black
+                                selected -> Color.White
                                 else -> inactiveTint
                             },
                             fontSize = 14.5.sp,
                             fontWeight = if (selected || tabFocused) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
-                        if (selected && !tabFocused) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .width(18.dp)
-                                    .height(2.dp)
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(CineAccentRed)
-                            )
-                        }
                     }
                 }
             }
