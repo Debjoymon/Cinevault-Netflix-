@@ -106,6 +106,16 @@ object AddonService {
     }
 
     @Serializable
+    private data class RawProxyHeaders(
+        val request: Map<String, String>? = null
+    )
+
+    @Serializable
+    private data class RawBehaviorHints(
+        val proxyHeaders: RawProxyHeaders? = null
+    )
+
+    @Serializable
     private data class RawStream(
         val name: String? = null,
         val title: String? = null,
@@ -113,7 +123,8 @@ object AddonService {
         val url: String? = null,
         val externalUrl: String? = null,
         val infoHash: String? = null,
-        val fileIdx: Int? = null
+        val fileIdx: Int? = null,
+        val behaviorHints: RawBehaviorHints? = null
     )
 
     @Serializable
@@ -405,6 +416,18 @@ object AddonService {
         }
 
         val sizeLabel = SIZE_REGEX.find(combined)?.value
+        val blockedHeaders = setOf("host", "content-length", "range", "connection", "accept-encoding")
+        val safeHeaders = raw.behaviorHints?.proxyHeaders?.request
+            ?.entries
+            ?.mapNotNull { (k, v) ->
+                val cleanKey = k.trim()
+                val cleanVal = v.trim()
+                if (cleanKey.isEmpty() || cleanVal.isEmpty()) null
+                else if (cleanKey.lowercase(Locale.US) in blockedHeaders) null
+                else cleanKey to cleanVal
+            }
+            ?.toMap()
+            ?: emptyMap()
 
         return ParsedStream(
             id = "$addonName-$index-${raw.url ?: raw.infoHash ?: UUID.randomUUID()}",
@@ -421,7 +444,8 @@ object AddonService {
             sizeLabel = sizeLabel,
             isHLS = isHLS,
             isTorrent = isTorrent,
-            incompatibilityReason = reason
+            incompatibilityReason = reason,
+            requestHeaders = safeHeaders
         )
     }
 }

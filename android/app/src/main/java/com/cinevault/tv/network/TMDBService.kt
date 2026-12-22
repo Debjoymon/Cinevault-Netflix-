@@ -236,7 +236,8 @@ class TMDBService(
         @SerialName("file_path") val filePath: String,
         @SerialName("iso_639_1") val iso6391: String? = null,
         @SerialName("aspect_ratio") val aspectRatio: Double? = null,
-        @SerialName("vote_average") val voteAverage: Double? = null
+        @SerialName("vote_average") val voteAverage: Double? = null,
+        @SerialName("vote_count") val voteCount: Int? = null
     )
 
     @Serializable
@@ -1041,12 +1042,20 @@ class TMDBService(
 
     private fun selectBestLogoPath(logos: List<TMDBLogoAsset>?): String? {
         if (logos.isNullOrEmpty()) return null
-        val raster = logos.filter { asset ->
-            val lower = asset.filePath.lowercase()
-            lower.isNotEmpty() && !lower.endsWith(".svg")
+        val pngs = logos.filter { asset ->
+            val lower = asset.filePath.lowercase(Locale.US)
+            lower.isNotEmpty() && lower.endsWith(".png")
         }
-        if (raster.isEmpty()) return null
-        return raster.sortedWith(
+        val candidates = if (pngs.isNotEmpty()) {
+            pngs
+        } else {
+            logos.filter { asset ->
+                val lower = asset.filePath.lowercase(Locale.US)
+                lower.isNotEmpty() && !lower.endsWith(".svg")
+            }
+        }
+        if (candidates.isEmpty()) return null
+        return candidates.sortedWith(
             compareByDescending<TMDBLogoAsset> {
                 when (it.iso6391) {
                     "en" -> 2
@@ -1055,6 +1064,7 @@ class TMDBService(
                 }
             }
                 .thenByDescending { it.voteAverage ?: 0.0 }
+                .thenByDescending { it.voteCount ?: 0 }
                 .thenByDescending { it.aspectRatio ?: 1.0 }
         ).firstOrNull()?.filePath
     }

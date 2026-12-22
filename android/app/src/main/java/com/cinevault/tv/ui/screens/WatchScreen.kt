@@ -144,6 +144,9 @@ fun WatchScreen(
     var bypassSourceFilters by remember(target.id) { mutableStateOf(false) }
 
     var activeStream by remember { mutableStateOf<StreamItem?>(null) }
+    var activeStreamSeason by remember(target.id) { mutableIntStateOf(target.season ?: 1) }
+    var activeStreamEpisode by remember(target.id) { mutableIntStateOf(target.episode ?: 1) }
+    var activeStreamEpisodeTitle by remember(target.id) { mutableStateOf(target.episodeTitle) }
     var resumeSecondsForPlayer by remember { mutableStateOf<Double?>(null) }
     var showPlayer by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
@@ -226,7 +229,11 @@ fun WatchScreen(
         }
     }
 
-    suspend fun fetchAddonStreams(resolvedImdb: String?): List<ParsedStream> {
+    suspend fun fetchAddonStreams(
+        resolvedImdb: String?,
+        seasonOverride: Int? = if (target.mediaType == MediaType.TV) selectedSeason else null,
+        episodeOverride: Int? = if (target.mediaType == MediaType.TV) selectedEpisode else null
+    ): List<ParsedStream> {
         if (addons.none { it.enabled }) return emptyList()
         isLoadingStreams = true
         return try {
@@ -244,8 +251,8 @@ fun WatchScreen(
             val res = AddonService.fetchStreams(
                 mediaType = target.mediaType,
                 imdbId = idToUse,
-                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                season = seasonOverride,
+                episode = episodeOverride,
                 addons = addons
             )
             streams = res.streams
@@ -281,6 +288,9 @@ fun WatchScreen(
             autoLaunchedSession = true
             isAutoSelectingFirstSource = false
             resumeSecondsForPlayer = target.resumeTimeSeconds
+            activeStreamSeason = selectedSeason
+            activeStreamEpisode = selectedEpisode
+            activeStreamEpisodeTitle = currentEpisodeName
             activeStream = StreamItem(
                 title = target.title,
                 providerName = target.initialStreamTitle ?: "Continue Watching",
@@ -305,12 +315,16 @@ fun WatchScreen(
                 )
                 autoLaunchedSession = true
                 resumeSecondsForPlayer = saved?.positionSeconds
+                activeStreamSeason = selectedSeason
+                activeStreamEpisode = selectedEpisode
+                activeStreamEpisodeTitle = currentEpisodeName
                 activeStream = StreamItem(
                     title = target.title,
                     providerName = firstBest.addonName,
                     url = firstBest.url,
                     quality = firstBest.resolution ?: "Auto",
-                    isHLS = firstBest.isHLS
+                    isHLS = firstBest.isHLS,
+                    requestHeaders = firstBest.requestHeaders
                 )
                 isAutoSelectingFirstSource = false
                 showPlayer = true
@@ -330,7 +344,7 @@ fun WatchScreen(
     }
 
     val isPlayerMounted = showPlayer && activeStream != null
-    val showNetflixLaunchCurtain = !didCompleteInitialReveal && (isAutoSelectingFirstSource || isPlayerMounted)
+    val showNetflixLaunchCurtain = !didCompleteInitialReveal && isAutoSelectingFirstSource && !isPlayerMounted
     val bgPrimary = palette?.primaryColor ?: CineObsidian
 
     BackHandler(enabled = showNetflixLaunchCurtain) {
@@ -353,19 +367,37 @@ fun WatchScreen(
                     loadedSeasons.map { it.seasonNumber }.filter { it > 0 }.distinct().sorted()
                         .ifEmpty { (1..maxOf(1, selectedSeason)).toList() }
                 }
+                val activePlayerSubtitle = if (target.mediaType == MediaType.TV) {
+                    val epPart = "S%02dE%02d".format(activeStreamSeason, activeStreamEpisode)
+                    if (!activeStreamEpisodeTitle.isNullOrBlank()) "$epPart · $activeStreamEpisodeTitle" else epPart
+                } else {
+                    target.year.takeIf { it.isNotEmpty() }
+                }
+                val activeEpisodeSynopsis = if (target.mediaType == MediaType.TV) {
+                    episodes.firstOrNull {
+                        it.seasonNumber == activeStreamSeason && it.episodeNumber == activeStreamEpisode
+                    }?.overview?.takeIf { it.isNotBlank() } ?: target.overview?.takeIf { it.isNotBlank() }
+                } else {
+                    target.overview?.takeIf { it.isNotBlank() }
+                }
                 ExoPlayerScreen(
                     streamUrl = stream.url,
                     title = target.title,
-                    subtitle = playerSubtitleLabel,
+                    subtitle = activePlayerSubtitle,
                     resumeTimeSeconds = resumeSecondsForPlayer,
                     nextEpisodeLabel = nextEpisodeCandidate?.third,
                     nextEpisodeStillUrl = nextEpisodeItem?.stillURL,
                     nextEpisodeOverview = nextEpisodeItem?.overview?.takeIf { it.isNotBlank() },
                     externalSubtitles = subtitles,
+                    backdropUrl = target.backdropURL
+                        ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                    logoUrl = target.logoURL,
+                    synopsis = activeEpisodeSynopsis,
+                    requestHeaders = stream.requestHeaders,
                     isSeries = target.mediaType == MediaType.TV,
                     seasonNumbers = seasonNumsForPlayer,
-                    currentSeason = selectedSeason,
-                    currentEpisode = selectedEpisode,
+                    currentSeason = activeStreamSeason,
+                    currentEpisode = activeStreamEpisode,
                     drawerSeason = drawerSeason,
                     drawerEpisodes = if (drawerSeason == selectedSeason && drawerEpisodes.isEmpty()) episodes else drawerEpisodes,
                     isLoadingDrawerEpisodes = isLoadingDrawerEpisodes,
@@ -395,40 +427,53 @@ fun WatchScreen(
                     },
                     onSelectEpisode = { ep ->
                         val epLabel = "S%02dE%02d".format(java.util.Locale.US, ep.seasonNumber, ep.episodeNumber)
-                        switchingEpisodeLabel = "Loading $epLabel…"
+                        switchingEpisodeLabel = "Loading $epLabel..."
                         scope.launch {
-                            val seasonChanged = ep.seasonNumber != selectedSeason
+                            val seasonChanged = ep.seasonNumber != activeStreamSeason
                             val cachedDrawerEps = if (drawerSeason == ep.seasonNumber && drawerEpisodes.isNotEmpty()) {
                                 drawerEpisodes
                             } else {
                                 null
                             }
+                            val fetchedSeasonEps = if (seasonChanged) {
+                                cachedDrawerEps ?: runCatching {
+                                    tmdb.fetchSeasonEpisodes(target.tmdbId, ep.seasonNumber)
+                                }.getOrDefault(emptyList())
+                            } else {
+                                episodes
+                            }
+                            val freshPlayable = fetchAddonStreams(
+                                resolvedImdb = imdbId,
+                                seasonOverride = ep.seasonNumber,
+                                episodeOverride = ep.episodeNumber
+                            )
+                            val nextParsed = freshPlayable.firstOrNull()
+                            switchingEpisodeLabel = null
                             selectedSeason = ep.seasonNumber
                             selectedEpisode = ep.episodeNumber
                             selectedResolution = "All"
                             selectedLanguage = "All"
-                            val saved = store.savedProgress(
-                                tmdbId = target.tmdbId,
-                                mediaType = target.mediaType,
-                                season = ep.seasonNumber,
-                                episode = ep.episodeNumber
-                            )
-                            resumeSecondsForPlayer = saved?.positionSeconds
                             if (seasonChanged) {
-                                episodes = cachedDrawerEps ?: runCatching {
-                                    tmdb.fetchSeasonEpisodes(target.tmdbId, ep.seasonNumber)
-                                }.getOrDefault(emptyList())
+                                episodes = fetchedSeasonEps
                             }
-                            val freshPlayable = fetchAddonStreams(imdbId)
-                            val nextParsed = freshPlayable.firstOrNull()
-                            switchingEpisodeLabel = null
                             if (nextParsed?.url != null) {
+                                val saved = store.savedProgress(
+                                    tmdbId = target.tmdbId,
+                                    mediaType = target.mediaType,
+                                    season = ep.seasonNumber,
+                                    episode = ep.episodeNumber
+                                )
+                                resumeSecondsForPlayer = saved?.positionSeconds
+                                activeStreamSeason = ep.seasonNumber
+                                activeStreamEpisode = ep.episodeNumber
+                                activeStreamEpisodeTitle = ep.name
                                 activeStream = StreamItem(
                                     title = target.title,
                                     providerName = nextParsed.addonName,
                                     url = nextParsed.url,
                                     quality = nextParsed.resolution ?: "Auto",
-                                    isHLS = nextParsed.isHLS
+                                    isHLS = nextParsed.isHLS,
+                                    requestHeaders = nextParsed.requestHeaders
                                 )
                                 showPlayer = true
                             } else {
@@ -441,9 +486,9 @@ fun WatchScreen(
                     onSaveProgress = { pos, dur ->
                         val snapshot = target.copy(
                             imdbId = imdbId ?: target.imdbId,
-                            season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                            episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-                            episodeTitle = currentEpisodeName
+                            season = if (target.mediaType == MediaType.TV) activeStreamSeason else null,
+                            episode = if (target.mediaType == MediaType.TV) activeStreamEpisode else null,
+                            episodeTitle = activeStreamEpisodeTitle
                         )
                         store.savePlaybackProgress(
                             target = snapshot,
@@ -455,25 +500,41 @@ fun WatchScreen(
                     },
                     onPlayNextEpisode = nextEpisodeCandidate?.let { next ->
                         {
+                            switchingEpisodeLabel = "Loading S%02dE%02d...".format(java.util.Locale.US, next.first, next.second)
                             scope.launch {
-                                val seasonChanged = next.first != selectedSeason
+                                val seasonChanged = next.first != activeStreamSeason
+                                val fetchedSeasonEps = if (seasonChanged && target.tmdbId > 0) {
+                                    runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, next.first) }.getOrDefault(emptyList())
+                                } else {
+                                    episodes
+                                }
+                                val freshPlayable = fetchAddonStreams(
+                                    resolvedImdb = imdbId,
+                                    seasonOverride = next.first,
+                                    episodeOverride = next.second
+                                )
+                                val nextParsed = freshPlayable.firstOrNull()
+                                switchingEpisodeLabel = null
                                 selectedSeason = next.first
                                 selectedEpisode = next.second
                                 selectedResolution = "All"
                                 selectedLanguage = "All"
-                                resumeSecondsForPlayer = null
-                                if (seasonChanged && target.tmdbId > 0) {
-                                    episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, next.first) }.getOrDefault(emptyList())
+                                if (seasonChanged) {
+                                    episodes = fetchedSeasonEps
                                 }
-                                val freshPlayable = fetchAddonStreams(imdbId)
-                                val nextParsed = freshPlayable.firstOrNull()
+                                resumeSecondsForPlayer = null
                                 if (nextParsed?.url != null) {
+                                    val nextTitle = fetchedSeasonEps.firstOrNull { it.episodeNumber == next.second }?.name
+                                    activeStreamSeason = next.first
+                                    activeStreamEpisode = next.second
+                                    activeStreamEpisodeTitle = nextTitle
                                     activeStream = StreamItem(
                                         title = target.title,
                                         providerName = nextParsed.addonName,
                                         url = nextParsed.url,
                                         quality = nextParsed.resolution ?: "Auto",
-                                        isHLS = nextParsed.isHLS
+                                        isHLS = nextParsed.isHLS,
+                                        requestHeaders = nextParsed.requestHeaders
                                     )
                                     showPlayer = true
                                 } else {
@@ -512,7 +573,8 @@ fun WatchScreen(
                                 providerName = selected.addonName,
                                 url = newUrl,
                                 quality = selected.resolution ?: "Auto",
-                                isHLS = selected.isHLS
+                                isHLS = selected.isHLS,
+                                requestHeaders = selected.requestHeaders
                             )
                             showPlayer = true
                         }
@@ -915,12 +977,16 @@ fun WatchScreen(
                                         episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
                                     )
                                     resumeSecondsForPlayer = saved?.positionSeconds
+                                    activeStreamSeason = selectedSeason
+                                    activeStreamEpisode = selectedEpisode
+                                    activeStreamEpisodeTitle = currentEpisodeName
                                     activeStream = StreamItem(
                                         title = target.title,
                                         providerName = stream.addonName,
                                         url = url,
                                         quality = stream.resolution ?: "Auto",
-                                        isHLS = stream.isHLS
+                                        isHLS = stream.isHLS,
+                                        requestHeaders = stream.requestHeaders
                                     )
                                     didCompleteInitialReveal = false
                                     showPlayer = true

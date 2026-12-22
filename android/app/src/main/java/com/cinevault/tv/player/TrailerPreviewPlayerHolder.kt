@@ -56,6 +56,7 @@ class TrailerPreviewPlayerHolder(
     }
 
     private var exoPlayer: ExoPlayer? = null
+    private var exoPlayerListener: Player.Listener? = null
     private var exoPlayerView: PlayerView? = null
 
     private var youTubePlayerView: YouTubePlayerView? = null
@@ -248,7 +249,7 @@ class TrailerPreviewPlayerHolder(
             .build().apply {
                 repeatMode = Player.REPEAT_MODE_ONE
                 volume = 0f
-                addListener(object : Player.Listener {
+                val listener = object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (isReleased) return
                         if (playbackState == Player.STATE_READY && currentActiveCardKey != null) {
@@ -268,19 +269,30 @@ class TrailerPreviewPlayerHolder(
                         _isVideoReady.value = false
                         _hasError.value = true
                     }
-                })
+                }
+                exoPlayerListener = listener
+                addListener(listener)
             }
         exoPlayer = created
         return created
     }
 
     private fun playDirectStream(url: String, muted: Boolean) {
-        val player = ensureExoPlayer()
+        val player = runCatching { ensureExoPlayer() }.getOrElse {
+            _isVideoReady.value = false
+            _hasError.value = true
+            return
+        }
         syncAudioFocus(muted)
-        player.volume = if (muted) 0f else 1f
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
-        player.playWhenReady = true
-        player.prepare()
+        runCatching {
+            player.volume = if (muted) 0f else 1f
+            player.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+            player.playWhenReady = true
+            player.prepare()
+        }.onFailure {
+            _isVideoReady.value = false
+            _hasError.value = true
+        }
     }
 
     private fun playYouTube(videoKey: String, muted: Boolean) {
@@ -388,17 +400,32 @@ class TrailerPreviewPlayerHolder(
 
     private fun stopExoOnly(releaseExoPlayer: Boolean = false) {
         if (releaseExoPlayer) {
+            val player = exoPlayer
+            exoPlayer = null
+            val listener = exoPlayerListener
+            exoPlayerListener = null
+            if (player != null) {
+                if (listener != null) {
+                    runCatching { player.removeListener(listener) }
+                }
+                runCatching {
+                    player.playWhenReady = false
+                    player.stop()
+                    player.clearMediaItems()
+                    player.release()
+                }
+            }
             exoPlayerView?.player = null
             (exoPlayerView?.parent as? ViewGroup)?.removeView(exoPlayerView)
             exoPlayerView = null
-            runCatching { exoPlayer?.release() }
-            exoPlayer = null
         } else {
-            exoPlayer?.apply {
-                playWhenReady = false
-                stop()
-                clearMediaItems()
-                volume = 0f
+            runCatching {
+                exoPlayer?.apply {
+                    playWhenReady = false
+                    stop()
+                    clearMediaItems()
+                    volume = 0f
+                }
             }
             (exoPlayerView?.parent as? ViewGroup)?.removeView(exoPlayerView)
         }
@@ -459,11 +486,7 @@ class TrailerPreviewPlayerHolder(
     fun release() {
         if (isReleased) return
         isReleased = true
-        stopAndDetach()
-        exoPlayerView?.player = null
-        exoPlayerView = null
-        exoPlayer?.release()
-        exoPlayer = null
+        stopAndDetach(releaseExoPlayer = true)
         activeYouTubePlayer = null
         runCatching { youTubePlayerView?.release() }
         youTubePlayerView = null

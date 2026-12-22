@@ -339,7 +339,11 @@ internal fun TVSeekBarSection(
         animationSpec = tween(durationMillis = 140),
         label = "seekThumbSize"
     )
-    val thumbRadiusPx = with(LocalDensity.current) { (thumbSize / 2).toPx() }
+    val density = LocalDensity.current
+    val thumbRadiusPx = with(density) { (thumbSize / 2).toPx() }
+    val previewHalfWidthPx = with(density) { 28.dp.toPx() }
+    val previewWidthPx = with(density) { 56.dp.toPx() }
+    val previewOffsetYPx = with(density) { (-32).dp.roundToPx() }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -352,7 +356,7 @@ internal fun TVSeekBarSection(
                 color = Color.White.copy(alpha = 0.85f),
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
-                fontSize = if (isCompact) 11.sp else 13.sp
+                fontSize = if (isCompact) 12.sp else 13.sp
             )
         }
 
@@ -463,6 +467,23 @@ internal fun TVSeekBarSection(
             if (duration > 0.0) {
                 val xPx = (barWidthPx * activeFraction - thumbRadiusPx)
                     .coerceIn(0f, (barWidthPx - thumbRadiusPx * 2f).coerceAtLeast(0f))
+                if (isDragging) {
+                    val previewOffsetXPx = (barWidthPx * activeFraction - previewHalfWidthPx)
+                        .coerceIn(0f, (barWidthPx - previewWidthPx).coerceAtLeast(0f))
+                    Text(
+                        text = formatMediaTime(shownTime),
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .offset { IntOffset(previewOffsetXPx.roundToInt(), previewOffsetYPx) }
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xE6141416))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(xPx.roundToInt(), 0) }
@@ -484,7 +505,7 @@ internal fun TVSeekBarSection(
                 color = if (duration <= 0.0 && isPlaying) CineAccentRed else Color.White,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
-                fontSize = if (isCompact) 11.sp else 13.sp
+                fontSize = if (isCompact) 12.sp else 13.sp
             )
             if (endsAtLabel != null && !isCompact) {
                 Text(

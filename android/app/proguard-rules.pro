@@ -34,8 +34,11 @@
 -keep class androidx.media3.decoder.SimpleDecoderOutputBuffer { *; }
 -dontwarn androidx.media3.decoder.ffmpeg.**
 
-# libass ASS/SSA subtitle renderer (reflective lookup for AssHandler & AssSubtitleView)
+# libass ASS/SSA subtitle renderer (reflective lookup for AssHandler, AssSubtitleView & MatroskaExtractor internals)
 -keep class io.github.peerless2012.ass.** { *; }
+-keep class io.github.peerless2012.ass.media.extractor.AssMatroskaExtractor { *; }
+-keepclassmembers class androidx.media3.extractor.mkv.MatroskaExtractor {
+    androidx.media3.extractor.ExtractorOutput extractorOutput;
+    androidx.media3.common.util.ParsableByteArray subtitleSample;
+}
 -dontwarn io.github.peerless2012.ass.**
-
-

@@ -550,8 +550,8 @@ fun isLibassAvailable(): Boolean = try {
 object AssMediaBridge {
     private const val SUBTITLE_VIEW_CLASS = "io.github.peerless2012.ass.media.widget.AssSubtitleView"
 
-    fun initHandler(assHandler: AssHandler, player: Player) {
-        try {
+    fun initHandler(assHandler: AssHandler, player: Player): Boolean {
+        return try {
             val clazz = assHandler.javaClass
             val method = clazz.methods.firstOrNull { m ->
                 m.name == "init" &&
@@ -561,9 +561,11 @@ object AssMediaBridge {
                 m.name == "init" &&
                     m.parameterTypes.size == 1 &&
                     m.parameterTypes[0] == Player::class.java
-            }
-            method?.invoke(assHandler, player)
+            } ?: return false
+            method.invoke(assHandler, player)
+            true
         } catch (_: Throwable) {
+            false
         }
     }
 

@@ -52,8 +52,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -80,10 +82,56 @@ data class AudioPlaybackError(
     val isAudioTrackError: Boolean = false
 )
 
+data class ExoBufferConfig(
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val bufferForPlaybackMs: Int,
+    val bufferForPlaybackAfterRebufferMs: Int,
+    val backBufferMs: Int = 15_000,
+    val prioritizeTimeOverSizeThresholds: Boolean = false
+) {
+    init {
+        require(bufferForPlaybackMs >= 0) { "bufferForPlaybackMs must be non-negative" }
+        require(bufferForPlaybackAfterRebufferMs >= 0) { "bufferForPlaybackAfterRebufferMs must be non-negative" }
+        require(minBufferMs >= bufferForPlaybackMs) { "minBufferMs must be >= bufferForPlaybackMs" }
+        require(minBufferMs >= bufferForPlaybackAfterRebufferMs) { "minBufferMs must be >= bufferForPlaybackAfterRebufferMs" }
+        require(maxBufferMs >= minBufferMs) { "maxBufferMs must be >= minBufferMs" }
+    }
+
+    companion object {
+        fun forDevice(
+            context: Context,
+            preferStabilityAfterStall: Boolean = false
+        ): ExoBufferConfig {
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val isLowRam = activityManager?.isLowRamDevice == true
+            return if (isLowRam) {
+                ExoBufferConfig(
+                    minBufferMs = 15_000,
+                    maxBufferMs = 50_000,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 1_250,
+                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 5_000 else 3_500,
+                    backBufferMs = 10_000,
+                    prioritizeTimeOverSizeThresholds = false
+                )
+            } else {
+                ExoBufferConfig(
+                    minBufferMs = 30_000,
+                    maxBufferMs = 120_000,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 1_500,
+                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 6_000 else 4_000,
+                    backBufferMs = 15_000,
+                    prioritizeTimeOverSizeThresholds = false
+                )
+            }
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 class CineVaultExoEngine(
     context: Context,
-    downloadManager: OfflineDownloadManager,
+    private val downloadManager: OfflineDownloadManager,
     streamUrl: String,
     val title: String,
     val subtitle: String?,
@@ -106,8 +154,18 @@ class CineVaultExoEngine(
     initialShowControls: Boolean = true,
     private val preferSafeStereoAudio: Boolean = false,
     autoPrepare: Boolean = true,
+    bypassStreamingCache: Boolean = false,
+    bufferConfig: ExoBufferConfig = ExoBufferConfig.forDevice(context),
     private val onTimeoutError: ((String) -> Unit)? = null,
-    private val onPlaybackStalled: (() -> Unit)? = null
+    private val onPlaybackStalled: (() -> Unit)? = null,
+    private val onRecoverableRuntimeError: ((String) -> Unit)? = null,
+    private val introStartSeconds: Double? = null,
+    private val introEndSeconds: Double? = null,
+    private val recapStartSeconds: Double? = null,
+    private val recapEndSeconds: Double? = null,
+    private val requestHeaders: Map<String, String> = emptyMap(),
+    private val forcedMimeType: String? = null,
+    private val onContainerRetry: ((newUrl: String?, forcedMimeType: String?, disableLibass: Boolean, banner: String) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -115,6 +173,7 @@ class CineVaultExoEngine(
 
     private var currentStreamUrl: String = streamUrl
     private var attachedExternalSubtitle: SubtitleTrackItem? = initialSelectedExternalSubtitle
+    private var cachedExternalSubtitleId: String? = null
     private var cachedExternalSubtitleUri: String? = null
     private var cachedExternalSubtitleMime: String? = null
     private val requestedStartPositionMs: Long = when {
@@ -130,7 +189,7 @@ class CineVaultExoEngine(
     val exoPlayer: ExoPlayer
     val assHandler: AssHandler?
     val usesLibassOverlay: Boolean
-    private val mediaSession: MediaSession
+    private val mediaSession: MediaSession?
     private val analyticsListener: AnalyticsListener
     private val playerListener: Player.Listener
 
@@ -169,6 +228,15 @@ class CineVaultExoEngine(
 
     private val _shouldShowSkipIntro = MutableStateFlow(false)
     val shouldShowSkipIntro: StateFlow<Boolean> = _shouldShowSkipIntro.asStateFlow()
+
+    private val _shouldShowSkipRecap = MutableStateFlow(false)
+    val shouldShowSkipRecap: StateFlow<Boolean> = _shouldShowSkipRecap.asStateFlow()
+
+    private val _skipPromptsVisible = MutableStateFlow(true)
+    val skipPromptsVisible: StateFlow<Boolean> = _skipPromptsVisible.asStateFlow()
+
+    private val _showPauseInfo = MutableStateFlow(false)
+    val showPauseInfo: StateFlow<Boolean> = _showPauseInfo.asStateFlow()
 
     private val _nextEpisodeCountdown = MutableStateFlow<Int?>(null)
     val nextEpisodeCountdown: StateFlow<Int?> = _nextEpisodeCountdown.asStateFlow()
@@ -209,18 +277,27 @@ class CineVaultExoEngine(
     private var activeAudioDecoderName: String? = null
     private var didShowResumeBanner = !shouldShowResumeBanner
     private var introDismissed = false
+    private var recapDismissed = false
     private var didUserOverrideSubtitleInSession = initialSelectedExternalSubtitle != null
     private var didAutoSelectPreferredExternal = false
     private val attemptedAutoExternalIds = mutableSetOf<String>()
     private var lastSavedProgressTime = -100.0
+    @Volatile
     private var isReleased = false
+    val isEngineReleased: Boolean
+        get() = isReleased
     private var hasPrepared = false
     private var hasReportedStartStall = false
     private var stalledAtStartSinceMs = 0L
     private var stallCheckBaselinePosMs = -1L
     private var noFrameSinceMs = 0L
+    private var behindLiveWindowRetries = 0
+    private var pendingAutoTrackOverride = false
+    private var containerProbeInFlight = false
 
     private var autoHideJob: Job? = null
+    private var pauseInfoJob: Job? = null
+    private var skipPromptsHideJob: Job? = null
     private var flashJob: Job? = null
     private var bannerJob: Job? = null
     private var countdownJob: Job? = null
@@ -244,8 +321,8 @@ class CineVaultExoEngine(
                 @Suppress("DEPRECATION")
                 return DefaultAudioSink.Builder()
                     .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setEnableFloatOutput(enableFloatOutput && !preferSafeStereoAudio)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams && !preferSafeStereoAudio)
                     .build()
             }
         }
@@ -269,13 +346,14 @@ class CineVaultExoEngine(
             )
         }
         val trackSelector = DefaultTrackSelector(context).apply {
-            setParameters(
-                buildUponParameters()
-                    .setPreferredAudioMimeTypes(*preferredMimes)
-                    .setConstrainAudioChannelCountToDeviceCapabilities(true)
-                    .setTunnelingEnabled(false)
-                    .build()
-            )
+            val paramsBuilder = buildUponParameters()
+                .setPreferredAudioMimeTypes(*preferredMimes)
+                .setConstrainAudioChannelCountToDeviceCapabilities(true)
+                .setTunnelingEnabled(false)
+            if (preferSafeStereoAudio) {
+                paramsBuilder.setMaxAudioChannelCount(2)
+            }
+            setParameters(paramsBuilder.build())
         }
 
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -284,51 +362,55 @@ class CineVaultExoEngine(
         // Media3's default video buffer caps at ~13 MB (only 1.5–6s on 1080p/4K streams).
         // Scale buffer size to device heap so playback builds a smooth cushion without risking OOM.
         val targetBufferBytes = if (isLowRam) {
-            24 * 1024 * 1024
+            28 * 1024 * 1024
         } else {
-            (maxHeapBytes / 5L).coerceIn(36L * 1024L * 1024L, 96L * 1024L * 1024L).toInt()
+            (maxHeapBytes / 4L).coerceIn(48L * 1024L * 1024L, 128L * 1024L * 1024L).toInt()
         }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLowRam) 20_000 else 30_000,
-                if (isLowRam) 60_000 else 90_000,
-                2_000,
-                if (isLowRam) 4_000 else 5_000
+                bufferConfig.minBufferMs,
+                bufferConfig.maxBufferMs,
+                bufferConfig.bufferForPlaybackMs,
+                bufferConfig.bufferForPlaybackAfterRebufferMs
             )
             .setTargetBufferBytes(targetBufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(if (isLowRam) 10_000 else 15_000, true)
+            .setPrioritizeTimeOverSizeThresholds(bufferConfig.prioritizeTimeOverSizeThresholds)
+            .setBackBuffer(bufferConfig.backBufferMs, true)
             .build()
 
-        val dataSourceFactory = downloadManager.buildPlaybackDataSourceFactory()
-        val createdAssHandler: AssHandler? = if (libassEnabled) {
+        val dataSourceFactory = downloadManager.buildPlaybackDataSourceFactory(
+            bypassStreamingCache = bypassStreamingCache,
+            requestHeaders = requestHeaders
+        )
+
+        var wiredAssHandler: AssHandler? = null
+        var wiredRenderersFactory: RenderersFactory = renderersFactory
+        var wiredMediaSourceFactory: DefaultMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+
+        if (libassEnabled) {
+            var candidateHandler: AssHandler? = null
             try {
-                AssHandler(libassRenderMode.toAssRenderType())
+                val handler = AssHandler(libassRenderMode.toAssRenderType()).also {
+                    candidateHandler = it
+                }
+                val candidateParserFactory = AssSubtitleParserFactory(handler)
+                val candidateExtractors = DefaultExtractorsFactory()
+                    .withAssMkvSupport(candidateParserFactory, handler)
+                val candidateMediaSource = DefaultMediaSourceFactory(dataSourceFactory, candidateExtractors)
+                    .setSubtitleParserFactory(candidateParserFactory)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+                val candidateRenderers = AssRenderersFactory(handler, renderersFactory)
+                wiredAssHandler = handler
+                wiredRenderersFactory = candidateRenderers
+                wiredMediaSourceFactory = candidateMediaSource
             } catch (_: Throwable) {
-                null
+                candidateHandler?.let { AssMediaBridge.releaseHandler(it) }
+                wiredAssHandler = null
+                wiredRenderersFactory = renderersFactory
+                wiredMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
             }
-        } else {
-            null
-        }
-        assHandler = createdAssHandler
-        usesLibassOverlay = createdAssHandler != null && libassRenderMode.usesOverlayView
-
-        val finalRenderersFactory: RenderersFactory = if (createdAssHandler != null) {
-            AssRenderersFactory(createdAssHandler, renderersFactory)
-        } else {
-            renderersFactory
-        }
-
-        val mediaSourceFactory = if (createdAssHandler != null) {
-            val assSubtitleParserFactory = AssSubtitleParserFactory(createdAssHandler)
-            val extractorsFactory = DefaultExtractorsFactory()
-                .withAssMkvSupport(assSubtitleParserFactory, createdAssHandler)
-            DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-                .setSubtitleParserFactory(assSubtitleParserFactory)
-                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
-        } else {
-            DefaultMediaSourceFactory(dataSourceFactory)
-                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
         }
 
         val audioAttributes = AudioAttributes.Builder()
@@ -336,9 +418,9 @@ class CineVaultExoEngine(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        exoPlayer = ExoPlayer.Builder(context, finalRenderersFactory)
+        exoPlayer = ExoPlayer.Builder(context, wiredRenderersFactory)
             .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(mediaSourceFactory)
+            .setMediaSourceFactory(wiredMediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -346,9 +428,17 @@ class CineVaultExoEngine(
             .setDetachSurfaceTimeoutMs(5_000L)
             .build()
 
-        if (createdAssHandler != null) {
-            AssMediaBridge.initHandler(createdAssHandler, exoPlayer)
+        val assInitialized = if (wiredAssHandler != null) {
+            val ok = AssMediaBridge.initHandler(wiredAssHandler, exoPlayer)
+            if (!ok) {
+                AssMediaBridge.releaseHandler(wiredAssHandler)
+            }
+            ok
+        } else {
+            false
         }
+        assHandler = if (assInitialized) wiredAssHandler else null
+        usesLibassOverlay = assInitialized && libassRenderMode.usesOverlayView
 
         applySavedLanguagePreferences()
         if (attachedExternalSubtitle != null) {
@@ -400,25 +490,32 @@ class CineVaultExoEngine(
         }
         exoPlayer.addAnalyticsListener(analyticsListener)
 
-        mediaSession = MediaSession.Builder(context, exoPlayer)
-            .setId("CineVaultTV_${UUID.randomUUID()}")
-            .build()
+        mediaSession = runCatching {
+            MediaSession.Builder(context, exoPlayer)
+                .setId("CineVaultTV_${UUID.randomUUID()}")
+                .build()
+        }.getOrNull()
 
         playerListener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (isReleased) return
                 when (playbackState) {
-                    Player.STATE_BUFFERING -> _isBuffering.value = true
+                    Player.STATE_BUFFERING -> {
+                        _isBuffering.value = true
+                        cancelPauseInfo()
+                    }
                     Player.STATE_READY -> {
                         _isBuffering.value = false
                         _audioPlaybackError.value = null
                         updatePositionAndDuration()
                         showInitialResumeBannerIfNeeded()
                         refreshTracks(exoPlayer.currentTracks)
+                        syncPauseInfoTimer()
                     }
                     Player.STATE_ENDED -> {
                         _isBuffering.value = false
                         _isPlaying.value = false
+                        cancelPauseInfo()
                         persistCurrentProgress(force = true)
                         if (hasNextEpisode && !_nextEpisodeCancelled.value) {
                             val existing = _nextEpisodeCountdown.value
@@ -431,7 +528,10 @@ class CineVaultExoEngine(
                             showControlsTemporarily(keepVisibleIfPaused = true)
                         }
                     }
-                    Player.STATE_IDLE -> _isBuffering.value = false
+                    Player.STATE_IDLE -> {
+                        _isBuffering.value = false
+                        cancelPauseInfo()
+                    }
                 }
             }
 
@@ -442,12 +542,16 @@ class CineVaultExoEngine(
                     persistCurrentProgress(force = true)
                 }
                 syncAutoHideTimer()
+                syncPauseInfoTimer()
             }
 
             override fun onRenderedFirstFrame() {
                 if (isReleased) return
                 _hasRenderedFirstFrame.value = true
                 _isBuffering.value = false
+                behindLiveWindowRetries = 0
+                maybeAutoSelectPreferredExternalSubtitle()
+                syncPauseInfoTimer()
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -459,6 +563,22 @@ class CineVaultExoEngine(
                 if (isReleased) return
                 _isBuffering.value = false
                 _isPlaying.value = false
+
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+                    behindLiveWindowRetries < 2
+                ) {
+                    behindLiveWindowRetries += 1
+                    resetStartStallWatchdog()
+                    runCatching {
+                        exoPlayer.seekToDefaultPosition()
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    }.onFailure {
+                        val msg = formatPlaybackErrorMessage(error)
+                        onError?.invoke(msg)
+                    }
+                    return
+                }
 
                 if (error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) {
                     val timeoutCause = error.cause as? ExoTimeoutException
@@ -472,9 +592,8 @@ class CineVaultExoEngine(
                         ExoTimeoutException.TIMEOUT_OPERATION_SET_FOREGROUND_MODE ->
                             "Player foreground transition timed out"
                         else ->
-                            error.cause?.localizedMessage?.takeIf {
-                                it.isNotBlank() && !it.equals(error.localizedMessage, ignoreCase = true)
-                            } ?: "Playback thread timed out waiting on the decoder"
+                            formatCauseDetail(error.cause, error.localizedMessage)
+                                ?: "Playback thread timed out waiting on the decoder"
                     }
                     val msg = "${error.errorCodeName}: $operationDetail"
                     if (onTimeoutError != null) {
@@ -520,7 +639,7 @@ class CineVaultExoEngine(
                         else ->
                             "This audio track could not be played with the current decoder."
                     }
-                    val detail = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                    val detail = formatCauseDetail(error.cause, error.localizedMessage)
                         ?: error.localizedMessage
                         ?: error.errorCodeName
                     _audioPlaybackError.value = AudioPlaybackError(
@@ -532,11 +651,59 @@ class CineVaultExoEngine(
                     return
                 }
 
-                val causeMsg = error.cause?.localizedMessage?.takeIf {
-                    it.isNotBlank() && !it.equals(error.localizedMessage, ignoreCase = true)
+                if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+                    !containerProbeInFlight
+                ) {
+                    containerProbeInFlight = true
+                    _isBuffering.value = true
+                    capturePlaybackPosition()
+                    val fallbackMsg = formatPlaybackErrorMessage(error)
+                    val probeUrl = currentStreamUrl
+                    val probeHeaders = requestHeaders
+                    scope.launch {
+                        val probe = withContext(Dispatchers.IO) {
+                            downloadManager.probeStream(probeUrl, probeHeaders)
+                        }
+                        if (isReleased) return@launch
+                        containerProbeInFlight = false
+                        _isBuffering.value = false
+
+                        val retryCb = onContainerRetry
+                        if (probe != null && retryCb != null) {
+                            val detectedMime = probe.detectedMimeType
+                            if (detectedMime != null && detectedMime != forcedMimeType) {
+                                val nextUrl = probe.finalUrl.takeIf {
+                                    it.isNotBlank() &&
+                                        it != probeUrl &&
+                                        (it.startsWith("http://", ignoreCase = true) ||
+                                            it.startsWith("https://", ignoreCase = true))
+                                }
+                                val label = if (detectedMime == MimeTypes.APPLICATION_M3U8) "HLS" else "DASH"
+                                retryCb.invoke(nextUrl, detectedMime, false, "Detected $label stream · Retrying")
+                                return@launch
+                            }
+                            if (probe.looksLikeVideoContainer && libassEnabled) {
+                                retryCb.invoke(null, forcedMimeType, true, "Retrying with standard container reader")
+                                return@launch
+                            }
+                        }
+
+                        val friendlyError = buildContainerUnsupportedMessage(probe, fallbackMsg)
+                        onError?.invoke(friendlyError)
+                    }
+                    return
                 }
-                val detail = causeMsg ?: error.localizedMessage ?: "ExoPlayer could not open this stream."
-                val msg = "${error.errorCodeName}: $detail"
+
+                val msg = formatPlaybackErrorMessage(error)
+                val isRuntimeCheckError = error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ||
+                    error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
+                    exoError?.type == ExoPlaybackException.TYPE_UNEXPECTED
+                if (isRuntimeCheckError && onRecoverableRuntimeError != null) {
+                    capturePlaybackPosition()
+                    onRecoverableRuntimeError.invoke(msg)
+                    return
+                }
+
                 onError?.invoke(msg)
             }
         }
@@ -566,8 +733,14 @@ class CineVaultExoEngine(
         externalSub: SubtitleTrackItem?,
         startPositionMs: Long
     ) {
+        val resolvedStreamMime = forcedMimeType ?: inferStreamMimeFromUrl(url)
         val builder = MediaItem.Builder()
             .setUri(Uri.parse(url))
+            .apply {
+                if (resolvedStreamMime != null) {
+                    setMimeType(resolvedStreamMime)
+                }
+            }
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
@@ -576,8 +749,13 @@ class CineVaultExoEngine(
             )
 
         if (externalSub != null) {
-            val targetUri = cachedExternalSubtitleUri ?: externalSub.url
-            val mimeType = cachedExternalSubtitleMime ?: inferExternalSubtitleMime(externalSub)
+            val hasMatchingCache = cachedExternalSubtitleId == externalSub.id && cachedExternalSubtitleUri != null
+            val targetUri = if (hasMatchingCache) cachedExternalSubtitleUri!! else externalSub.url
+            val mimeType = if (hasMatchingCache && cachedExternalSubtitleMime != null) {
+                cachedExternalSubtitleMime!!
+            } else {
+                inferExternalSubtitleMime(externalSub)
+            }
             val normLang = SubtitleLanguageHelper.normalizeCode(externalSub.language)
                 ?: externalSub.language.lowercase(Locale.US)
             val subLabel = "${SubtitleLanguageHelper.displayName(externalSub.language)} (${externalSub.addonName})"
@@ -592,10 +770,73 @@ class CineVaultExoEngine(
         }
 
         if (startPositionMs > 0L) {
+            preservedPositionMs = startPositionMs
             exoPlayer.setMediaItem(builder.build(), startPositionMs)
         } else {
             exoPlayer.setMediaItem(builder.build())
         }
+    }
+
+    private fun resetStartStallWatchdog() {
+        hasReportedStartStall = false
+        stalledAtStartSinceMs = 0L
+        stallCheckBaselinePosMs = -1L
+        noFrameSinceMs = 0L
+    }
+
+    private fun formatCauseDetail(cause: Throwable?, outerMessage: String?): String? {
+        var current = cause
+        var depth = 0
+        while (current != null && depth < 3) {
+            val cls = current.javaClass.simpleName.takeIf { it.isNotBlank() }
+            val msg = current.localizedMessage?.takeIf {
+                it.isNotBlank() && !it.equals(outerMessage, ignoreCase = true)
+            }
+            if (msg != null) {
+                return if (cls != null) "$cls: $msg" else msg
+            }
+            if (current.cause == null && cls != null) {
+                return cls
+            }
+            current = current.cause
+            depth += 1
+        }
+        return null
+    }
+
+    private fun inferStreamMimeFromUrl(url: String): String? {
+        val pathLower = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        return when {
+            pathLower.endsWith(".m3u8") || pathLower.endsWith(".m3u") -> MimeTypes.APPLICATION_M3U8
+            pathLower.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
+    }
+
+    private fun buildContainerUnsupportedMessage(probe: StreamProbeResult?, fallbackMsg: String): String {
+        if (probe == null) return fallbackMsg
+        return when {
+            probe.statusCode >= 400 ->
+                "Source returned HTTP ${probe.statusCode}. Try another source."
+            probe.looksLikeHtml ->
+                "This source returned a web page instead of video (expired link, Cloudflare check, or missing auth). Try another source."
+            probe.textSnippet != null ->
+                "This source returned text instead of video: \"${probe.textSnippet}\". Try another source."
+            probe.detectedMimeType != null ->
+                "Stream manifest (${probe.contentType ?: probe.detectedMimeType}) could not be parsed. Try another source."
+            !probe.contentType.isNullOrBlank() ->
+                "Unsupported video format (${probe.contentType}). Try another source."
+            else ->
+                "Unsupported or unreadable stream format. Try another source."
+        }
+    }
+
+    private fun formatPlaybackErrorMessage(error: PlaybackException): String {
+        val causeDetail = formatCauseDetail(error.cause, error.localizedMessage)
+        val detail = causeDetail
+            ?: error.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: "ExoPlayer could not open this stream."
+        return "${error.errorCodeName}: $detail"
     }
 
     private fun startTicker() {
@@ -702,6 +943,7 @@ class CineVaultExoEngine(
         !isReleased && exoPlayer.playbackState != Player.STATE_IDLE && exoPlayer.playerError == null
 
     fun dismissAudioError() {
+        if (isReleased) return
         _audioPlaybackError.value = null
     }
 
@@ -709,10 +951,16 @@ class CineVaultExoEngine(
         if (isReleased) return
         val posMs = currentPositionMs()
         _audioPlaybackError.value = null
-        prepareMediaItem(currentStreamUrl, attachedExternalSubtitle, startPositionMs = posMs)
-        exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
-        exoPlayer.playWhenReady = true
-        exoPlayer.prepare()
+        resetStartStallWatchdog()
+        runCatching {
+            prepareMediaItem(currentStreamUrl, attachedExternalSubtitle, startPositionMs = posMs)
+            exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
+            exoPlayer.playWhenReady = true
+            exoPlayer.prepare()
+        }.onFailure { err ->
+            val msg = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
+            onError?.invoke("RETRY_FAILED: $msg")
+        }
     }
 
     private fun showInitialResumeBannerIfNeeded() {
@@ -724,10 +972,98 @@ class CineVaultExoEngine(
         }
     }
 
+    private fun resolvedIntroWindow(dur: Double): ClosedFloatingPointRange<Double>? {
+        val explicitStart = introStartSeconds
+        val explicitEnd = introEndSeconds
+        if (explicitStart != null && explicitEnd != null && explicitEnd > explicitStart) {
+            return explicitStart..explicitEnd
+        }
+        return if (dur > 180.0) 8.0..90.0 else null
+    }
+
+    private fun resolvedRecapWindow(): ClosedFloatingPointRange<Double>? {
+        val start = recapStartSeconds
+        val end = recapEndSeconds
+        if (start != null && end != null && end > start) {
+            return start..end
+        }
+        return null
+    }
+
     private fun updateSkipIntroVisibility() {
         val dur = _durationSeconds.value
         val cur = _currentTimeSeconds.value
-        _shouldShowSkipIntro.value = !introDismissed && dur > 180.0 && cur in 8.0..90.0
+        val introWindow = resolvedIntroWindow(dur)
+        val recapWindow = resolvedRecapWindow()
+        val inIntro = !introDismissed && introWindow != null && cur in introWindow
+        val inRecap = !recapDismissed && recapWindow != null && cur in recapWindow
+        val wasAnyEligible = _shouldShowSkipIntro.value || _shouldShowSkipRecap.value
+        val isAnyEligible = inIntro || inRecap
+        _shouldShowSkipIntro.value = inIntro
+        _shouldShowSkipRecap.value = inRecap
+        if (isAnyEligible && !wasAnyEligible) {
+            _skipPromptsVisible.value = true
+            restartSkipPromptsAutoHideTimer()
+        } else if (!isAnyEligible) {
+            skipPromptsHideJob?.cancel()
+            _skipPromptsVisible.value = false
+        }
+    }
+
+    private fun restartSkipPromptsAutoHideTimer() {
+        skipPromptsHideJob?.cancel()
+        if (isReleased || (!_shouldShowSkipIntro.value && !_shouldShowSkipRecap.value)) return
+        skipPromptsHideJob = scope.launch {
+            delay(SKIP_PROMPT_AUTO_HIDE_MS)
+            if (!isReleased && (_shouldShowSkipIntro.value || _shouldShowSkipRecap.value)) {
+                _skipPromptsVisible.value = false
+            }
+        }
+    }
+
+    fun notifyUserInput() {
+        if (isReleased) return
+        if (_shouldShowSkipIntro.value || _shouldShowSkipRecap.value) {
+            _skipPromptsVisible.value = true
+            restartSkipPromptsAutoHideTimer()
+        }
+    }
+
+    private fun cancelPauseInfo() {
+        pauseInfoJob?.cancel()
+        _showPauseInfo.value = false
+    }
+
+    fun dismissPauseInfo() {
+        if (isReleased) return
+        _showPauseInfo.value = false
+        syncPauseInfoTimer()
+    }
+
+    private fun syncPauseInfoTimer() {
+        pauseInfoJob?.cancel()
+        val eligibleToPauseInfo = !isReleased &&
+            !_isPlaying.value &&
+            !_isBuffering.value &&
+            _hasRenderedFirstFrame.value &&
+            _audioPlaybackError.value == null &&
+            exoPlayer.playbackState == Player.STATE_READY
+        if (!eligibleToPauseInfo) {
+            _showPauseInfo.value = false
+            return
+        }
+        pauseInfoJob = scope.launch {
+            delay(PAUSE_INFO_DELAY_MS)
+            if (!isReleased &&
+                !_isPlaying.value &&
+                !_isBuffering.value &&
+                _hasRenderedFirstFrame.value &&
+                _audioPlaybackError.value == null &&
+                exoPlayer.playbackState == Player.STATE_READY
+            ) {
+                _showPauseInfo.value = true
+            }
+        }
     }
 
     fun play() {
@@ -744,6 +1080,7 @@ class CineVaultExoEngine(
     }
 
     fun togglePlayPause() {
+        if (isReleased) return
         if (exoPlayer.isPlaying) pause() else play()
     }
 
@@ -752,8 +1089,10 @@ class CineVaultExoEngine(
         val dur = _durationSeconds.value
         val clamped = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
         exoPlayer.seekTo((clamped * 1000.0).toLong())
+        preservedPositionMs = (clamped * 1000.0).toLong()
         _currentTimeSeconds.value = clamped
         countdownJob?.cancel()
+        _showPauseInfo.value = false
         updateSkipIntroVisibility()
         checkNearEndNextEpisodeCountdown()
         if (revealControls) {
@@ -761,9 +1100,11 @@ class CineVaultExoEngine(
         } else {
             resetAutoHideTimerIfNeeded()
         }
+        syncPauseInfoTimer()
     }
 
     fun skipBy(deltaSeconds: Double, showFlash: Boolean = true) {
+        if (isReleased) return
         val dur = _durationSeconds.value
         val base = _currentTimeSeconds.value
         val target = if (dur > 0.0) (base + deltaSeconds).coerceIn(0.0, dur) else (base + deltaSeconds).coerceAtLeast(0.0)
@@ -780,23 +1121,40 @@ class CineVaultExoEngine(
             flashJob?.cancel()
             flashJob = scope.launch {
                 delay(850L)
-                _skipFlashDirection.value = 0
-                _skipFlashSeconds.value = 0
+                if (!isReleased) {
+                    _skipFlashDirection.value = 0
+                    _skipFlashSeconds.value = 0
+                }
             }
         }
     }
 
     fun skipIntro() {
+        if (isReleased) return
         val dur = _durationSeconds.value
         if (dur <= 0.0) return
         introDismissed = true
+        val endTarget = resolvedIntroWindow(dur)?.endInclusive ?: 90.0
         updateSkipIntroVisibility()
-        val target = (dur - 5.0).coerceAtMost(90.0)
+        val target = (dur - 5.0).coerceAtMost(endTarget)
         seekToSeconds(target, revealControls = true)
         showStatusBanner("Skipped Intro")
     }
 
+    fun skipRecap() {
+        if (isReleased) return
+        val dur = _durationSeconds.value
+        val recapWindow = resolvedRecapWindow() ?: return
+        if (dur <= 0.0) return
+        recapDismissed = true
+        updateSkipIntroVisibility()
+        val target = (dur - 5.0).coerceAtMost(recapWindow.endInclusive)
+        seekToSeconds(target, revealControls = true)
+        showStatusBanner("Skipped Recap")
+    }
+
     fun toggleZoomFill() {
+        if (isReleased) return
         val next = !_isZoomedFill.value
         _isZoomedFill.value = next
         showStatusBanner(if (next) "Zoom: Fill Screen" else "Zoom: Fit Screen")
@@ -813,6 +1171,7 @@ class CineVaultExoEngine(
     }
 
     fun cyclePlaybackSpeed() {
+        if (isReleased) return
         val cur = _playbackSpeed.value
         val curIndex = SUPPORTED_PLAYBACK_SPEEDS.indexOfFirst { kotlin.math.abs(it - cur) < 0.05f }
         val nextIndex = if (curIndex < 0) 1 else (curIndex + 1) % SUPPORTED_PLAYBACK_SPEEDS.size
@@ -820,11 +1179,13 @@ class CineVaultExoEngine(
     }
 
     fun setControlsVisible(visible: Boolean) {
+        if (isReleased) return
         _showControls.value = visible
         syncAutoHideTimer()
     }
 
     fun showControlsTemporarily(keepVisibleIfPaused: Boolean = false) {
+        if (isReleased) return
         _showControls.value = true
         if (keepVisibleIfPaused && !_isPlaying.value) {
             autoHideJob?.cancel()
@@ -834,30 +1195,35 @@ class CineVaultExoEngine(
     }
 
     fun resetAutoHideTimerIfNeeded() {
+        if (isReleased) return
         if (_showControls.value) syncAutoHideTimer()
     }
 
     private fun syncAutoHideTimer() {
         autoHideJob?.cancel()
-        if (!_showControls.value || !_isPlaying.value) return
+        if (isReleased || !_showControls.value || !_isPlaying.value) return
         autoHideJob = scope.launch {
-            delay(4500L)
-            if (_showControls.value && _isPlaying.value) {
+            delay(CONTROLS_AUTO_HIDE_MS)
+            if (!isReleased && _showControls.value && _isPlaying.value) {
                 _showControls.value = false
             }
         }
     }
 
     fun showStatusBanner(text: String) {
+        if (isReleased) return
         _statusBannerText.value = text
         bannerJob?.cancel()
         bannerJob = scope.launch {
             delay(2200L)
-            _statusBannerText.value = null
+            if (!isReleased) {
+                _statusBannerText.value = null
+            }
         }
     }
 
     fun cancelNextEpisodeAutoPlay() {
+        if (isReleased) return
         _nextEpisodeCancelled.value = true
         _nextEpisodeCountdown.value = null
         countdownJob?.cancel()
@@ -865,6 +1231,7 @@ class CineVaultExoEngine(
     }
 
     fun triggerNextEpisodeNow() {
+        if (isReleased) return
         countdownJob?.cancel()
         _nextEpisodeCancelled.value = true
         _nextEpisodeCountdown.value = null
@@ -1009,14 +1376,24 @@ class CineVaultExoEngine(
         _hasSelectedSubtitle.value = anyTextSelected || _selectedExternalSubtitleId.value != null
 
         // Ensure a sideloaded external subtitle stays selected even if an embedded MKV track had DEFAULT flag.
+        // Defer outside onTracksChanged to avoid re-entrant track selection updates during playback startup.
         val extTarget = attachedExternalSubtitle
         val slGroup = sideloadedGroup
         if (extTarget != null && slGroup != null && sideloadedTrackIdx >= 0 && !sideloadedSelected) {
-            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(slGroup.mediaTrackGroup, sideloadedTrackIdx))
-                .build()
+            val existingOverride = exoPlayer.trackSelectionParameters.overrides[slGroup.mediaTrackGroup]
+            val alreadyTargeted = existingOverride != null && sideloadedTrackIdx in existingOverride.trackIndices
+            if (!alreadyTargeted && !pendingAutoTrackOverride) {
+                pendingAutoTrackOverride = true
+                scope.launch {
+                    pendingAutoTrackOverride = false
+                    if (isReleased || attachedExternalSubtitle?.id != extTarget.id) return@launch
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(TrackSelectionOverride(slGroup.mediaTrackGroup, sideloadedTrackIdx))
+                        .build()
+                }
+            }
         } else {
             maybeAutoSelectPreferredExternalSubtitle()
         }
@@ -1028,6 +1405,8 @@ class CineVaultExoEngine(
             didAutoSelectPreferredExternal ||
             attachedExternalSubtitle != null ||
             _isLoadingExternalSubtitle.value ||
+            _audioPlaybackError.value != null ||
+            !_hasRenderedFirstFrame.value ||
             preferredSubtitleLanguages.isEmpty() ||
             exoPlayer.playbackState != Player.STATE_READY
         ) {
@@ -1188,6 +1567,7 @@ class CineVaultExoEngine(
     }
 
     fun selectAudioTrack(option: ExoTrackOption) {
+        if (isReleased) return
         val group = lastAudioGroups.getOrNull(option.groupIndex) ?: return
         if (!option.isSupported || !group.isTrackSupported(option.trackIndex)) {
             capturePlaybackPosition()
@@ -1221,19 +1601,27 @@ class CineVaultExoEngine(
             prefs.edit().putString(PREF_AUDIO_LANG, code).apply()
         }
         if (needsRecover) {
-            prepareMediaItem(currentStreamUrl, attachedExternalSubtitle, startPositionMs = savedPosMs)
-            exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
-            exoPlayer.playWhenReady = true
-            exoPlayer.prepare()
+            resetStartStallWatchdog()
+            runCatching {
+                prepareMediaItem(currentStreamUrl, attachedExternalSubtitle, startPositionMs = savedPosMs)
+                exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
+                exoPlayer.playWhenReady = true
+                exoPlayer.prepare()
+            }.onFailure { err ->
+                val msg = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
+                onError?.invoke("AUDIO_SWITCH_FAILED: $msg")
+            }
         }
         showStatusBanner("Audio: ${option.displayName}")
     }
 
     fun selectSubtitleTrack(option: ExoTrackOption?) {
+        if (isReleased) return
         didUserOverrideSubtitleInSession = true
         externalSubLoadJob?.cancel()
         _isLoadingExternalSubtitle.value = false
         attachedExternalSubtitle = null
+        cachedExternalSubtitleId = null
         cachedExternalSubtitleUri = null
         cachedExternalSubtitleMime = null
         _selectedExternalSubtitleId.value = null
@@ -1274,9 +1662,14 @@ class CineVaultExoEngine(
             _isLoadingExternalSubtitle.value = false
 
             resolved.onSuccess { (localUri, mimeType) ->
+                if (_audioPlaybackError.value != null) {
+                    _selectedExternalSubtitleId.value = attachedExternalSubtitle?.id
+                    return@launch
+                }
                 val posMs = currentPositionMs()
                 val wasPlaying = exoPlayer.playWhenReady
                 attachedExternalSubtitle = sub
+                cachedExternalSubtitleId = sub.id
                 cachedExternalSubtitleUri = localUri
                 cachedExternalSubtitleMime = mimeType
                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
@@ -1290,10 +1683,18 @@ class CineVaultExoEngine(
                         ?: sub.language.lowercase(Locale.US)
                     prefs.edit().putString(PREF_SUB_LANG, normCode).apply()
                 }
-                prepareMediaItem(currentStreamUrl, sub, startPositionMs = posMs)
-                exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
-                exoPlayer.playWhenReady = wasPlaying
-                exoPlayer.prepare()
+                resetStartStallWatchdog()
+                runCatching {
+                    prepareMediaItem(currentStreamUrl, sub, startPositionMs = posMs)
+                    exoPlayer.setPlaybackSpeed(_playbackSpeed.value)
+                    exoPlayer.playWhenReady = wasPlaying
+                    exoPlayer.prepare()
+                }.onFailure { err ->
+                    if (!fromAutoSelect) {
+                        showStatusBanner("Subtitle load failed: ${err.localizedMessage ?: "Player error"}")
+                    }
+                    return@launch
+                }
                 showStatusBanner("Subtitles: $displayLang (${sub.addonName})")
             }.onFailure { err ->
                 _selectedExternalSubtitleId.value = attachedExternalSubtitle?.id
@@ -1331,7 +1732,8 @@ class CineVaultExoEngine(
             if (!res.isSuccessful) {
                 throw IOException("HTTP ${res.code}")
             }
-            val bytes = res.body?.bytes() ?: throw IOException("Empty subtitle file")
+            val body = res.body ?: throw IOException("Empty subtitle file")
+            val bytes = readBytesLimited(body.byteStream(), MAX_SUBTITLE_DOWNLOAD_BYTES)
             if (bytes.isEmpty()) throw IOException("Empty subtitle file")
             Triple(
                 bytes,
@@ -1360,11 +1762,11 @@ class CineVaultExoEngine(
                             nameLower.endsWith(".vtt") ||
                             nameLower.endsWith(".srt")
                         ) {
-                            bestBytes = zis.readBytes()
+                            bestBytes = readBytesLimited(zis, MAX_SUBTITLE_DOWNLOAD_BYTES)
                             bestName = nameLower
                             break
                         } else if (bestBytes == null) {
-                            bestBytes = zis.readBytes()
+                            bestBytes = readBytesLimited(zis, MAX_SUBTITLE_DOWNLOAD_BYTES)
                             bestName = nameLower
                         }
                     }
@@ -1416,12 +1818,30 @@ class CineVaultExoEngine(
         }
     }
 
+    private fun readBytesLimited(input: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IOException("Subtitle file too large")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
     fun release() {
         if (isReleased) return
         isReleased = true
         persistCurrentProgress(force = true)
         tickerJob?.cancel()
         autoHideJob?.cancel()
+        pauseInfoJob?.cancel()
+        skipPromptsHideJob?.cancel()
         flashJob?.cancel()
         bannerJob?.cancel()
         countdownJob?.cancel()
@@ -1429,15 +1849,19 @@ class CineVaultExoEngine(
         scope.cancel()
         runCatching { exoPlayer.removeListener(playerListener) }
         runCatching { exoPlayer.removeAnalyticsListener(analyticsListener) }
-        runCatching { mediaSession.release() }
+        runCatching { mediaSession?.release() }
         runCatching { exoPlayer.release() }
         assHandler?.let { AssMediaBridge.releaseHandler(it) }
     }
 
     companion object {
         val SUPPORTED_PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        private const val CONTROLS_AUTO_HIDE_MS = 5_000L
+        private const val SKIP_PROMPT_AUTO_HIDE_MS = 10_000L
+        private const val PAUSE_INFO_DELAY_MS = 9_000L
         private const val UP_NEXT_CREDITS_WINDOW_SEC = 30
         private const val START_STALL_TIMEOUT_MS = 4_000L
+        private const val MAX_SUBTITLE_DOWNLOAD_BYTES = 5 * 1024 * 1024
         private const val EXT_SUB_TRACK_ID_PREFIX = "cinevault_ext:"
         private const val PREF_AUDIO_LANG = "preferred_audio_lang"
         private const val PREF_SUB_LANG = "preferred_sub_lang"

@@ -385,7 +385,9 @@ fun DetailScreen(
                     resumeSeconds != null && it.isNotBlank()
                 },
                 initialStreamTitle = activeProgress?.streamTitle?.takeIf { resumeSeconds != null },
-                resumeTimeSeconds = resumeSeconds
+                resumeTimeSeconds = resumeSeconds,
+                logoURL = movieDetail?.logoURL ?: showDetail?.logoURL,
+                overview = movieDetail?.overview ?: showDetail?.overview ?: item.overview
             )
         )
     }

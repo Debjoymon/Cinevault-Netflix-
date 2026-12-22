@@ -38,11 +38,23 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+data class StreamProbeResult(
+    val statusCode: Int,
+    val finalUrl: String,
+    val contentType: String?,
+    val detectedMimeType: String?,
+    val looksLikeVideoContainer: Boolean,
+    val looksLikeHtml: Boolean,
+    val textSnippet: String?
+)
 
 @OptIn(UnstableApi::class)
 class OfflineDownloadManager(
@@ -180,35 +192,194 @@ class OfflineDownloadManager(
         reconcilePersistedWithMedia3()
     }
 
-    fun buildPlaybackDataSourceFactory(): DataSource.Factory = DataSource.Factory {
-        val cache = streamingCache
-        val usable = runCatching { streamingCacheDir.usableSpace }.getOrDefault(0L)
-        val allowWrites = usable <= 0L || usable >= MIN_FREE_SPACE_FOR_WRITES_BYTES
-        val streamCacheFactory = CacheDataSource.Factory()
-            .setCache(cache)
-            .setUpstreamDataSourceFactory(streamUpstreamDataSourceFactory)
-            .setCacheWriteDataSinkFactory(
-                if (allowWrites) {
-                    CacheDataSink.Factory()
-                        .setCache(cache)
-                        .setFragmentSize(STREAM_CACHE_FRAGMENT_BYTES)
+    @Volatile
+    private var streamingCacheFailed = false
+
+    @Volatile
+    private var downloadCacheFailed = false
+
+    private fun getStreamingCacheOrNull(): SimpleCache? {
+        if (streamingCacheFailed) return null
+        return runCatching { streamingCache }
+            .onFailure { streamingCacheFailed = true }
+            .getOrNull()
+    }
+
+    private fun getDownloadCacheOrNull(): SimpleCache? {
+        if (downloadCacheFailed) return null
+        return runCatching { downloadCache }
+            .onFailure { downloadCacheFailed = true }
+            .getOrNull()
+    }
+
+    private fun sanitizeRequestHeaders(headers: Map<String, String>): Pair<String, Map<String, String>> {
+        if (headers.isEmpty()) return mediaUserAgent to emptyMap()
+        val blocked = setOf("host", "content-length", "range", "connection", "accept-encoding")
+        var resolvedUserAgent = mediaUserAgent
+        val cleaned = LinkedHashMap<String, String>(headers.size)
+        for ((k, v) in headers) {
+            val key = k.trim()
+            val value = v.trim()
+            if (key.isEmpty() || value.isEmpty()) continue
+            val lower = key.lowercase(Locale.US)
+            if (lower in blocked) continue
+            if (lower == "user-agent") {
+                resolvedUserAgent = value
+            } else {
+                cleaned[key] = value
+            }
+        }
+        return resolvedUserAgent to cleaned
+    }
+
+    private fun buildUpstreamDataSourceFactory(requestHeaders: Map<String, String>): DataSource.Factory {
+        if (requestHeaders.isEmpty()) return streamUpstreamDataSourceFactory
+        val (ua, extraHeaders) = sanitizeRequestHeaders(requestHeaders)
+        val okHttpFactory = OkHttpDataSource.Factory(streamHttpClient)
+            .setUserAgent(ua)
+            .apply {
+                if (extraHeaders.isNotEmpty()) {
+                    setDefaultRequestProperties(extraHeaders)
+                }
+            }
+        return DefaultDataSource.Factory(appContext, okHttpFactory)
+    }
+
+    fun buildPlaybackDataSourceFactory(
+        bypassStreamingCache: Boolean = false,
+        requestHeaders: Map<String, String> = emptyMap()
+    ): DataSource.Factory {
+        val baseUpstreamFactory = buildUpstreamDataSourceFactory(requestHeaders)
+        val streamCacheFactory: DataSource.Factory = if (bypassStreamingCache) {
+            baseUpstreamFactory
+        } else {
+            val cache = getStreamingCacheOrNull()
+            if (cache == null) {
+                baseUpstreamFactory
+            } else {
+                val usable = runCatching { streamingCacheDir.usableSpace }.getOrDefault(0L)
+                val allowWrites = usable <= 0L || usable >= MIN_FREE_SPACE_FOR_WRITES_BYTES
+                CacheDataSource.Factory()
+                    .setCache(cache)
+                    .setUpstreamDataSourceFactory(baseUpstreamFactory)
+                    .setCacheWriteDataSinkFactory(
+                        if (allowWrites) {
+                            CacheDataSink.Factory()
+                                .setCache(cache)
+                                .setFragmentSize(STREAM_CACHE_FRAGMENT_BYTES)
+                        } else {
+                            null
+                        }
+                    )
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            }
+        }
+
+        val offlineFactory: DataSource.Factory? = if (_downloads.value.any { it.state == OfflineDownloadState.COMPLETED }) {
+            getDownloadCacheOrNull()?.let { dlCache ->
+                CacheDataSource.Factory()
+                    .setCache(dlCache)
+                    .setUpstreamDataSourceFactory(streamCacheFactory)
+                    .setCacheWriteDataSinkFactory(null)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            }
+        } else {
+            null
+        }
+
+        return DataSource.Factory {
+            val primary = offlineFactory ?: streamCacheFactory
+            runCatching { primary.createDataSource() }
+                .getOrElse { baseUpstreamFactory.createDataSource() }
+        }
+    }
+
+    fun probeStream(url: String, requestHeaders: Map<String, String> = emptyMap()): StreamProbeResult? {
+        val lowerScheme = url.lowercase(Locale.US)
+        if (!lowerScheme.startsWith("http://") && !lowerScheme.startsWith("https://")) return null
+        val (ua, extraHeaders) = sanitizeRequestHeaders(requestHeaders)
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .header("Range", "bytes=0-4095")
+        for ((k, v) in extraHeaders) {
+            reqBuilder.header(k, v)
+        }
+        return runCatching {
+            val probeClient = streamHttpClient.newBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.SECONDS)
+                .build()
+            probeClient.newCall(reqBuilder.build()).execute().use { res ->
+                val contentType = res.header("Content-Type")?.trim()?.takeIf { it.isNotEmpty() }
+                val lowerCt = contentType?.lowercase(Locale.US).orEmpty()
+                val finalUrl = res.request.url.toString()
+                val lowerFinalUrl = finalUrl.lowercase(Locale.US)
+                val bodyBytes = ByteArray(4096)
+                var totalRead = 0
+                res.body?.byteStream()?.use { stream ->
+                    while (totalRead < bodyBytes.size) {
+                        val n = stream.read(bodyBytes, totalRead, bodyBytes.size - totalRead)
+                        if (n <= 0) break
+                        totalRead += n
+                    }
+                }
+                val slice = if (totalRead > 0) bodyBytes.copyOf(totalRead) else ByteArray(0)
+                val textHead = if (slice.isNotEmpty()) {
+                    String(slice, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                } else {
+                    ""
+                }
+                val lowerHead = textHead.lowercase(Locale.US)
+
+                val isHls = lowerCt.contains("mpegurl") ||
+                    lowerCt.contains("m3u8") ||
+                    lowerHead.startsWith("#extm3u") ||
+                    lowerFinalUrl.substringBefore('?').endsWith(".m3u8")
+                val isDash = lowerCt.contains("dash+xml") ||
+                    lowerHead.startsWith("<?xml") && lowerHead.contains("<mpd") ||
+                    lowerHead.startsWith("<mpd") ||
+                    lowerFinalUrl.substringBefore('?').endsWith(".mpd")
+                val detectedMime = when {
+                    isHls -> MimeTypes.APPLICATION_M3U8
+                    isDash -> MimeTypes.APPLICATION_MPD
+                    else -> null
+                }
+
+                val isEbml = slice.size >= 4 &&
+                    slice[0] == 0x1A.toByte() && slice[1] == 0x45.toByte() &&
+                    slice[2] == 0xDF.toByte() && slice[3] == 0xA3.toByte()
+                val isMp4 = slice.size >= 8 &&
+                    slice[4] == 'f'.code.toByte() && slice[5] == 't'.code.toByte() &&
+                    slice[6] == 'y'.code.toByte() && slice[7] == 'p'.code.toByte()
+                val isTs = slice.size >= 189 &&
+                    slice[0] == 0x47.toByte() && slice[188] == 0x47.toByte()
+                val looksLikeVideo = isEbml || isMp4 || isTs ||
+                    (lowerCt.startsWith("video/") && !lowerHead.startsWith("<!doctype") && !lowerHead.startsWith("<html"))
+
+                val looksLikeHtml = lowerCt.contains("text/html") ||
+                    lowerHead.startsWith("<!doctype html") ||
+                    lowerHead.startsWith("<html")
+
+                val snippet = if (!looksLikeVideo && detectedMime == null && textHead.isNotEmpty() && !looksLikeHtml) {
+                    val clean = textHead.replace(Regex("\\s+"), " ").trim()
+                    if (clean.length > 140) clean.take(137) + "..." else clean
                 } else {
                     null
                 }
-            )
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-        val hasCompleted = _downloads.value.any { it.state == OfflineDownloadState.COMPLETED }
-        if (hasCompleted) {
-            CacheDataSource.Factory()
-                .setCache(downloadCache)
-                .setUpstreamDataSourceFactory(streamCacheFactory)
-                .setCacheWriteDataSinkFactory(null)
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                .createDataSource()
-        } else {
-            streamCacheFactory.createDataSource()
-        }
+                StreamProbeResult(
+                    statusCode = res.code,
+                    finalUrl = finalUrl,
+                    contentType = contentType,
+                    detectedMimeType = detectedMime,
+                    looksLikeVideoContainer = looksLikeVideo,
+                    looksLikeHtml = looksLikeHtml,
+                    textSnippet = snippet
+                )
+            }
+        }.getOrNull()
     }
 
     fun downloadKey(

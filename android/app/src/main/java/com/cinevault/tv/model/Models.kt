@@ -122,7 +122,8 @@ data class MediaItem(
             seasons = emptyList(),
             initialStreamURL = savedProgress?.streamURLString?.takeIf { it.isNotBlank() },
             initialStreamTitle = savedProgress?.streamTitle,
-            resumeTimeSeconds = savedProgress?.positionSeconds
+            resumeTimeSeconds = savedProgress?.positionSeconds,
+            overview = overview?.takeIf { it.isNotBlank() }
         )
     }
 }
@@ -323,7 +324,9 @@ data class WatchTarget(
     val seasons: List<SeasonInfo> = emptyList(),
     val initialStreamURL: String? = null,
     val initialStreamTitle: String? = null,
-    val resumeTimeSeconds: Double? = null
+    val resumeTimeSeconds: Double? = null,
+    val logoURL: String? = null,
+    val overview: String? = null
 ) {
     val id: String
         get() = "${mediaType.rawValue}:$tmdbId:${season ?: 0}:${episode ?: 0}"
@@ -516,7 +519,8 @@ data class ParsedStream(
     val sizeLabel: String?,
     val isHLS: Boolean,
     val isTorrent: Boolean,
-    val incompatibilityReason: String?
+    val incompatibilityReason: String?,
+    val requestHeaders: Map<String, String> = emptyMap()
 ) {
     val isDirectInAppPlayable: Boolean get() = !url.isNullOrBlank()
     val magnetURL: String? get() = infoHash?.takeIf { it.isNotBlank() }?.let { "magnet:?xt=urn:btih:$it" }
@@ -540,7 +544,8 @@ data class StreamItem(
     val url: String,
     val quality: String = "Auto",
     val isHLS: Boolean = true,
-    val isOfflineCached: Boolean = false
+    val isOfflineCached: Boolean = false,
+    val requestHeaders: Map<String, String> = emptyMap()
 )
 
 // MARK: - Library & Saved Items

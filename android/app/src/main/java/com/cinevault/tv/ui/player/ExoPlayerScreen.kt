@@ -11,6 +11,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -55,6 +56,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -124,6 +126,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
@@ -137,6 +140,7 @@ import com.cinevault.tv.player.AssMediaBridge
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioPlaybackError
 import com.cinevault.tv.player.CineVaultExoEngine
+import com.cinevault.tv.player.ExoBufferConfig
 import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_EDGE_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_TEXT_COLOR_PRESETS
@@ -197,7 +201,15 @@ fun ExoPlayerScreen(
     isLoadingExternalSubtitlesList: Boolean = false,
     onRefreshExternalSubtitles: (() -> Unit)? = null,
     initialShowControls: Boolean = true,
-    onFirstFrameRendered: (() -> Unit)? = null
+    onFirstFrameRendered: (() -> Unit)? = null,
+    backdropUrl: String? = null,
+    logoUrl: String? = null,
+    synopsis: String? = null,
+    introStartSeconds: Double? = null,
+    introEndSeconds: Double? = null,
+    recapStartSeconds: Double? = null,
+    recapEndSeconds: Double? = null,
+    requestHeaders: Map<String, String> = emptyMap()
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
@@ -212,22 +224,32 @@ fun ExoPlayerScreen(
     val onlyShowPreferredSubtitles by subtitleSettings.onlyShowPreferredLanguages.collectAsState()
     val subtitleStyleConfig by subtitleSettings.styleConfig.collectAsState()
 
-    var reloadSeed by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
-    var timeoutRetryCount by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
-    var stallRetryStage by remember(streamUrl, subtitle) { mutableIntStateOf(0) }
-    var sessionPassthroughOverride by remember(streamUrl, subtitle) { mutableStateOf<Boolean?>(null) }
-    var sessionDecoderOverride by remember(streamUrl, subtitle) { mutableStateOf<AudioDecoderMode?>(null) }
-    var sessionDisableLibass by remember(streamUrl, subtitle) { mutableStateOf(false) }
-    var sessionPreferSafeAudio by remember(streamUrl, subtitle) { mutableStateOf(false) }
-    var pendingRecoveryBanner by remember(streamUrl, subtitle) { mutableStateOf<String?>(null) }
-    var pendingStartPosMs by remember(streamUrl, subtitle) { mutableStateOf<Long?>(null) }
-    var pendingPlayWhenReady by remember(streamUrl, subtitle) { mutableStateOf(true) }
-    var pendingPlaybackSpeed by remember(streamUrl, subtitle) { mutableFloatStateOf(1.0f) }
-    var pendingExternalSub by remember(streamUrl, subtitle) { mutableStateOf<SubtitleTrackItem?>(null) }
+    var reloadSeed by remember(streamUrl) { mutableIntStateOf(0) }
+    var pendingReloadSeed by remember(streamUrl) { mutableStateOf<Int?>(null) }
+    var restartInFlight by remember(streamUrl) { mutableStateOf(false) }
+    var timeoutRetryCount by remember(streamUrl) { mutableIntStateOf(0) }
+    var stallRetryStage by remember(streamUrl) { mutableIntStateOf(0) }
+    var runtimeRetryStage by remember(streamUrl) { mutableIntStateOf(0) }
+    var containerRetryCount by remember(streamUrl) { mutableIntStateOf(0) }
+    var sessionForcedMimeType by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var sessionStreamUrlOverride by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var sessionPassthroughOverride by remember(streamUrl) { mutableStateOf<Boolean?>(null) }
+    var sessionDecoderOverride by remember(streamUrl) { mutableStateOf<AudioDecoderMode?>(null) }
+    var sessionDisableLibass by remember(streamUrl) { mutableStateOf(false) }
+    var sessionPreferSafeAudio by remember(streamUrl) { mutableStateOf(false) }
+    var sessionBypassStreamCache by remember(streamUrl) { mutableStateOf(false) }
+    var pendingRecoveryBanner by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var pendingStartPosMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
+    var pendingPlayWhenReady by remember(streamUrl) { mutableStateOf(true) }
+    var pendingPlaybackSpeed by remember(streamUrl) { mutableFloatStateOf(1.0f) }
+    var pendingExternalSub by remember(streamUrl) { mutableStateOf<SubtitleTrackItem?>(null) }
 
     val previousEngineRef = remember { arrayOfNulls<CineVaultExoEngine>(1) }
     val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
     var mountedAssHandler by remember { mutableStateOf<Any?>(null) }
+    var lastAppliedLibassScale by remember { mutableFloatStateOf(-1f) }
+    var lastAppliedSubtitleConfig by remember { mutableStateOf<SubtitleStyleConfig?>(null) }
+    var lastAppliedControlsPadding by remember { mutableStateOf<Boolean?>(null) }
 
     fun detachPlayerView(view: PlayerView?, expectedPlayer: Any? = null) {
         view ?: return
@@ -242,13 +264,40 @@ fun ExoPlayerScreen(
             }
         }
         mountedAssHandler = null
+        lastAppliedLibassScale = -1f
+    }
+
+    fun requestEngineRestart(
+        sourceEngine: CineVaultExoEngine?,
+        banner: String? = null
+    ) {
+        if (restartInFlight || sourceEngine == null || sourceEngine.isEngineReleased) return
+        restartInFlight = true
+        pendingStartPosMs = sourceEngine.currentPositionMs()
+        pendingPlayWhenReady = sourceEngine.shouldResumePlaying()
+        pendingPlaybackSpeed = sourceEngine.playbackSpeed.value
+        pendingExternalSub = sourceEngine.currentExternalSubtitle()
+        pendingRecoveryBanner = banner
+        pendingReloadSeed = reloadSeed + 1
+    }
+
+    LaunchedEffect(pendingReloadSeed) {
+        val nextSeed = pendingReloadSeed ?: return@LaunchedEffect
+        pendingReloadSeed = null
+        restartInFlight = false
+        reloadSeed = nextSeed
     }
 
     val effectiveDecoderMode = sessionDecoderOverride ?: audioDecoderMode
     val effectivePassthrough = sessionPassthroughOverride ?: audioPassthroughEnabled
     val effectiveLibass = libassEnabled && !sessionDisableLibass
 
-    val engine = remember(streamUrl, subtitle, reloadSeed) {
+    val effectiveBufferConfig = remember(context, stallRetryStage, timeoutRetryCount, runtimeRetryStage) {
+        val preferStability = stallRetryStage > 0 || timeoutRetryCount > 0 || runtimeRetryStage > 0
+        ExoBufferConfig.forDevice(context, preferStabilityAfterStall = preferStability)
+    }
+
+    val engine = remember(streamUrl, reloadSeed) {
         previousEngineRef[0]?.let { prev ->
             prev.release()
             detachPlayerView(playerViewRef[0], prev.exoPlayer)
@@ -257,7 +306,7 @@ fun ExoPlayerScreen(
         CineVaultExoEngine(
             context = context,
             downloadManager = downloadManager,
-            streamUrl = streamUrl,
+            streamUrl = sessionStreamUrlOverride ?: streamUrl,
             title = title,
             subtitle = subtitle,
             resumeTimeSeconds = resumeTimeSeconds,
@@ -279,44 +328,38 @@ fun ExoPlayerScreen(
             initialShowControls = initialShowControls,
             preferSafeStereoAudio = sessionPreferSafeAudio,
             autoPrepare = false,
+            bypassStreamingCache = sessionBypassStreamCache,
+            bufferConfig = effectiveBufferConfig,
             onTimeoutError = { errMsg ->
-                if (timeoutRetryCount < 1) {
+                if (timeoutRetryCount < 1 && !restartInFlight) {
                     timeoutRetryCount += 1
-                    val current = previousEngineRef[0]
-                    if (current != null) {
-                        pendingStartPosMs = current.currentPositionMs()
-                        pendingPlayWhenReady = current.shouldResumePlaying()
-                        pendingPlaybackSpeed = current.playbackSpeed.value
-                        pendingExternalSub = current.currentExternalSubtitle()
-                        current.release()
-                        detachPlayerView(playerViewRef[0], current.exoPlayer)
-                    }
-                    reloadSeed += 1
+                    sessionBypassStreamCache = true
+                    requestEngineRestart(
+                        sourceEngine = previousEngineRef[0],
+                        banner = "Retrying stream connection"
+                    )
                 } else {
                     onCloseWithError(errMsg)
                 }
             },
             onPlaybackStalled = {
                 val current = previousEngineRef[0]
-                if (current != null) {
+                if (current != null && !restartInFlight) {
                     when (stallRetryStage) {
                         0 -> {
                             val wasPassthrough = current.audioPassthroughEnabled
                             stallRetryStage = 1
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
-                            pendingStartPosMs = current.currentPositionMs()
-                            pendingPlayWhenReady = current.shouldResumePlaying()
-                            pendingPlaybackSpeed = current.playbackSpeed.value
-                            pendingExternalSub = current.currentExternalSubtitle()
-                            pendingRecoveryBanner = if (wasPassthrough) {
-                                "Audio passthrough stalled · Switched to PCM"
-                            } else {
-                                "Reinitializing video surface…"
-                            }
-                            current.release()
-                            detachPlayerView(playerViewRef[0], current.exoPlayer)
-                            reloadSeed += 1
+                            sessionBypassStreamCache = true
+                            requestEngineRestart(
+                                sourceEngine = current,
+                                banner = if (wasPassthrough) {
+                                    "Audio passthrough stalled · Switched to PCM"
+                                } else {
+                                    "Reinitializing video surface..."
+                                }
+                            )
                         }
                         1 -> {
                             stallRetryStage = 2
@@ -324,20 +367,74 @@ fun ExoPlayerScreen(
                             sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
                             sessionDisableLibass = true
                             sessionPreferSafeAudio = true
-                            pendingStartPosMs = current.currentPositionMs()
-                            pendingPlayWhenReady = current.shouldResumePlaying()
-                            pendingPlaybackSpeed = current.playbackSpeed.value
-                            pendingExternalSub = current.currentExternalSubtitle()
-                            pendingRecoveryBanner = "Retrying with software audio decoder"
-                            current.release()
-                            detachPlayerView(playerViewRef[0], current.exoPlayer)
-                            reloadSeed += 1
+                            sessionBypassStreamCache = true
+                            requestEngineRestart(
+                                sourceEngine = current,
+                                banner = "Retrying with software audio decoder"
+                            )
                         }
                         else -> {
                             current.showControlsTemporarily(keepVisibleIfPaused = true)
                             current.showStatusBanner("Playback stalled at 0:00 · Try another source")
                         }
                     }
+                }
+            },
+            onRecoverableRuntimeError = { errMsg ->
+                val current = previousEngineRef[0]
+                if (current != null && !restartInFlight) {
+                    when (runtimeRetryStage) {
+                        0 -> {
+                            runtimeRetryStage = 1
+                            sessionDisableLibass = true
+                            sessionBypassStreamCache = true
+                            sessionPassthroughOverride = false
+                            sessionPreferSafeAudio = true
+                            requestEngineRestart(
+                                sourceEngine = current,
+                                banner = "Retrying playback in compatibility mode"
+                            )
+                        }
+                        1 -> {
+                            runtimeRetryStage = 2
+                            sessionDisableLibass = true
+                            sessionBypassStreamCache = true
+                            sessionPassthroughOverride = false
+                            sessionPreferSafeAudio = true
+                            sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
+                            requestEngineRestart(
+                                sourceEngine = current,
+                                banner = "Retrying with software decoder"
+                            )
+                        }
+                        else -> {
+                            onCloseWithError(errMsg)
+                        }
+                    }
+                } else {
+                    onCloseWithError(errMsg)
+                }
+            },
+            introStartSeconds = introStartSeconds,
+            introEndSeconds = introEndSeconds,
+            recapStartSeconds = recapStartSeconds,
+            recapEndSeconds = recapEndSeconds,
+            requestHeaders = requestHeaders,
+            forcedMimeType = sessionForcedMimeType,
+            onContainerRetry = { newUrl, forcedMime, disableLibass, banner ->
+                val current = previousEngineRef[0]
+                if (current != null && containerRetryCount < 2 && !restartInFlight) {
+                    containerRetryCount += 1
+                    sessionBypassStreamCache = true
+                    if (newUrl != null) sessionStreamUrlOverride = newUrl
+                    if (forcedMime != null) sessionForcedMimeType = forcedMime
+                    if (disableLibass) sessionDisableLibass = true
+                    requestEngineRestart(
+                        sourceEngine = current,
+                        banner = banner
+                    )
+                } else {
+                    onCloseWithError("Unsupported or unreadable stream format. Try another source.")
                 }
             }
         ).also { created ->
@@ -358,18 +455,16 @@ fun ExoPlayerScreen(
             showTrackPicker = false
             return
         }
-        pendingStartPosMs = engine.currentPositionMs()
-        pendingPlayWhenReady = engine.shouldResumePlaying()
-        pendingPlaybackSpeed = engine.playbackSpeed.value
-        pendingExternalSub = engine.currentExternalSubtitle()
         sessionDecoderOverride = newMode
         sessionPassthroughOverride = newPassthrough
         audioSettings.setDecoderMode(newMode)
         audioSettings.setPassthroughEnabled(newPassthrough)
         showTrackPicker = false
-        engine.release()
-        detachPlayerView(playerViewRef[0], engine.exoPlayer)
-        reloadSeed += 1
+        val ptLabel = if (newPassthrough) "Passthrough On" else "PCM"
+        requestEngineRestart(
+            sourceEngine = engine,
+            banner = "Audio: ${newMode.shortLabel} · $ptLabel"
+        )
     }
     var isRootFocused by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
@@ -421,6 +516,9 @@ fun ExoPlayerScreen(
     val skipFlashSeconds by engine.skipFlashSeconds.collectAsState()
     val statusBanner by engine.statusBannerText.collectAsState()
     val shouldShowSkipIntro by engine.shouldShowSkipIntro.collectAsState()
+    val shouldShowSkipRecap by engine.shouldShowSkipRecap.collectAsState()
+    val skipPromptsVisible by engine.skipPromptsVisible.collectAsState()
+    val showPauseInfo by engine.showPauseInfo.collectAsState()
     val nextEpCountdown by engine.nextEpisodeCountdown.collectAsState()
     val nextEpCountdownTotal by engine.nextEpisodeCountdownTotal.collectAsState()
     val nextEpCancelled by engine.nextEpisodeCancelled.collectAsState()
@@ -438,9 +536,6 @@ fun ExoPlayerScreen(
         if (recovery != null) {
             pendingRecoveryBanner = null
             engine.showStatusBanner(recovery)
-        } else if (reloadSeed > 0) {
-            val ptLabel = if (engine.audioPassthroughEnabled) "Passthrough On" else "PCM"
-            engine.showStatusBanner("Audio: ${engine.audioDecoderMode.shortLabel} · $ptLabel")
         }
     }
 
@@ -486,6 +581,10 @@ fun ExoPlayerScreen(
                 runCatching { episodesFocusRequester.requestFocus() }
             }
             showTrackPicker -> showTrackPicker = false
+            showPauseInfo -> {
+                engine.dismissPauseInfo()
+                engine.showControlsTemporarily(keepVisibleIfPaused = true)
+            }
             audioPlaybackError != null -> {
                 if (engine.canDismissAudioError()) {
                     engine.dismissAudioError()
@@ -505,6 +604,10 @@ fun ExoPlayerScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
+                engine.notifyUserInput()
+                if (showPauseInfo && keyCode != AndroidKeyEvent.KEYCODE_BACK) {
+                    engine.dismissPauseInfo()
+                }
 
                 if (showSourcePicker) {
                     if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
@@ -639,16 +742,26 @@ fun ExoPlayerScreen(
                         )
                         subView.setBottomPaddingFraction(0.02f)
                     }
-                    player = engine.exoPlayer
-                    post { engine.startPlayback() }
+                    if (!engine.isEngineReleased) {
+                        player = engine.exoPlayer
+                        post {
+                            if (playerViewRef[0]?.player === engine.exoPlayer && !engine.isEngineReleased) {
+                                engine.startPlayback()
+                            }
+                        }
+                    }
                 }
             },
             update = { view ->
                 playerViewRef[0] = view
-                if (view.player !== engine.exoPlayer) {
+                if (!engine.isEngineReleased && view.player !== engine.exoPlayer) {
                     view.player = engine.exoPlayer
+                    view.post {
+                        if (playerViewRef[0]?.player === engine.exoPlayer && !engine.isEngineReleased) {
+                            engine.startPlayback()
+                        }
+                    }
                 }
-                view.post { engine.startPlayback() }
                 val currentOverlayTag = "cinevault_libass_overlay"
                 if (mountedAssHandler !== engine.assHandler) {
                     view.overlayFrameLayout?.let { overlay ->
@@ -657,76 +770,99 @@ fun ExoPlayerScreen(
                                 overlay.removeViewAt(i)
                             }
                         }
-                        if (engine.usesLibassOverlay) {
+                        if (engine.usesLibassOverlay && !engine.isEngineReleased) {
                             engine.assHandler?.let { handler ->
-                                val assView = AssMediaBridge.createSubtitleView(view.context, handler)
-                                if (assView != null) {
-                                    assView.tag = currentOverlayTag
-                                    assView.isClickable = false
-                                    assView.isFocusable = false
-                                    overlay.addView(
-                                        assView,
-                                        ViewGroup.LayoutParams(
-                                            ViewGroup.LayoutParams.MATCH_PARENT,
-                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                runCatching {
+                                    val assView = AssMediaBridge.createSubtitleView(view.context, handler)
+                                    if (assView != null) {
+                                        assView.tag = currentOverlayTag
+                                        assView.isClickable = false
+                                        assView.isFocusable = false
+                                        overlay.addView(
+                                            assView,
+                                            ViewGroup.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
                                         )
-                                    )
+                                    }
                                 }
                             }
                         }
                     }
                     mountedAssHandler = engine.assHandler
+                    lastAppliedLibassScale = -1f
                 }
-                view.resizeMode = if (isZoomedFill) {
+                val desiredResizeMode = if (isZoomedFill) {
                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 } else {
                     AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+                if (view.resizeMode != desiredResizeMode) {
+                    view.resizeMode = desiredResizeMode
                 }
                 val density = view.resources.displayMetrics.density
                 val viewportHeightPx = view.height.takeIf { it > 0 }
                     ?: view.resources.displayMetrics.heightPixels
 
-                // Apply custom subtitle appearance, size, and vertical position (lower <-> upper)
-                view.subtitleView?.let { subView ->
-                    subView.setStyle(subtitleStyleConfig.toCaptionStyleCompat())
-                    subView.setFractionalTextSize(
-                        SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleStyleConfig.fontSizePercent / 100f)
-                    )
-                    subView.setBottomPaddingFraction(0.02f)
-                    val sidePadPx = (16 * density).toInt()
-                    val userBottomPx = ((subtitleStyleConfig.verticalPositionPercent
-                        .coerceIn(
-                            SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT,
-                            SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT
-                        ) / 100f) * viewportHeightPx).toInt()
-                    val controlsMinBottomPx = if (showControls) {
-                        (155 * density).toInt()
-                    } else {
-                        0
+                // Apply custom subtitle appearance, size, and vertical position only when changed
+                if (lastAppliedSubtitleConfig != subtitleStyleConfig || lastAppliedControlsPadding != showControls) {
+                    view.subtitleView?.let { subView ->
+                        subView.setStyle(subtitleStyleConfig.toCaptionStyleCompat())
+                        subView.setFractionalTextSize(
+                            SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleStyleConfig.fontSizePercent / 100f)
+                        )
+                        subView.setBottomPaddingFraction(0.02f)
+                        val sidePadPx = (16 * density).toInt()
+                        val userBottomPx = ((subtitleStyleConfig.verticalPositionPercent
+                            .coerceIn(
+                                SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT,
+                                SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT
+                            ) / 100f) * viewportHeightPx).toInt()
+                        val controlsMinBottomPx = if (showControls) {
+                            (195 * density).toInt()
+                        } else {
+                            0
+                        }
+                        val effectiveBottomPx = maxOf(userBottomPx, controlsMinBottomPx)
+                        subView.setPadding(sidePadPx, 0, sidePadPx, effectiveBottomPx)
                     }
-                    val effectiveBottomPx = maxOf(userBottomPx, controlsMinBottomPx)
-                    subView.setPadding(sidePadPx, 0, sidePadPx, effectiveBottomPx)
+                    lastAppliedSubtitleConfig = subtitleStyleConfig
+                    lastAppliedControlsPadding = showControls
                 }
 
-                // Scale & offset libass overlay when customized
-                engine.assHandler?.let { handler ->
-                    AssMediaBridge.applyFontScale(handler, subtitleStyleConfig.fontSizePercent / 100f)
+                // Scale & offset libass overlay when customized (avoid reflective lookup every recomposition)
+                val targetLibassScale = subtitleStyleConfig.fontSizePercent / 100f
+                if (engine.assHandler != null && !engine.isEngineReleased &&
+                    kotlin.math.abs(lastAppliedLibassScale - targetLibassScale) >= 0.01f
+                ) {
+                    engine.assHandler?.let { handler ->
+                        AssMediaBridge.applyFontScale(handler, targetLibassScale)
+                    }
+                    lastAppliedLibassScale = targetLibassScale
                 }
                 view.overlayFrameLayout?.findViewWithTag<View>(currentOverlayTag)?.let { assView ->
                     val posDelta = subtitleStyleConfig.verticalPositionPercent -
                         SubtitleStyleConfig.DEFAULT_VERTICAL_POSITION_PERCENT
-                    assView.translationY = if (posDelta == 0) {
+                    val targetTranslationY = if (posDelta == 0) {
                         0f
                     } else {
                         -(posDelta / 100f) * viewportHeightPx * 0.85f
+                    }
+                    if (assView.translationY != targetTranslationY) {
+                        assView.translationY = targetTranslationY
                     }
                 }
             },
             onReset = { view ->
                 detachPlayerView(view)
+                lastAppliedSubtitleConfig = null
+                lastAppliedControlsPadding = null
             },
             onRelease = { view ->
                 detachPlayerView(view)
+                lastAppliedSubtitleConfig = null
+                lastAppliedControlsPadding = null
                 if (playerViewRef[0] === view) {
                     playerViewRef[0] = null
                 }
@@ -748,9 +884,13 @@ fun ExoPlayerScreen(
                             val event = awaitPointerEvent()
                             when (event.type) {
                                 PointerEventType.Move -> {
+                                    engine.notifyUserInput()
+                                    if (showPauseInfo) engine.dismissPauseInfo()
                                     engine.showControlsTemporarily()
                                 }
                                 PointerEventType.Scroll -> {
+                                    engine.notifyUserInput()
+                                    if (showPauseInfo) engine.dismissPauseInfo()
                                     val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                                     if (delta < -0.1f) {
                                         engine.skipBy(10.0, showFlash = true)
@@ -765,6 +905,8 @@ fun ExoPlayerScreen(
                 .pointerInput(engine) {
                     detectTapGestures(
                         onTap = {
+                            engine.notifyUserInput()
+                            if (showPauseInfo) engine.dismissPauseInfo()
                             if (showControls) {
                                 engine.setControlsVisible(false)
                             } else {
@@ -784,15 +926,166 @@ fun ExoPlayerScreen(
                 }
         )
 
-        // Buffering Indicator when HUD is hidden
-        if (isBuffering && !showControls) {
+        // Mid-playback buffering indicator (only after first frame is rendered)
+        if (hasRenderedFirstFrame && isBuffering && !showControls && audioPlaybackError == null) {
             CircularProgressIndicator(
                 color = CineAccentRed,
-                strokeWidth = 4.dp,
+                strokeWidth = 3.5.dp,
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(48.dp)
                     .align(Alignment.Center)
             )
+        }
+
+        // First-frame loading screen: black background, title art/logo, and small spinner (fades out over 300ms)
+        AnimatedVisibility(
+            visible = !hasRenderedFirstFrame && audioPlaybackError == null,
+            enter = EnterTransition.None,
+            exit = fadeOut(tween(300)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                if (!backdropUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(backdropUrl)
+                            .crossfade(200)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.24f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.45f),
+                                        Color.Black.copy(alpha = 0.92f)
+                                    )
+                                )
+                            )
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier.padding(horizontal = 64.dp)
+                ) {
+                    if (!logoUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(logoUrl)
+                                .crossfade(200)
+                                .build(),
+                            contentDescription = title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .widthIn(max = 420.dp)
+                                .heightIn(max = 120.dp)
+                        )
+                    } else {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    CircularProgressIndicator(
+                        color = Color.White.copy(alpha = 0.9f),
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+        }
+
+        // Pause info overlay (after ~9s continuously paused)
+        AnimatedVisibility(
+            visible = showPauseInfo &&
+                hasRenderedFirstFrame &&
+                !showTrackPicker &&
+                !showEpisodePicker &&
+                !showSourcePicker &&
+                audioPlaybackError == null,
+            enter = fadeIn(tween(280)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val episodeLine = if (isSeries && !subtitle.isNullOrBlank()) {
+                subtitle
+            } else {
+                subtitle?.takeIf { it.isNotBlank() }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.64f))
+                    .pointerInput(engine) {
+                        detectTapGestures(onTap = {
+                            engine.dismissPauseInfo()
+                            engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                        })
+                    }
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 64.dp, end = 64.dp)
+                        .widthIn(max = 560.dp)
+                ) {
+                    Text(
+                        text = "PAUSED",
+                        color = Color.White.copy(alpha = 0.68f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.6.sp
+                    )
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!episodeLine.isNullOrBlank()) {
+                        Text(
+                            text = episodeLine,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!synopsis.isNullOrBlank()) {
+                        Text(
+                            text = synopsis,
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                            maxLines = 5,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Skip Flash HUD (cumulative -10s / +10s)
@@ -861,11 +1154,11 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Netflix-style Android TV Player Controls Overlay
+        // Android TV Player Controls Overlay (220ms fade, auto-hide 5s)
         AnimatedVisibility(
-            visible = showControls && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            visible = showControls && !showPauseInfo && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(220)),
             modifier = Modifier.fillMaxSize()
         ) {
             BoxWithConstraints(
@@ -877,9 +1170,11 @@ fun ExoPlayerScreen(
                                 val event = awaitPointerEvent()
                                 when (event.type) {
                                     PointerEventType.Move -> {
+                                        engine.notifyUserInput()
                                         engine.resetAutoHideTimerIfNeeded()
                                     }
                                     PointerEventType.Scroll -> {
+                                        engine.notifyUserInput()
                                         val delta = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                                         if (delta < -0.1f) {
                                             engine.skipBy(10.0, showFlash = true)
@@ -894,6 +1189,7 @@ fun ExoPlayerScreen(
                     .pointerInput(engine) {
                         detectTapGestures(
                             onTap = {
+                                engine.notifyUserInput()
                                 engine.setControlsVisible(false)
                             },
                             onDoubleTap = { offset ->
@@ -911,90 +1207,70 @@ fun ExoPlayerScreen(
                 val isCompact = false
                 val hPad = 48.dp
                 val vPad = 26.dp
-                val netflixHeader = remember(title, subtitle, isSeries, currentSeason, currentEpisode) {
-                    formatNetflixHeaderTitle(title, subtitle, isSeries, currentSeason, currentEpisode)
+                val episodeMetaLine = remember(subtitle, isSeries, currentSeason, currentEpisode) {
+                    if (isSeries) {
+                        val epName = subtitle?.substringAfter(" · ", missingDelimiterValue = "")?.trim().orEmpty()
+                        if (epName.isNotEmpty()) {
+                            "S$currentSeason:E$currentEpisode · $epName"
+                        } else {
+                            subtitle?.takeIf { it.isNotBlank() } ?: "S$currentSeason:E$currentEpisode"
+                        }
+                    } else {
+                        subtitle?.takeIf { it.isNotBlank() }
+                    }
                 }
 
-                // Subtle full-frame dim + top/bottom scrim gradients like Netflix
+                // Bottom-heavy scrim with subtle top protection for back arrow
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.72f),
-                                    0.22f to Color.Black.copy(alpha = 0.28f),
-                                    0.55f to Color.Black.copy(alpha = 0.30f),
-                                    1.0f to Color.Black.copy(alpha = 0.88f)
+                                    0.0f to Color.Black.copy(alpha = 0.56f),
+                                    0.18f to Color.Black.copy(alpha = 0.18f),
+                                    0.52f to Color.Black.copy(alpha = 0.24f),
+                                    1.0f to Color.Black.copy(alpha = 0.90f)
                                 )
                             )
                         )
                 )
 
-                // Top Header Bar: utility icon(s) left, centered title, Close X right
+                // Top Header Bar: back arrow only
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopCenter)
+                        .align(Alignment.TopStart)
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    ) {
-                        NetflixTransportIconButton(
-                            icon = Icons.Default.AspectRatio,
-                            contentDescription = if (isZoomedFill) "Zoom: Fill" else "Zoom: Fit",
-                            size = if (isCompact) 38.dp else 44.dp,
-                            iconSize = if (isCompact) 22.dp else 24.dp,
-                            tint = if (isZoomedFill) CineAccentRed else Color.White,
-                            onClick = { engine.toggleZoomFill() }
-                        )
-                    }
-
-                    Text(
-                        text = netflixHeader,
-                        color = Color.White,
-                        fontSize = if (isCompact) 14.sp else 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 112.dp)
-                            .widthIn(max = 520.dp)
-                    )
-
                     NetflixTransportIconButton(
-                        icon = Icons.Default.Close,
-                        contentDescription = "Close Player",
-                        size = if (isCompact) 40.dp else 46.dp,
-                        iconSize = if (isCompact) 26.dp else 28.dp,
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        size = 44.dp,
+                        iconSize = 26.dp,
                         onClick = { onCloseWithError(null) },
-                        modifier = Modifier.align(Alignment.CenterEnd)
+                        modifier = Modifier.align(Alignment.CenterStart)
                     )
                 }
 
-                // Center Transport Buttons: -10s | Play/Pause | +10s (open white Netflix glyphs)
+                // Center Transport Buttons: -10s | Play/Pause | +10s
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 40.dp else 88.dp),
+                    horizontalArrangement = Arrangement.spacedBy(88.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     NetflixTransportIconButton(
                         icon = Icons.Default.Replay10,
                         contentDescription = "Rewind 10 seconds",
-                        size = if (isCompact) 54.dp else 64.dp,
-                        iconSize = if (isCompact) 40.dp else 46.dp,
+                        size = 64.dp,
+                        iconSize = 46.dp,
                         onClick = { engine.skipBy(-10.0, showFlash = true) }
                     )
 
                     PlayPauseHeroButton(
                         isPlaying = isPlaying,
                         isBuffering = isBuffering,
-                        buttonSize = if (isCompact) 72.dp else 88.dp,
+                        buttonSize = 88.dp,
                         focusRequester = playPauseFocusRequester,
                         onClick = { engine.togglePlayPause() }
                     )
@@ -1002,21 +1278,45 @@ fun ExoPlayerScreen(
                     NetflixTransportIconButton(
                         icon = Icons.Default.Forward10,
                         contentDescription = "Forward 10 seconds",
-                        size = if (isCompact) 54.dp else 64.dp,
-                        iconSize = if (isCompact) 40.dp else 46.dp,
+                        size = 64.dp,
+                        iconSize = 46.dp,
                         onClick = { engine.skipBy(10.0, showFlash = true) }
                     )
                 }
 
-                // Bottom Red Scrubber + Remaining Time + Centered Netflix Action Strip (no Lock)
+                // Bottom-only layout: title & episode info (left above red bar) + scrubber + action row
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.Start,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxWidth(0.75f)
+                    ) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!episodeMetaLine.isNullOrBlank()) {
+                            Text(
+                                text = episodeMetaLine,
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
                     TVSeekBarSection(
                         currentTime = currentTime,
                         duration = duration,
@@ -1025,12 +1325,15 @@ fun ExoPlayerScreen(
                         isCompact = isCompact,
                         onSeekDelta = { delta -> engine.skipBy(delta, showFlash = false) },
                         onSeekToSeconds = { sec -> engine.seekToSeconds(sec, revealControls = true) },
-                        onUserInteraction = { engine.resetAutoHideTimerIfNeeded() },
+                        onUserInteraction = {
+                            engine.notifyUserInput()
+                            engine.resetAutoHideTimerIfNeeded()
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 28.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1041,6 +1344,16 @@ fun ExoPlayerScreen(
                                 isHighlighted = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
                                 isCompact = isCompact,
                                 onClick = { engine.cyclePlaybackSpeed() }
+                            )
+                        }
+
+                        item(key = "action_zoom") {
+                            NetflixActionButton(
+                                text = if (isZoomedFill) "Zoom: Fill" else "Zoom: Fit",
+                                icon = Icons.Default.AspectRatio,
+                                isHighlighted = isZoomedFill,
+                                isCompact = isCompact,
+                                onClick = { engine.toggleZoomFill() }
                             )
                         }
 
@@ -1100,28 +1413,49 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Skip Intro & Up Next Credits Floating Action Prompts
+        // Skip Recap / Skip Intro & Up Next Credits Floating Action Prompts
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(
-                    end = 42.dp,
-                    bottom = if (showControls) 124.dp else 28.dp
+                    end = 48.dp,
+                    bottom = if (showControls) 168.dp else 32.dp
                 )
         ) {
             AnimatedVisibility(
-                visible = shouldShowSkipIntro,
+                visible = skipPromptsVisible &&
+                    (shouldShowSkipRecap || shouldShowSkipIntro) &&
+                    !showPauseInfo &&
+                    !showTrackPicker &&
+                    !showEpisodePicker &&
+                    !showSourcePicker &&
+                    audioPlaybackError == null,
                 enter = fadeIn(tween(220)),
                 exit = fadeOut(tween(180))
             ) {
-                CineTVButton(
-                    text = "Skip Intro",
-                    icon = Icons.Default.SkipNext,
-                    isPrimary = true,
-                    onClick = { engine.skipIntro() }
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (shouldShowSkipRecap) {
+                        CineTVButton(
+                            text = "Skip Recap",
+                            icon = Icons.Default.SkipNext,
+                            isPrimary = false,
+                            onClick = { engine.skipRecap() }
+                        )
+                    }
+                    if (shouldShowSkipIntro) {
+                        CineTVButton(
+                            text = "Skip Intro",
+                            icon = Icons.Default.SkipNext,
+                            isPrimary = true,
+                            onClick = { engine.skipIntro() }
+                        )
+                    }
+                }
             }
 
             AnimatedVisibility(
@@ -1211,8 +1545,13 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Audio Track & Subtitle Language Switcher Dialog (Side Sheet / Modal)
-        if (showTrackPicker) {
+        // Audio & Subtitles Bottom Overlay Panel
+        AnimatedVisibility(
+            visible = showTrackPicker,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier.fillMaxSize()
+        ) {
             AudioSubtitleSwitcherDialog(
                 engine = engine,
                 initialTab = trackPickerInitialTab,
