@@ -16,12 +16,17 @@ import com.cinevault.tv.player.SourceFilterStore
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.ui.theme.LayoutModeStore
 import okhttp3.Cache
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class CineVaultApplication : Application(), ImageLoaderFactory {
     val baseOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
+            })
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
@@ -68,6 +73,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
         }
         .allowHardware(true)
         .allowRgb565(true)
+        .bitmapFactoryMaxParallelism(4)
         .respectCacheHeaders(false)
         .crossfade(120)
         .build()
