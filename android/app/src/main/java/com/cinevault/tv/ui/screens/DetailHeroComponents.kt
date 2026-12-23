@@ -80,7 +80,8 @@ internal fun DetailActionButton(
     text: String,
     icon: ImageVector,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    buttonHeight: Dp = 44.dp
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
@@ -110,7 +111,7 @@ internal fun DetailActionButton(
                 scaleX = s
                 scaleY = s
             }
-            .height(44.dp)
+            .height(buttonHeight)
             .clip(shape)
             .background(bgColor, shape)
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }

@@ -161,7 +161,7 @@ internal fun DetailHeroSection(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = heroHeight)
+            .height(heroHeight)
             .clipToBounds()
     ) {
         // Backdrop with shared element transition and slow zoom
@@ -247,9 +247,11 @@ internal fun DetailHeroSection(
         )
 
         val isShortHero = heroHeight <= 560.dp
+        val heroActionBtnHeight = if (isShortHero) 38.dp else 44.dp
+        val heroCircleBtnSize = if (isShortHero) 34.dp else 38.dp
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(if (isShortHero) 8.dp else 11.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isShortHero) 6.dp else 10.dp),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxWidth(0.46f)
@@ -257,8 +259,8 @@ internal fun DetailHeroSection(
                 .padding(
                     start = hPad,
                     end = 20.dp,
-                    top = vPad,
-                    bottom = vPad
+                    top = if (isShortHero) 16.dp else vPad,
+                    bottom = if (isShortHero) 14.dp else vPad
                 )
                 .onFocusChanged { onHeroFocusChanged(it.hasFocus) }
         ) {
@@ -283,7 +285,7 @@ internal fun DetailHeroSection(
             }
 
             // Title logo with crisp fallback
-            val logoMaxH = if (isShortHero) 88.dp else 108.dp
+            val logoMaxH = if (isShortHero) 56.dp else 96.dp
             Box(
                 contentAlignment = Alignment.BottomStart,
                 modifier = Modifier
@@ -319,7 +321,7 @@ internal fun DetailHeroSection(
             }
 
             // Metadata Block (Line 1: Year • Genre • Runtime/Episodes • [HD] • ★; Line 2: [16+] Advisories)
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (isShortHero) 3.dp else 5.dp)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -464,14 +466,14 @@ internal fun DetailHeroSection(
                 }
             }
 
-            // Synopsis preview (3 readable lines)
+            // Synopsis preview (2 lines on compact 1080p TV height so entire hero fits without scrolling)
             if (resolvedOverview != null) {
                 Text(
                     text = resolvedOverview,
                     color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 14.5.sp,
-                    lineHeight = 20.5.sp,
-                    maxLines = 3,
+                    fontSize = if (isShortHero) 13.5.sp else 14.5.sp,
+                    lineHeight = if (isShortHero) 18.sp else 20.5.sp,
+                    maxLines = if (isShortHero) 2 else 3,
                     overflow = TextOverflow.Ellipsis
                 )
             } else if (!isDetailLoaded && loadError == null) {
@@ -516,14 +518,14 @@ internal fun DetailHeroSection(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(top = 4.dp)
+                modifier = Modifier.padding(top = if (isShortHero) 2.dp else 4.dp)
             ) {
                 DetailHeroCircleButton(
                     icon = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
                     contentDescription = if (inWatchlist) "Remove from list" else "Add to list",
                     isActive = inWatchlist,
                     ghostResting = true,
-                    size = 38.dp,
+                    size = heroCircleBtnSize,
                     onClick = onToggleWatchlist,
                     modifier = Modifier
                         .focusRequester(addFocusRequester)
@@ -540,7 +542,7 @@ internal fun DetailHeroSection(
                     contentDescription = if (isLiked) "Remove like" else "Like",
                     isActive = isLiked,
                     ghostResting = true,
-                    size = 38.dp,
+                    size = heroCircleBtnSize,
                     onClick = onToggleFavorite,
                     modifier = Modifier
                         .focusRequester(likeFocusRequester)
@@ -557,7 +559,7 @@ internal fun DetailHeroSection(
                     contentDescription = if (isWatched) "Mark as unwatched" else "Mark as watched",
                     isActive = isWatched,
                     ghostResting = true,
-                    size = 38.dp,
+                    size = heroCircleBtnSize,
                     onClick = onToggleWatched,
                     modifier = Modifier
                         .focusRequester(watchedFocusRequester)
@@ -576,7 +578,7 @@ internal fun DetailHeroSection(
                         isActive = false,
                         subtle = true,
                         ghostResting = true,
-                        size = 38.dp,
+                        size = heroCircleBtnSize,
                         onClick = onToggleMute,
                         modifier = Modifier
                             .focusRequester(muteFocusRequester)
@@ -627,12 +629,13 @@ internal fun DetailHeroSection(
 
             // Vertical ghost action menu (only the focused item shows the solid white pill bar)
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isShortHero) 3.dp else 4.dp),
                 modifier = Modifier.padding(top = 2.dp)
             ) {
                 DetailActionButton(
                     text = ctaText,
                     icon = Icons.Default.PlayArrow,
+                    buttonHeight = heroActionBtnHeight,
                     onClick = onPlayClick,
                     modifier = Modifier
                         .width(heroActionWidth)
@@ -649,6 +652,7 @@ internal fun DetailHeroSection(
                     DetailActionButton(
                         text = if (isTV) "Episodes & More" else "Trailers & More",
                         icon = Icons.Default.VideoLibrary,
+                        buttonHeight = heroActionBtnHeight,
                         onClick = onEpisodesOrTrailersClick,
                         modifier = Modifier
                             .width(heroActionWidth)
@@ -665,6 +669,7 @@ internal fun DetailHeroSection(
                 DetailActionButton(
                     text = "More Like This",
                     icon = Icons.Default.GridView,
+                    buttonHeight = heroActionBtnHeight,
                     onClick = onMoreLikeThisClick,
                     modifier = Modifier
                         .width(heroActionWidth)

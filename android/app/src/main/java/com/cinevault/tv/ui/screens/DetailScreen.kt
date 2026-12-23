@@ -766,19 +766,6 @@ fun DetailScreen(
         }
     }
 
-    val isDetailScrolled by remember(detailListState) {
-        derivedStateOf {
-            detailListState.firstVisibleItemIndex > 0 ||
-                detailListState.firstVisibleItemScrollOffset > 0
-        }
-    }
-    BackHandler(enabled = isRouteActive && isDetailScrolled && !hasActiveOverlay) {
-        scope.launch {
-            detailListState.animateScrollToItem(0)
-            withFrameNanos { }
-            runCatching { playFocusRequester.requestFocus() }
-        }
-    }
     BackHandler(enabled = isRouteActive && showEpisodesMoreOverlay) {
         showEpisodesMoreOverlay = false
         scope.launch {
@@ -802,7 +789,7 @@ fun DetailScreen(
         val hPad = 48.dp
         val vPad = 27.dp
         val hasBelowFoldContent = castAndCrewPeople.isNotEmpty() || reviews.isNotEmpty()
-        val heroHeight = if (hasBelowFoldContent) (maxHeight * 0.87f).coerceAtLeast(480.dp) else maxHeight
+        val heroHeight = if (hasBelowFoldContent) (maxHeight * 0.90f).coerceAtMost(maxHeight) else maxHeight
         val heroActionWidth = (maxWidth * 0.30f).coerceIn(228.dp, 340.dp)
         val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
 
