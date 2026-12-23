@@ -76,6 +76,7 @@ import com.cinevault.tv.LocalSharedTransitionScope
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CastMember
+import com.cinevault.tv.model.CrewMember
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.MediaItem
@@ -86,6 +87,7 @@ import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
+import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -108,6 +110,14 @@ internal val detailTrailerKeyCounter = AtomicLong(0L)
 
 private val WHITESPACE_REGEX = Regex("\\s+")
 
+private data class HeroPlayPlan(
+    val label: String,
+    val season: Int?,
+    val episode: Int?,
+    val episodeTitle: String?,
+    val resumeSeconds: Double?
+)
+
 @OptIn(
     ExperimentalComposeUiApi::class,
     ExperimentalLayoutApi::class,
@@ -119,7 +129,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onOpenDetail: (MediaItem) -> Unit,
     onOpenWatch: (WatchTarget) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onOpenPerson: (Int) -> Unit = {},
+    onOpenPerson: (Int) -> Unit = {},
     sharedTrailerPlayerHolder: TrailerPreviewPlayerHolder? = null,
     isRouteActive: Boolean = true
 ) {
@@ -136,6 +146,7 @@ fun DetailScreen(
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
     val addons by store.addons.collectAsState()
     val sourceFilterConfig by app.sourceFilterStore.config.collectAsState()
+    val watchedEpisodes by store.watchedEpisodes.collectAsState()
 
     val localTrailerPlayerHolder = if (sharedTrailerPlayerHolder == null) {
         remember(context.applicationContext) {
@@ -167,6 +178,9 @@ fun DetailScreen(
     var showDetail by remember(uniqueMediaKey) { mutableStateOf<ShowDetail?>(initialTVBundle?.detail) }
     var cast by remember(uniqueMediaKey) {
         mutableStateOf<List<CastMember>>(initialMovieBundle?.cast ?: initialTVBundle?.cast ?: emptyList())
+    }
+    var crew by remember(uniqueMediaKey) {
+        mutableStateOf<List<CrewMember>>(initialMovieBundle?.crew ?: initialTVBundle?.crew ?: emptyList())
     }
     var trailer by remember(uniqueMediaKey) {
         mutableStateOf<VideoItem?>(initialMovieBundle?.trailer ?: initialTVBundle?.trailer)
@@ -202,7 +216,10 @@ fun DetailScreen(
     var isImdbLoading by remember(uniqueMediaKey) { mutableStateOf(true) }
     var activeReview by remember(uniqueMediaKey) { mutableStateOf<TitleReview?>(null) }
 
-    var isCastExpanded by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var sourcePreviewState by remember(uniqueMediaKey) { mutableStateOf(SourcePreviewState.HIDDEN) }
+    var sourcePreviewText by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
+    var prefetchedQualityBadge by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
+    var prefetchedAudioBadge by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
 
     var isLifecycleResumed by remember { mutableStateOf(true) }
     var isLaunchingWatch by remember(uniqueMediaKey) { mutableStateOf(false) }
@@ -250,12 +267,14 @@ fun DetailScreen(
                 val bundle = tmdb.fetchMovieDetail(item.id)
                 movieDetail = bundle.detail
                 cast = bundle.cast
+                crew = bundle.crew
                 trailer = bundle.trailer
                 allVideos = bundle.videos
             } else {
                 val bundle = tmdb.fetchTVDetail(item.id)
                 showDetail = bundle.detail
                 cast = bundle.cast
+                crew = bundle.crew
                 trailer = bundle.trailer
                 allVideos = bundle.videos
                 val firstSeason = activeProgress?.season
@@ -289,14 +308,143 @@ fun DetailScreen(
     // Background source & subtitle preloading so pressing Play starts instantly
     val prefetchImdbId = movieDetail?.resolvedImdbId ?: showDetail?.resolvedImdbId
     var resolvedPrefetchImdbId by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
-    val prefetchSeason = if (isTV) {
-        activeProgress?.season
-            ?: showDetail?.seasons?.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
-            ?: 1
-    } else {
-        null
+    val seasonNumbers = remember(showDetail) {
+        showDetail?.seasons.orEmpty()
+            .map { it.seasonNumber }
+            .filter { it > 0 }
+            .distinct()
+            .sorted()
+            .ifEmpty {
+                (showDetail?.numberOfSeasons ?: 0).takeIf { it > 0 }?.let { (1..it).toList() } ?: emptyList()
+            }
     }
-    val prefetchEpisode = if (isTV) activeProgress?.episode ?: 1 else null
+    val isTitleWatched = currentEntry?.isWatched == true
+    val heroPlayPlan = remember(
+        isTV,
+        item.id,
+        activeProgress,
+        isPartlyWatched,
+        isTitleWatched,
+        selectedSeason,
+        episodes,
+        seasonNumbers,
+        watchedEpisodes
+    ) {
+        if (!isTV) {
+            when {
+                isPartlyWatched && activeProgress != null -> HeroPlayPlan(
+                    label = "Resume",
+                    season = null,
+                    episode = null,
+                    episodeTitle = null,
+                    resumeSeconds = activeProgress.positionSeconds
+                )
+                isTitleWatched || (activeProgress?.progressFraction ?: 0.0) > 0.92 -> HeroPlayPlan(
+                    label = "Play Again",
+                    season = null,
+                    episode = null,
+                    episodeTitle = null,
+                    resumeSeconds = null
+                )
+                else -> HeroPlayPlan(
+                    label = "Play",
+                    season = null,
+                    episode = null,
+                    episodeTitle = null,
+                    resumeSeconds = null
+                )
+            }
+        } else {
+            val progSeason = activeProgress?.season
+            val progEp = activeProgress?.episode
+            when {
+                isPartlyWatched && progSeason != null && progEp != null -> HeroPlayPlan(
+                    label = "Resume S${progSeason}E${progEp}",
+                    season = progSeason,
+                    episode = progEp,
+                    episodeTitle = activeProgress.episodeTitle
+                        ?: episodes.firstOrNull { it.seasonNumber == progSeason && it.episodeNumber == progEp }?.name,
+                    resumeSeconds = activeProgress.positionSeconds
+                )
+                activeProgress != null && activeProgress.progressFraction > 0.92 && progSeason != null && progEp != null -> {
+                    val nextInSeason = episodes.firstOrNull {
+                        it.seasonNumber == progSeason && it.episodeNumber == progEp + 1
+                    }
+                    val nextSeason = seasonNumbers.firstOrNull { it > progSeason }
+                    when {
+                        nextInSeason != null -> HeroPlayPlan(
+                            label = "Play S${progSeason}E${nextInSeason.episodeNumber}",
+                            season = progSeason,
+                            episode = nextInSeason.episodeNumber,
+                            episodeTitle = nextInSeason.name,
+                            resumeSeconds = null
+                        )
+                        nextSeason != null -> HeroPlayPlan(
+                            label = "Play S${nextSeason}E1",
+                            season = nextSeason,
+                            episode = 1,
+                            episodeTitle = null,
+                            resumeSeconds = null
+                        )
+                        else -> HeroPlayPlan(
+                            label = "Play Again",
+                            season = seasonNumbers.firstOrNull() ?: 1,
+                            episode = 1,
+                            episodeTitle = null,
+                            resumeSeconds = null
+                        )
+                    }
+                }
+                episodes.isNotEmpty() && episodes.any {
+                    watchedEpisodes.contains("${item.id}:S${it.seasonNumber}E${it.episodeNumber}")
+                } -> {
+                    val nextUnwatched = episodes.firstOrNull {
+                        !watchedEpisodes.contains("${item.id}:S${it.seasonNumber}E${it.episodeNumber}")
+                    }
+                    if (nextUnwatched != null) {
+                        HeroPlayPlan(
+                            label = "Play S${nextUnwatched.seasonNumber}E${nextUnwatched.episodeNumber}",
+                            season = nextUnwatched.seasonNumber,
+                            episode = nextUnwatched.episodeNumber,
+                            episodeTitle = nextUnwatched.name,
+                            resumeSeconds = null
+                        )
+                    } else {
+                        val nextSeason = seasonNumbers.firstOrNull { it > selectedSeason }
+                        if (nextSeason != null) {
+                            HeroPlayPlan(
+                                label = "Play S${nextSeason}E1",
+                                season = nextSeason,
+                                episode = 1,
+                                episodeTitle = null,
+                                resumeSeconds = null
+                            )
+                        } else {
+                            HeroPlayPlan(
+                                label = "Play Again",
+                                season = seasonNumbers.firstOrNull() ?: 1,
+                                episode = 1,
+                                episodeTitle = null,
+                                resumeSeconds = null
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    val firstEp = episodes.firstOrNull()
+                    HeroPlayPlan(
+                        label = if (selectedSeason > 1) "Play S${selectedSeason}E1" else "Play Episode 1",
+                        season = selectedSeason,
+                        episode = firstEp?.episodeNumber ?: 1,
+                        episodeTitle = firstEp?.name,
+                        resumeSeconds = null
+                    )
+                }
+            }
+        }
+    }
+    val prefetchSeason = if (isTV) heroPlayPlan.season ?: selectedSeason else null
+    val prefetchEpisode = if (isTV) heroPlayPlan.episode ?: 1 else null
     val hasEnabledStreamAddon = remember(addons) {
         addons.any { it.enabled && it.supportsStreams }
     }
@@ -307,29 +455,78 @@ fun DetailScreen(
         isTV,
         prefetchSeason,
         prefetchEpisode,
-        sourceFilterConfig.preloadSourcesOnDetail,
+        sourceFilterConfig,
         hasEnabledStreamAddon,
         addons
     ) {
         if (!isRouteActive || !sourceFilterConfig.preloadSourcesOnDetail || !hasEnabledStreamAddon) {
+            sourcePreviewState = SourcePreviewState.HIDDEN
+            sourcePreviewText = null
+            prefetchedQualityBadge = null
+            prefetchedAudioBadge = null
             return@LaunchedEffect
         }
         if (!isDetailLoaded && prefetchImdbId.isNullOrBlank()) return@LaunchedEffect
+        sourcePreviewState = SourcePreviewState.LOADING
+        sourcePreviewText = "Checking sources…"
         delay(60L)
         val resolvedImdb = prefetchImdbId?.takeIf { it.isNotBlank() }
             ?: runCatching { tmdb.resolveImdbId(item.id, item.resolvedMediaType) }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
-            ?: return@LaunchedEffect
+        if (resolvedImdb == null) {
+            sourcePreviewState = SourcePreviewState.HIDDEN
+            sourcePreviewText = null
+            return@LaunchedEffect
+        }
         resolvedPrefetchImdbId = resolvedImdb
-        AddonService.prefetchStreams(
-            mediaType = item.resolvedMediaType,
-            imdbId = resolvedImdb,
-            season = prefetchSeason,
-            episode = prefetchEpisode,
-            addons = addons,
-            mediaKey = uniqueMediaKey
-        )
+        val fetched = runCatching {
+            AddonService.fetchStreamsCached(
+                mediaType = item.resolvedMediaType,
+                imdbId = resolvedImdb,
+                season = prefetchSeason,
+                episode = prefetchEpisode,
+                addons = addons,
+                mediaKey = uniqueMediaKey
+            )
+        }.getOrNull()
+        if (fetched == null) {
+            sourcePreviewState = SourcePreviewState.HIDDEN
+            sourcePreviewText = null
+            return@LaunchedEffect
+        }
+        val playable = fetched.streams.filter { it.isDirectInAppPlayable }
+        val filtered = SourceFilterEngine.filterAndSort(playable, sourceFilterConfig).matched
+        if (filtered.isEmpty()) {
+            sourcePreviewState = SourcePreviewState.NONE
+            sourcePreviewText = if (playable.isNotEmpty()) "All sources excluded by filters" else "No sources found"
+            prefetchedQualityBadge = null
+            prefetchedAudioBadge = null
+        } else {
+            val bestRes = when {
+                filtered.any {
+                    val text = "${it.resolution.orEmpty()} ${it.title}".uppercase(Locale.US)
+                    text.contains("2160P") || text.contains("4K") || text.contains("UHD")
+                } -> "4K"
+                filtered.any {
+                    val text = "${it.resolution.orEmpty()} ${it.title}".uppercase(Locale.US)
+                    text.contains("1080P")
+                } -> "1080p"
+                filtered.any {
+                    val text = "${it.resolution.orEmpty()} ${it.title}".uppercase(Locale.US)
+                    text.contains("720P")
+                } -> "720p"
+                else -> null
+            }
+            val bestAudio = filtered.firstNotNullOfOrNull { stream ->
+                val meta = "${stream.audioTags.joinToString(" ")} ${stream.title} ${stream.subtitle}".uppercase(Locale.US)
+                detectAudioBadge(meta)
+            }
+            prefetchedQualityBadge = if (bestRes == "4K") "4K" else null
+            prefetchedAudioBadge = bestAudio
+            sourcePreviewState = SourcePreviewState.READY
+            sourcePreviewText = listOfNotNull("Sources ready", bestRes, bestAudio).joinToString(" · ")
+        }
     }
 
     // Lazily load "More Like This" after the page appears
@@ -532,21 +729,52 @@ fun DetailScreen(
     }
     val resolvedRating = (movieDetail?.voteAverage ?: showDetail?.voteAverage ?: item.voteAverage)?.takeIf { it > 0.0 }
     val resolvedVoteCount = (movieDetail?.voteCount ?: showDetail?.voteCount)?.takeIf { it > 0 }
-    val qualityBadge = remember(activeProgress?.streamTitle) {
-        detectQualityBadge(activeProgress?.streamTitle)
+    val qualityBadge = remember(activeProgress?.streamTitle, prefetchedQualityBadge) {
+        if (activeProgress?.streamTitle != null) {
+            detectQualityBadge(activeProgress.streamTitle)
+        } else {
+            prefetchedQualityBadge ?: "HD"
+        }
     }
-    val audioBadge = remember(activeProgress?.streamTitle) {
-        detectAudioBadge(activeProgress?.streamTitle)
+    val audioBadge = remember(activeProgress?.streamTitle, prefetchedAudioBadge) {
+        detectAudioBadge(activeProgress?.streamTitle) ?: prefetchedAudioBadge
     }
-    val seasonNumbers = remember(showDetail) {
-        showDetail?.seasons.orEmpty()
-            .map { it.seasonNumber }
-            .filter { it > 0 }
-            .distinct()
-            .sorted()
-            .ifEmpty {
-                (showDetail?.numberOfSeasons ?: 0).takeIf { it > 0 }?.let { (1..it).toList() } ?: emptyList()
+    val castAndCrewPeople = remember(cast, crew) {
+        buildList {
+            val seenIds = HashSet<Int>()
+            cast.take(14).forEach { member ->
+                if (seenIds.add(member.id)) {
+                    add(
+                        DetailPersonEntry(
+                            id = member.id,
+                            name = member.name,
+                            role = member.character?.takeIf { it.isNotBlank() } ?: "Cast",
+                            photoUrl = member.photoURL,
+                            initials = member.initials
+                        )
+                    )
+                }
             }
+            crew.forEach { member ->
+                if (seenIds.add(member.id)) {
+                    add(
+                        DetailPersonEntry(
+                            id = member.id,
+                            name = member.name,
+                            role = member.job?.takeIf { it.isNotBlank() } ?: "Crew",
+                            photoUrl = member.photoURL,
+                            initials = member.initials
+                        )
+                    )
+                }
+            }
+        }
+    }
+    val keyDirectorLine = remember(crew) {
+        crew.filter {
+            val j = it.job?.trim()?.lowercase(Locale.US)
+            j == "director" || j == "creator" || j == "showrunner"
+        }.take(2).joinToString(", ") { it.name }.takeIf { it.isNotEmpty() }
     }
 
     val playFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
@@ -554,28 +782,28 @@ fun DetailScreen(
     val moreLikeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val addFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val likeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val watchedFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val muteFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val castMoreFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val firstCastFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val firstReviewFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
 
     var isHeroComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isCastMoreComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var isCastComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isReviewsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     val hasMuteButton = trailerSource != null && !hasPlayerError
-    val showCastMoreButton = cast.size > 3
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
     val showEpisodesOrTrailersButton = (isTV && showSeasonsSection) || (!isTV && youtubeVideos.isNotEmpty())
     val hasActiveOverlay = showEpisodesMoreOverlay || showMoreLikeThisOverlay || activeReview != null
 
     val heroOrDefault = if (isHeroComposed) moreLikeFocusRequester else FocusRequester.Default
     val firstBelowHero = when {
-        showCastMoreButton && isCastMoreComposed -> castMoreFocusRequester
+        castAndCrewPeople.isNotEmpty() && isCastComposed -> firstCastFocusRequester
         reviews.isNotEmpty() && isReviewsComposed -> firstReviewFocusRequester
         else -> FocusRequester.Cancel
     }
-    val belowInfo = if (reviews.isNotEmpty() && isReviewsComposed) firstReviewFocusRequester else FocusRequester.Cancel
-    val aboveReviews = if (showCastMoreButton && isCastMoreComposed) castMoreFocusRequester else heroOrDefault
+    val belowCast = if (reviews.isNotEmpty() && isReviewsComposed) firstReviewFocusRequester else FocusRequester.Cancel
+    val aboveReviews = if (castAndCrewPeople.isNotEmpty() && isCastComposed) firstCastFocusRequester else heroOrDefault
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
 
@@ -747,17 +975,6 @@ fun DetailScreen(
                     onDispose { isHeroComposed = false }
                 }
                 val primaryGenre = resolvedGenres.firstOrNull()?.takeIf { it.isNotBlank() }
-                val ctaText = if (isPartlyWatched && activeProgress != null) {
-                    if (isTV && activeProgress.season != null && activeProgress.episode != null) {
-                        "Resume S${activeProgress.season}E${activeProgress.episode}"
-                    } else {
-                        "Resume"
-                    }
-                } else if (isTV) {
-                    if (selectedSeason > 1) "Play S${selectedSeason}E1" else "Play Episode 1"
-                } else {
-                    "Play"
-                }
                 DetailHeroSection(
                     heroHeight = heroHeight,
                     heroActionWidth = heroActionWidth,
@@ -786,12 +1003,16 @@ fun DetailScreen(
                     cast = cast,
                     inWatchlist = currentEntry?.isWatchlist == true,
                     isLiked = currentEntry?.isFavorite == true,
+                    isWatched = isTitleWatched,
                     hasMuteButton = hasMuteButton,
                     isMuted = isMuted,
-                    ctaText = ctaText,
+                    ctaText = heroPlayPlan.label,
+                    sourcePreviewText = sourcePreviewText,
+                    sourcePreviewState = sourcePreviewState,
                     showEpisodesOrTrailersButton = showEpisodesOrTrailersButton,
                     addFocusRequester = addFocusRequester,
                     likeFocusRequester = likeFocusRequester,
+                    watchedFocusRequester = watchedFocusRequester,
                     muteFocusRequester = muteFocusRequester,
                     playFocusRequester = playFocusRequester,
                     episodesMoreFocusRequester = episodesMoreFocusRequester,
@@ -803,29 +1024,15 @@ fun DetailScreen(
                     },
                     onToggleWatchlist = { store.toggleWatchlist(item) },
                     onToggleFavorite = { store.toggleFavorite(item) },
+                    onToggleWatched = { store.toggleWatched(item) },
                     onToggleMute = { layoutStore.setTrailerMuted(!isMuted) },
                     onPlayClick = {
-                        if (isTV) {
-                            val s = activeProgress?.season ?: selectedSeason
-                            val e = activeProgress?.episode
-                                ?: episodes.firstOrNull()?.episodeNumber
-                                ?: 1
-                            val epTitle = activeProgress?.episodeTitle
-                                ?: episodes.firstOrNull { it.episodeNumber == e }?.name
-                            launchWatch(
-                                season = s,
-                                episode = e,
-                                episodeTitle = epTitle,
-                                resumeSeconds = if (isPartlyWatched) activeProgress?.positionSeconds else null
-                            )
-                        } else {
-                            launchWatch(
-                                season = null,
-                                episode = null,
-                                episodeTitle = null,
-                                resumeSeconds = if (isPartlyWatched) activeProgress?.positionSeconds else null
-                            )
-                        }
+                        launchWatch(
+                            season = heroPlayPlan.season,
+                            episode = heroPlayPlan.episode,
+                            episodeTitle = heroPlayPlan.episodeTitle,
+                            resumeSeconds = heroPlayPlan.resumeSeconds
+                        )
                     },
                     onEpisodesOrTrailersClick = {
                         episodesMoreInitialPane = if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS
@@ -864,6 +1071,12 @@ fun DetailScreen(
                                 value = moodTags.joinToString(", ")
                             )
                         }
+                        if (keyDirectorLine != null) {
+                            DetailLabeledLine(
+                                label = if (isTV) "Created by: " else "Director: ",
+                                value = keyDirectorLine
+                            )
+                        }
                         if (contentWarnings.isNotEmpty()) {
                             DetailLabeledLine(
                                 label = "Advisories: ",
@@ -893,54 +1106,6 @@ fun DetailScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                             }
-                        }
-                    }
-
-                    // Expandable cast line (keeps full cast accessible with D-pad)
-                    if (showCastMoreButton) {
-                        val visibleActors = remember(cast, isCastExpanded) {
-                            cast.take(if (isCastExpanded) 12 else 3)
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.Start,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "Cast: ",
-                                color = CineTextSecondary,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                            visibleActors.forEachIndexed { idx, member ->
-                                val needsComma = idx < visibleActors.lastIndex || showCastMoreButton
-                                Text(
-                                    text = if (needsComma) "${member.name}, " else member.name,
-                                    color = CineTextPrimary,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                )
-                            }
-                            DisposableEffect(Unit) {
-                                isCastMoreComposed = true
-                                onDispose { isCastMoreComposed = false }
-                            }
-                            DetailInlineItalicToggle(
-                                text = if (isCastExpanded) "less" else "more",
-                                onClick = { isCastExpanded = !isCastExpanded },
-                                modifier = Modifier
-                                    .align(Alignment.CenterVertically)
-                                    .focusRequester(castMoreFocusRequester)
-                                    .focusProperties {
-                                        up = heroOrDefault
-                                        left = FocusRequester.Cancel
-                                        right = FocusRequester.Cancel
-                                        down = belowInfo
-                                    }
-                            )
                         }
                     }
 
@@ -981,7 +1146,26 @@ fun DetailScreen(
                 }
             }
 
-            // 3. IMDb & TMDB Ratings & Reviews
+            // 3. Cast & Crew Rail
+            if (castAndCrewPeople.isNotEmpty()) {
+                item(key = "cast_crew_rail", contentType = "cast_crew_rail") {
+                    DisposableEffect(Unit) {
+                        isCastComposed = true
+                        onDispose { isCastComposed = false }
+                    }
+                    DetailCastCrewSection(
+                        people = castAndCrewPeople,
+                        firstItemFocusRequester = firstCastFocusRequester,
+                        upRequester = heroOrDefault,
+                        downRequester = belowCast,
+                        hPad = hPad,
+                        onSelectPerson = onOpenPerson,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+            }
+
+            // 4. IMDb & TMDB Ratings & Reviews
             item(key = "ratings_reviews_header", contentType = "ratings_reviews_header") {
                 DetailRatingsSummarySection(
                     imdbSummary = imdbSummary,
@@ -1163,6 +1347,19 @@ fun DetailScreen(
                 activeProgress = activeProgress,
                 videos = youtubeVideos,
                 initialPane = episodesMoreInitialPane,
+                watchedEpisodeKeys = watchedEpisodes,
+                isShowWatched = isTitleWatched,
+                tmdbId = item.id,
+                onMarkSeasonWatched = { seasonNum, watched ->
+                    store.markSeasonWatched(
+                        tmdbId = item.id,
+                        season = seasonNum,
+                        episodeNumbers = episodes
+                            .filter { it.seasonNumber == seasonNum }
+                            .map { it.episodeNumber },
+                        watched = watched
+                    )
+                },
                 onSelectSeason = { seasonNum ->
                     selectedSeason = seasonNum
                     scope.launch {

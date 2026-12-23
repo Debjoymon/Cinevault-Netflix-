@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.ChipType
+import com.cinevault.tv.model.CrewMember
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ExternalIDs
 import com.cinevault.tv.model.Genre
@@ -76,7 +77,8 @@ data class MovieDetailBundle(
     val cast: List<CastMember>,
     val trailer: VideoItem?,
     val recommendations: List<MediaItem>,
-    val videos: List<VideoItem> = emptyList()
+    val videos: List<VideoItem> = emptyList(),
+    val crew: List<CrewMember> = emptyList()
 )
 
 @Immutable
@@ -85,7 +87,8 @@ data class TVDetailBundle(
     val cast: List<CastMember>,
     val trailer: VideoItem?,
     val recommendations: List<MediaItem>,
-    val videos: List<VideoItem> = emptyList()
+    val videos: List<VideoItem> = emptyList(),
+    val crew: List<CrewMember> = emptyList()
 )
 
 @Immutable
@@ -304,7 +307,10 @@ class TMDBService(
     )
 
     @Serializable
-    private data class CreditsBlock(val cast: List<CastMember> = emptyList())
+    private data class CreditsBlock(
+        val cast: List<CastMember> = emptyList(),
+        val crew: List<CrewMember> = emptyList()
+    )
 
     @Serializable
     private data class VideosBlock(val results: List<VideoItem> = emptyList())
@@ -809,7 +815,8 @@ class TMDBService(
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
             recommendations = recommendationsCache.get("movie:$id").orEmpty(),
-            videos = allVideos
+            videos = allVideos,
+            crew = selectKeyCrew(payload.credits?.crew)
         )
         movieDetailCache.put(id, bundle)
         if (detail.formattedRuntime.isNotEmpty()) {
@@ -856,7 +863,8 @@ class TMDBService(
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
             recommendations = recommendationsCache.get("tv:$id").orEmpty(),
-            videos = allVideos
+            videos = allVideos,
+            crew = selectKeyCrew(payload.credits?.crew)
         )
         tvDetailCache.put(id, bundle)
         detail.numberOfSeasons?.takeIf { it > 0 }?.let { count ->
@@ -1433,6 +1441,27 @@ class TMDBService(
         } catch (e: Exception) {
             false to "Network error: ${e.localizedMessage ?: "Connection failed"}"
         }
+    }
+
+    private fun selectKeyCrew(raw: List<CrewMember>?): List<CrewMember> {
+        if (raw.isNullOrEmpty()) return emptyList()
+        return raw.asSequence()
+            .filter { member ->
+                when (member.job?.trim()?.lowercase(Locale.US)) {
+                    "director", "creator", "showrunner", "writer", "screenplay", "executive producer" -> true
+                    else -> false
+                }
+            }
+            .sortedBy { member ->
+                when (member.job?.trim()?.lowercase(Locale.US)) {
+                    "director", "creator", "showrunner" -> 0
+                    "writer", "screenplay" -> 1
+                    else -> 2
+                }
+            }
+            .distinctBy { it.id }
+            .take(6)
+            .toList()
     }
 
     private fun selectBestLogoPath(logos: List<TMDBLogoAsset>?): String? {

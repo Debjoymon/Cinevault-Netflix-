@@ -20,17 +20,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -90,6 +93,13 @@ private val DetailHeroVerticalScrim = Brush.verticalGradient(
     )
 )
 
+internal enum class SourcePreviewState {
+    HIDDEN,
+    LOADING,
+    READY,
+    NONE
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailHeroSection(
@@ -120,12 +130,16 @@ internal fun DetailHeroSection(
     cast: List<CastMember>,
     inWatchlist: Boolean,
     isLiked: Boolean,
+    isWatched: Boolean,
     hasMuteButton: Boolean,
     isMuted: Boolean,
     ctaText: String,
+    sourcePreviewText: String? = null,
+    sourcePreviewState: SourcePreviewState = SourcePreviewState.HIDDEN,
     showEpisodesOrTrailersButton: Boolean,
     addFocusRequester: FocusRequester,
     likeFocusRequester: FocusRequester,
+    watchedFocusRequester: FocusRequester,
     muteFocusRequester: FocusRequester,
     playFocusRequester: FocusRequester,
     episodesMoreFocusRequester: FocusRequester,
@@ -134,6 +148,7 @@ internal fun DetailHeroSection(
     onHeroFocusChanged: (Boolean) -> Unit,
     onToggleWatchlist: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleWatched: () -> Unit,
     onToggleMute: () -> Unit,
     onPlayClick: () -> Unit,
     onEpisodesOrTrailersClick: () -> Unit,
@@ -409,6 +424,41 @@ internal fun DetailHeroSection(
                         }
                     }
                 }
+
+                if (sourcePreviewState != SourcePreviewState.HIDDEN && !sourcePreviewText.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        when (sourcePreviewState) {
+                            SourcePreviewState.READY -> Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF46D369))
+                            )
+                            SourcePreviewState.NONE -> Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF5C518))
+                            )
+                            SourcePreviewState.LOADING, SourcePreviewState.HIDDEN -> Unit
+                        }
+                        Text(
+                            text = sourcePreviewText,
+                            color = when (sourcePreviewState) {
+                                SourcePreviewState.READY -> Color.White.copy(alpha = 0.80f)
+                                SourcePreviewState.NONE -> Color.White.copy(alpha = 0.64f)
+                                else -> Color.White.copy(alpha = 0.46f)
+                            },
+                            fontSize = if (sourcePreviewState == SourcePreviewState.LOADING) 11.5.sp else 12.sp,
+                            fontWeight = if (sourcePreviewState == SourcePreviewState.READY) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             // Synopsis preview (3 readable lines)
@@ -494,6 +544,23 @@ internal fun DetailHeroSection(
                         .focusProperties {
                             up = FocusRequester.Cancel
                             left = addFocusRequester
+                            right = watchedFocusRequester
+                            down = playFocusRequester
+                        }
+                )
+
+                DetailHeroCircleButton(
+                    icon = if (isWatched) Icons.Default.CheckCircle else Icons.Outlined.CheckCircle,
+                    contentDescription = if (isWatched) "Mark as unwatched" else "Mark as watched",
+                    isActive = isWatched,
+                    ghostResting = true,
+                    size = 38.dp,
+                    onClick = onToggleWatched,
+                    modifier = Modifier
+                        .focusRequester(watchedFocusRequester)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = likeFocusRequester
                             right = if (hasMuteButton) muteFocusRequester else FocusRequester.Cancel
                             down = playFocusRequester
                         }
@@ -512,7 +579,7 @@ internal fun DetailHeroSection(
                             .focusRequester(muteFocusRequester)
                             .focusProperties {
                                 up = FocusRequester.Cancel
-                                left = likeFocusRequester
+                                left = watchedFocusRequester
                                 right = FocusRequester.Cancel
                                 down = playFocusRequester
                             }

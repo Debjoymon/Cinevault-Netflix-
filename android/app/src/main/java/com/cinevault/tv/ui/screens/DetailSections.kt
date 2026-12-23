@@ -3,20 +3,26 @@
 package com.cinevault.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -44,11 +51,20 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.ReviewSource
 import com.cinevault.tv.model.TitleReview
@@ -544,4 +560,180 @@ private fun formatReviewDate(rawIso: String?): String? {
         val formatter = SimpleDateFormat("MMM yyyy", Locale.US)
         parser.parse(datePart)?.let(formatter::format)
     }.getOrNull()
+}
+
+internal data class DetailPersonEntry(
+    val id: Int,
+    val name: String,
+    val role: String,
+    val photoUrl: String?,
+    val initials: String
+)
+
+@Composable
+internal fun DetailCastCrewSection(
+    people: List<DetailPersonEntry>,
+    firstItemFocusRequester: FocusRequester,
+    upRequester: FocusRequester,
+    downRequester: FocusRequester,
+    hPad: Dp,
+    onSelectPerson: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = hPad)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.12f))
+        )
+
+        Text(
+            text = "CAST & CREW",
+            color = Color.White.copy(alpha = 0.78f),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.6.sp,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = hPad)
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            itemsIndexed(
+                items = people,
+                key = { _, person -> "person_${person.id}_${person.role}" },
+                contentType = { _, _ -> "detail_person_card" }
+            ) { index, person ->
+                DetailPersonCard(
+                    person = person,
+                    onClick = { onSelectPerson(person.id) },
+                    modifier = Modifier
+                        .then(
+                            if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
+                            else Modifier
+                        )
+                        .focusProperties {
+                            up = upRequester
+                            down = downRequester
+                            if (index == 0) left = FocusRequester.Cancel
+                            if (index == people.lastIndex) right = FocusRequester.Cancel
+                        }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailPersonCard(
+    person: DetailPersonEntry,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var isFocused by remember { mutableStateOf(false) }
+    val imageRequest = remember(person.photoUrl) {
+        person.photoUrl?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(220, 220)
+                .scale(Scale.FILL)
+                .build()
+        }
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.width(112.dp)
+    ) {
+        CineInteractiveSurface(
+            onClick = onClick,
+            shape = CircleShape,
+            containerColor = CineSurface,
+            focusedContainerColor = CineSurface,
+            borderWidth = if (isFocused) 2.5.dp else 1.dp,
+            borderColor = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f),
+            focusedBorderWidth = 2.5.dp,
+            glowColor = Color.Transparent,
+            focusedScale = 1.06f,
+            focusedElevation = 0.dp,
+            restingElevation = 0.dp,
+            isCircle = true,
+            pulseGlow = false,
+            onFocusStateChange = { isFocused = it },
+            modifier = modifier.size(86.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (imageRequest != null) {
+                    val painter = rememberAsyncImagePainter(model = imageRequest)
+                    if (painter.state is AsyncImagePainter.State.Error) {
+                        Text(
+                            text = person.initials,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Image(
+                            painter = painter,
+                            contentDescription = person.name,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else {
+                    Text(
+                        text = person.initials,
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = person.name,
+                color = if (isFocused) Color.White else CineTextPrimary,
+                fontSize = 13.sp,
+                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (person.role.isNotBlank()) {
+                Text(
+                    text = person.role,
+                    color = CineTextSecondary,
+                    fontSize = 11.5.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
 }

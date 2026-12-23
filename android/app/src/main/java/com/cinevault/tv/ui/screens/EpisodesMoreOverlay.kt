@@ -121,6 +121,10 @@ internal fun EpisodesMoreOverlay(
     activeProgress: PlaybackProgressItem?,
     videos: List<VideoItem>,
     initialPane: EpisodesMorePane,
+    watchedEpisodeKeys: Set<String> = emptySet(),
+    isShowWatched: Boolean = false,
+    tmdbId: Int = 0,
+    onMarkSeasonWatched: (Int, Boolean) -> Unit = { _, _ -> },
     onSelectSeason: (Int) -> Unit,
     onPlayEpisode: (EpisodeItem, Double) -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
@@ -361,6 +365,12 @@ internal fun EpisodesMoreOverlay(
                 }
 
                 // Season / Trailers & More selector rail
+                val showSeasonWatchedAction = isTV && episodes.isNotEmpty()
+                val allSeasonEpisodesWatched = showSeasonWatchedAction && (
+                    isShowWatched || episodes.all {
+                        watchedEpisodeKeys.contains("$tmdbId:S${it.seasonNumber}E${it.episodeNumber}")
+                    }
+                )
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(top = 34.dp, bottom = 16.dp),
@@ -390,7 +400,7 @@ internal fun EpisodesMoreOverlay(
                                 FocusRequester.Cancel
                             }
                             val isFirstRailItem = seasonIndex == 0
-                            val isLastRailItem = seasonIndex == seasonNumbers.lastIndex && videos.isEmpty()
+                            val isLastRailItem = seasonIndex == seasonNumbers.lastIndex && videos.isEmpty() && !showSeasonWatchedAction
 
                             OverlayRailRow(
                                 label = label,
@@ -419,6 +429,7 @@ internal fun EpisodesMoreOverlay(
                             val isSelected = activePane == EpisodesMorePane.TRAILERS
                             val countText = "${videos.size} video${if (videos.size == 1) "" else "s"}"
                             val isOnlyRailItem = !isTV || seasonNumbers.isEmpty()
+                            val isLastRailItem = !showSeasonWatchedAction
                             OverlayRailRow(
                                 label = "Trailers & More",
                                 countText = countText,
@@ -428,7 +439,7 @@ internal fun EpisodesMoreOverlay(
                                     .focusRequester(trailersRailFocusRequester)
                                     .focusProperties {
                                         if (isOnlyRailItem) up = FocusRequester.Cancel
-                                        down = FocusRequester.Cancel
+                                        if (isLastRailItem) down = FocusRequester.Cancel
                                         left = FocusRequester.Cancel
                                         right = if (activePane == EpisodesMorePane.TRAILERS) {
                                             firstTrailerFocusRequester
@@ -438,6 +449,32 @@ internal fun EpisodesMoreOverlay(
                                             FocusRequester.Cancel
                                         }
                                     }
+                            )
+                        }
+                    }
+
+                    if (showSeasonWatchedAction) {
+                        item(key = "rail_mark_season_watched") {
+                            OverlayRailRow(
+                                label = if (allSeasonEpisodesWatched) {
+                                    "Season $selectedSeason Watched"
+                                } else {
+                                    "Mark Season $selectedSeason Watched"
+                                },
+                                countText = if (allSeasonEpisodesWatched) "✓" else "",
+                                isSelected = allSeasonEpisodesWatched,
+                                onClick = { onMarkSeasonWatched(selectedSeason, !allSeasonEpisodesWatched) },
+                                modifier = Modifier.focusProperties {
+                                    down = FocusRequester.Cancel
+                                    left = FocusRequester.Cancel
+                                    right = if (activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty()) {
+                                        firstEpisodeFocusRequester
+                                    } else if (videos.isNotEmpty()) {
+                                        firstTrailerFocusRequester
+                                    } else {
+                                        FocusRequester.Cancel
+                                    }
+                                }
                             )
                         }
                     }
@@ -525,6 +562,7 @@ internal fun EpisodesMoreOverlay(
                                     description = ep.overview?.trim().orEmpty(),
                                     durationText = ep.formattedRuntime.takeIf { it.isNotBlank() }?.let { "($it)" },
                                     progressFraction = epProgress,
+                                    isWatched = isShowWatched || watchedEpisodeKeys.contains("$tmdbId:S${ep.seasonNumber}E${ep.episodeNumber}"),
                                     thumbWidth = thumbWidth,
                                     onClick = { onPlayEpisode(ep, epProgress) },
                                     modifier = Modifier
@@ -691,6 +729,7 @@ private fun OverlayEpisodeRow(
     progressFraction: Double,
     thumbWidth: Dp,
     onClick: () -> Unit,
+    isWatched: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -786,7 +825,7 @@ private fun OverlayEpisodeRow(
                 )
             }
 
-            if (progressFraction > 0.92) {
+            if (isWatched || progressFraction > 0.92) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -825,7 +864,7 @@ private fun OverlayEpisodeRow(
                     .padding(start = 12.dp, bottom = 10.dp)
             )
 
-            if (progressFraction in 0.02..0.92) {
+            if (!isWatched && progressFraction in 0.02..0.92) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

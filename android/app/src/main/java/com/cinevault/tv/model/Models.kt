@@ -278,6 +278,28 @@ data class CastMember(
 
 @Immutable
 @Serializable
+data class CrewMember(
+    val id: Int,
+    val name: String,
+    val job: String? = null,
+    val department: String? = null,
+    @SerialName("profile_path") val profilePath: String? = null
+) {
+    val photoURL: String?
+        get() = profilePath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w185$it" }
+
+    val initials: String
+        get() {
+            val parts = name.trim().split(Regex("[\\s-]+")).filter { it.isNotEmpty() }
+            if (parts.size >= 2) {
+                return "${parts.first().first()}${parts.last().first()}".uppercase(Locale.US)
+            }
+            return parts.firstOrNull()?.take(2)?.uppercase(Locale.US) ?: "?"
+        }
+}
+
+@Immutable
+@Serializable
 data class EpisodeItem(
     val id: Int,
     @SerialName("episode_number") val episodeNumber: Int,

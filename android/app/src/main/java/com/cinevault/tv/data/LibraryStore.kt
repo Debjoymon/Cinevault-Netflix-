@@ -66,6 +66,7 @@ class LibraryStore(
     private var searchesDirty = false
     private var addonsDirty = false
     private var dismissedDirty = false
+    private var watchedEpisodesDirty = false
 
     private val entriesKey = "cinevault.tv.library.entries.v1"
     private val recentKey = "cinevault.tv.library.recent.v1"
@@ -73,6 +74,7 @@ class LibraryStore(
     private val searchesKey = "cinevault.tv.searches.v1"
     private val addonsKey = "cinevault.tv.addons.v1"
     private val dismissedKey = "cinevault.tv.dismissed.v1"
+    private val watchedEpisodesKey = "cinevault.tv.library.watchedEpisodes.v1"
 
     private val _entries = MutableStateFlow<Map<String, LibraryEntry>>(emptyMap())
     val entries: StateFlow<Map<String, LibraryEntry>> = _entries.asStateFlow()
@@ -92,6 +94,9 @@ class LibraryStore(
     private val _dismissedIds = MutableStateFlow<Set<String>>(emptySet())
     val dismissedIds: StateFlow<Set<String>> = _dismissedIds.asStateFlow()
 
+    private val _watchedEpisodes = MutableStateFlow<Set<String>>(emptySet())
+    val watchedEpisodes: StateFlow<Set<String>> = _watchedEpisodes.asStateFlow()
+
     private val _isHydrated = MutableStateFlow(false)
     val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
 
@@ -103,6 +108,7 @@ class LibraryStore(
             val loadedSearches = loadSearches()
             val loadedAddons = loadAddons()
             val loadedDismissed = loadDismissed()
+            val loadedWatchedEpisodes = loadWatchedEpisodes()
             synchronized(stateLock) {
                 if (!entriesDirty) _entries.value = loadedEntries
                 if (!recentDirty) _recentHistory.value = loadedRecent
@@ -110,6 +116,7 @@ class LibraryStore(
                 if (!searchesDirty) _recentSearches.value = loadedSearches
                 if (!addonsDirty) _addons.value = loadedAddons
                 if (!dismissedDirty) _dismissedIds.value = loadedDismissed
+                if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
                 _isHydrated.value = true
             }
         }
@@ -137,6 +144,10 @@ class LibraryStore(
 
     private fun loadDismissed(): Set<String> = runCatching {
         prefs.getString(dismissedKey, null)?.let { json.decodeFromString<Set<String>>(it) }
+    }.getOrNull() ?: emptySet()
+
+    private fun loadWatchedEpisodes(): Set<String> = runCatching {
+        prefs.getString(watchedEpisodesKey, null)?.let { json.decodeFromString<Set<String>>(it) }
     }.getOrNull() ?: emptySet()
 
     private fun persistEntries(map: Map<String, LibraryEntry>) {
@@ -173,6 +184,35 @@ class LibraryStore(
         synchronized(stateLock) { dismissedDirty = true }
         val snapshot = ids.toSet()
         ioScope.launch { prefs.edit().putString(dismissedKey, json.encodeToString(snapshot)).apply() }
+    }
+
+    private fun persistWatchedEpisodes(keys: Set<String>) {
+        synchronized(stateLock) { watchedEpisodesDirty = true }
+        val snapshot = keys.toSet()
+        ioScope.launch { prefs.edit().putString(watchedEpisodesKey, json.encodeToString(snapshot)).apply() }
+    }
+
+    fun episodeWatchKey(tmdbId: Int, season: Int, episode: Int): String = "$tmdbId:S${season}E${episode}"
+
+    fun isEpisodeWatched(tmdbId: Int, season: Int, episode: Int): Boolean =
+        _watchedEpisodes.value.contains(episodeWatchKey(tmdbId, season, episode))
+
+    fun toggleEpisodeWatched(tmdbId: Int, season: Int, episode: Int) {
+        val key = episodeWatchKey(tmdbId, season, episode)
+        val current = _watchedEpisodes.value
+        val next = if (current.contains(key)) current - key else current + key
+        _watchedEpisodes.value = next
+        persistWatchedEpisodes(next)
+    }
+
+    fun markSeasonWatched(tmdbId: Int, season: Int, episodeNumbers: List<Int>, watched: Boolean) {
+        if (episodeNumbers.isEmpty()) return
+        val seasonKeys = episodeNumbers.mapTo(mutableSetOf()) { episodeWatchKey(tmdbId, season, it) }
+        val current = _watchedEpisodes.value
+        val next = if (watched) current + seasonKeys else current - seasonKeys
+        if (next == current) return
+        _watchedEpisodes.value = next
+        persistWatchedEpisodes(next)
     }
 
     fun dismissItem(item: MediaItem) {
