@@ -635,7 +635,6 @@ fun DetailScreen(
     val isVideoReady by playerHolder.isVideoReady.collectAsState()
     val hasPlayerError by playerHolder.hasError.collectAsState()
 
-    val isLowRam = remember(context) { TrailerRepository.isLowRamDevice(context) }
     val canAutoplayTrailer = remember(
         isRouteActive,
         isLifecycleResumed,
@@ -643,17 +642,14 @@ fun DetailScreen(
         isLaunchingWatch,
         autoplayPreviews,
         manualTrailerVideo,
-        networkConnected,
-        isLowRam
+        networkConnected
     ) {
         isRouteActive &&
             isLifecycleResumed &&
             isDetailLoaded &&
             !isLaunchingWatch &&
             (autoplayPreviews || manualTrailerVideo != null) &&
-            networkConnected &&
-            !isLowRam &&
-            (!app.networkMonitor.isMeteredOrDataSaver() || manualTrailerVideo != null)
+            networkConnected
     }
 
     val resolvedTitle = movieDetail?.title ?: showDetail?.name ?: item.displayTitle
@@ -766,6 +762,9 @@ fun DetailScreen(
         }
     }
 
+    BackHandler(enabled = isRouteActive && !hasActiveOverlay) {
+        onBack()
+    }
     BackHandler(enabled = isRouteActive && showEpisodesMoreOverlay) {
         showEpisodesMoreOverlay = false
         scope.launch {
