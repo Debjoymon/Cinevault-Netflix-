@@ -2,9 +2,11 @@
 
 package com.cinevault.tv.ui.screens
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -130,6 +132,9 @@ private val HomeAmbientVerticalScrim = Brush.verticalGradient(
     )
 )
 
+private const val HERO_MAX_ROTATION_ITEMS = 6
+private const val HERO_AUTO_ROTATE_MS = 7000L
+
 @Composable
 internal fun TVShowcaseHomeContent(
     category: HomeCategory,
@@ -184,7 +189,15 @@ internal fun TVShowcaseHomeContent(
     val heroSourceRow = remember(rows) {
         rows.firstOrNull { !it.isContinueWatching && it.items.isNotEmpty() } ?: rows.firstOrNull { it.items.isNotEmpty() }
     }
-    val heroItem = heroSourceRow?.items?.firstOrNull()
+    val heroItems = remember(heroSourceRow) {
+        heroSourceRow?.items
+            ?.distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
+            ?.take(HERO_MAX_ROTATION_ITEMS)
+            .orEmpty()
+    }
+    var heroIndex by remember { mutableIntStateOf(0) }
+    val safeHeroIndex = if (heroItems.isEmpty()) 0 else heroIndex.coerceIn(0, heroItems.lastIndex)
+    val heroItem = heroItems.getOrNull(safeHeroIndex)
     val heroCardKey = if (heroSourceRow != null && heroItem != null) {
         showcaseCardKeyFor(heroSourceRow.id, heroItem)
     } else {
@@ -193,6 +206,9 @@ internal fun TVShowcaseHomeContent(
     var isHeroActive by remember {
         mutableStateOf(initialRestore == null && heroItem != null)
     }
+    // Pause auto-rotation whenever the user explicitly focuses/interacts with the hero buttons,
+    // scrolls down to rows, or leaves the Home screen.
+    var heroButtonsExplicitlyFocused by remember { mutableStateOf(false) }
     var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Play, 1 = More Info
     val heroExpandAnim = remember { Animatable(if (isHeroActive) 1f else 0f) }
 
@@ -202,6 +218,34 @@ internal fun TVShowcaseHomeContent(
         val target = if (isHeroActive && heroItem != null) 1f else 0f
         if (abs(heroExpandAnim.value - target) > 0.001f) {
             heroExpandAnim.animateTo(target, animationSpec = SHOWCASE_SPRING)
+        }
+    }
+
+    val shouldAutoRotateHero = isRouteActive &&
+        isHeroActive &&
+        !heroButtonsExplicitlyFocused &&
+        heroItems.size > 1
+    LaunchedEffect(shouldAutoRotateHero, heroItems.size, category) {
+        if (!shouldAutoRotateHero) return@LaunchedEffect
+        while (true) {
+            delay(HERO_AUTO_ROTATE_MS)
+            heroIndex = (heroIndex + 1) % heroItems.size
+        }
+    }
+
+    LaunchedEffect(safeHeroIndex, heroItems) {
+        if (heroItems.size <= 1) return@LaunchedEffect
+        val nextItem = heroItems[(safeHeroIndex + 1) % heroItems.size]
+        val nextUrl = nextItem.backdropURL?.replace("/t/p/w780/", "/t/p/w1280/") ?: nextItem.posterURL
+        if (!nextUrl.isNullOrBlank()) {
+            val req = ImageRequest.Builder(context)
+                .data(nextUrl)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(1280, 720)
+                .scale(Scale.FILL)
+                .build()
+            context.imageLoader.enqueue(req)
         }
     }
 
@@ -276,6 +320,8 @@ internal fun TVShowcaseHomeContent(
             if (lastCategory != category) {
                 onStopHomePreviews()
                 lastCategory = category
+                heroIndex = 0
+                heroButtonsExplicitlyFocused = false
                 isHeroActive = heroItem != null
                 heroButtonIndex = 0
                 heroExpandAnim.snapTo(if (isHeroActive) 1f else 0f)
@@ -301,6 +347,7 @@ internal fun TVShowcaseHomeContent(
     LaunchedEffect(focusContentTrigger, isCategorySynced, rows.isNotEmpty(), isStageAttached) {
         if (focusContentTrigger > handledFocusTrigger && isCategorySynced && rows.isNotEmpty() && isStageAttached) {
             handledFocusTrigger = focusContentTrigger
+            if (isHeroActive) heroButtonsExplicitlyFocused = true
             withFrameNanos { }
             runCatching { stageFocusRequester.requestFocus() }
         }
@@ -473,6 +520,7 @@ internal fun TVShowcaseHomeContent(
                 .onFocusChanged { state ->
                     isContentFocused = state.hasFocus
                     if (!state.hasFocus) {
+                        heroButtonsExplicitlyFocused = false
                         selectPressed = false
                         longPressJob?.cancel()
                     }
@@ -502,10 +550,12 @@ internal fun TVShowcaseHomeContent(
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionLeft -> {
+                                        heroButtonsExplicitlyFocused = true
                                         heroButtonIndex = 0
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionRight -> {
+                                        heroButtonsExplicitlyFocused = true
                                         heroButtonIndex = 1
                                         return@onPreviewKeyEvent true
                                     }
@@ -513,6 +563,7 @@ internal fun TVShowcaseHomeContent(
                                         return@onPreviewKeyEvent latestOnMoveToTopNav()
                                     }
                                     event.key == Key.DirectionDown -> {
+                                        heroButtonsExplicitlyFocused = false
                                         isHeroActive = false
                                         return@onPreviewKeyEvent true
                                     }
@@ -586,6 +637,7 @@ internal fun TVShowcaseHomeContent(
                                 if (rIdx == 0) {
                                     if (latestHeroItem != null) {
                                         isHeroActive = true
+                                        heroButtonsExplicitlyFocused = true
                                         true
                                     } else {
                                         latestOnMoveToTopNav()
@@ -725,6 +777,8 @@ internal fun TVShowcaseHomeContent(
             if (heroItem != null && heroExpandAnim.value > 0.01f) {
                 SpotlightHeroBanner(
                     item = heroItem,
+                    heroIndex = safeHeroIndex,
+                    heroCount = heroItems.size,
                     progressItem = progressByKey["${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"],
                     trailerRepository = trailerRepository,
                     focusedButtonIndex = heroButtonIndex,
@@ -732,6 +786,7 @@ internal fun TVShowcaseHomeContent(
                     onClickPlay = {
                         runCatching { stageFocusRequester.requestFocus() }
                         isHeroActive = true
+                        heroButtonsExplicitlyFocused = true
                         heroButtonIndex = 0
                         onStopHomePreviews()
                         val key = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
@@ -740,6 +795,7 @@ internal fun TVShowcaseHomeContent(
                     onClickMoreInfo = {
                         runCatching { stageFocusRequester.requestFocus() }
                         isHeroActive = true
+                        heroButtonsExplicitlyFocused = true
                         heroButtonIndex = 1
                         latestOnOpenDetail(heroItem, heroCardKey)
                     },
@@ -777,6 +833,8 @@ internal fun TVShowcaseHomeContent(
 @Composable
 private fun SpotlightHeroBanner(
     item: MediaItem,
+    heroIndex: Int,
+    heroCount: Int,
     progressItem: PlaybackProgressItem?,
     trailerRepository: TrailerRepository,
     focusedButtonIndex: Int,
@@ -786,52 +844,15 @@ private fun SpotlightHeroBanner(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val itemKey = "${item.resolvedMediaType.rawValue}:${item.id}"
-    var meta by remember(itemKey) { mutableStateOf(trailerRepository.quickFallbackMetadata(item)) }
-    var chips by remember(itemKey) { mutableStateOf<List<CardChip>>(emptyList()) }
+    val heroShape = RoundedCornerShape(14.dp)
+    val hasResume = progressItem != null && progressItem.progressFraction in 0.02..0.92
+    val activeItemKey = "${item.resolvedMediaType.rawValue}:${item.id}"
+    var chips by remember(activeItemKey) { mutableStateOf<List<CardChip>>(emptyList()) }
 
-    LaunchedEffect(itemKey) {
-        meta = trailerRepository.quickFallbackMetadata(item)
-        val resolved = trailerRepository.resolvePreviewMetadata(item, allowNetwork = true)
-        meta = resolved
-    }
-    LaunchedEffect(itemKey) {
+    LaunchedEffect(activeItemKey) {
         val loaded = trailerRepository.loadCardChips(item)
         chips = loaded.take(1)
     }
-
-    val backdropUrl = (item.backdropURL ?: meta.backdropUrl)?.replace("/t/p/w780/", "/t/p/w1280/") ?: item.posterURL
-    val backdropRequest = remember(backdropUrl) {
-        backdropUrl?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .crossfade(false)
-                .allowRgb565(false)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(1280, 720)
-                .scale(Scale.FILL)
-                .build()
-        }
-    }
-    val logoRequest = remember(meta.logoUrl) {
-        meta.logoUrl?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .crossfade(false)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(640, 200)
-                .build()
-        }
-    }
-
-    val heroShape = RoundedCornerShape(14.dp)
-    val primaryGenre = meta.genres.firstOrNull()?.takeIf { it.isNotBlank() }
-    val runtimeOrSeasons = meta.runtimeOrSeasons?.takeIf { it.isNotBlank() }
-    val cert = meta.certification?.takeIf { it.isNotBlank() }
-    val synopsis = (meta.overview ?: item.overview).orEmpty().trim()
-    val hasResume = progressItem != null && progressItem.progressFraction in 0.02..0.92
 
     Box(
         modifier = modifier
@@ -839,152 +860,203 @@ private fun SpotlightHeroBanner(
             .background(CineCard)
             .border(1.dp, Color.White.copy(alpha = 0.10f), heroShape)
     ) {
-        if (backdropRequest != null) {
-            val painter = rememberAsyncImagePainter(model = backdropRequest)
-            if (painter.state is AsyncImagePainter.State.Error) {
-                PosterFallbackBox(title = item.displayTitle)
-            } else {
-                Image(
-                    painter = painter,
-                    contentDescription = item.displayTitle,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
+        Crossfade(
+            targetState = item,
+            animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+            label = "heroBackdropCrossfade",
+            modifier = Modifier.fillMaxSize()
+        ) { currentItem ->
+            val currentKey = "${currentItem.resolvedMediaType.rawValue}:${currentItem.id}"
+            var meta by remember(currentKey) { mutableStateOf(trailerRepository.quickFallbackMetadata(currentItem)) }
+
+            LaunchedEffect(currentKey) {
+                meta = trailerRepository.quickFallbackMetadata(currentItem)
+                meta = trailerRepository.resolvePreviewMetadata(currentItem, allowNetwork = true)
             }
-        } else {
-            PosterFallbackBox(title = item.displayTitle)
+
+            val backdropUrl = (currentItem.backdropURL ?: meta.backdropUrl)?.replace("/t/p/w780/", "/t/p/w1280/") ?: currentItem.posterURL
+            val backdropRequest = remember(backdropUrl) {
+                backdropUrl?.let { url ->
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(false)
+                        .allowRgb565(false)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .size(1280, 720)
+                        .scale(Scale.FILL)
+                        .build()
+                }
+            }
+            val logoRequest = remember(meta.logoUrl) {
+                meta.logoUrl?.let { url ->
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(false)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .size(640, 200)
+                        .build()
+                }
+            }
+
+            val primaryGenre = meta.genres.firstOrNull()?.takeIf { it.isNotBlank() }
+            val runtimeOrSeasons = meta.runtimeOrSeasons?.takeIf { it.isNotBlank() }
+            val cert = meta.certification?.takeIf { it.isNotBlank() }
+            val synopsis = (meta.overview ?: currentItem.overview).orEmpty().trim()
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (backdropRequest != null) {
+                    val painter = rememberAsyncImagePainter(model = backdropRequest)
+                    if (painter.state is AsyncImagePainter.State.Error) {
+                        PosterFallbackBox(title = currentItem.displayTitle)
+                    } else {
+                        Image(
+                            painter = painter,
+                            contentDescription = currentItem.displayTitle,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else {
+                    PosterFallbackBox(title = currentItem.displayTitle)
+                }
+
+                // Rich left-to-right scrim for crisp logo & synopsis readability.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black.copy(alpha = 0.90f),
+                                    0.38f to Color.Black.copy(alpha = 0.62f),
+                                    0.68f to Color.Black.copy(alpha = 0.16f),
+                                    1.0f to Color.Transparent
+                                )
+                            )
+                        )
+                )
+                // Subtle bottom scrim.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.55f to Color.Transparent,
+                                    1.0f to Color.Black.copy(alpha = 0.78f)
+                                )
+                            )
+                        )
+                )
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.54f)
+                        .padding(start = 32.dp, bottom = 80.dp, end = 16.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.BottomStart,
+                        modifier = Modifier
+                            .fillMaxWidth(0.85f)
+                            .heightIn(max = 88.dp)
+                    ) {
+                        val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
+                        if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
+                            Image(
+                                painter = logoPainter,
+                                contentDescription = currentItem.displayTitle,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.BottomStart,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 86.dp)
+                            )
+                        } else {
+                            Text(
+                                text = currentItem.displayTitle,
+                                color = Color.White,
+                                fontSize = 34.sp,
+                                lineHeight = 38.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-0.5).sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (primaryGenre != null) {
+                            Text(primaryGenre, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        if (currentItem.year.isNotEmpty()) {
+                            if (primaryGenre != null) Text("•", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(currentItem.year, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
+                        if (runtimeOrSeasons != null) {
+                            if (primaryGenre != null || currentItem.year.isNotEmpty()) Text("•", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(runtimeOrSeasons, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
+                        if (cert != null) {
+                            Text(
+                                text = cert,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+
+                    if (synopsis.isNotEmpty()) {
+                        Text(
+                            text = synopsis,
+                            color = Color.White.copy(alpha = 0.90f),
+                            fontSize = 14.5.sp,
+                            lineHeight = 20.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
 
-        // Rich left-to-right scrim for crisp logo & synopsis readability.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.90f),
-                            0.38f to Color.Black.copy(alpha = 0.62f),
-                            0.68f to Color.Black.copy(alpha = 0.16f),
-                            1.0f to Color.Transparent
-                        )
-                    )
-                )
-        )
-        // Subtle bottom scrim.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.55f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.78f)
-                        )
-                    )
-                )
-        )
-
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        // Keep action buttons steady outside the crossfade so D-pad focus never flickers.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.54f)
-                .padding(start = 32.dp, bottom = 26.dp, end = 16.dp)
+                .padding(start = 32.dp, bottom = 26.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.BottomStart,
-                modifier = Modifier
-                    .fillMaxWidth(0.85f)
-                    .heightIn(max = 88.dp)
-            ) {
-                val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
-                if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
-                    Image(
-                        painter = logoPainter,
-                        contentDescription = item.displayTitle,
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.BottomStart,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 86.dp)
-                    )
-                } else {
-                    Text(
-                        text = item.displayTitle,
-                        color = Color.White,
-                        fontSize = 34.sp,
-                        lineHeight = 38.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-0.5).sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (primaryGenre != null) {
-                    Text(primaryGenre, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-                if (item.year.isNotEmpty()) {
-                    if (primaryGenre != null) Text("•", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(item.year, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                }
-                if (runtimeOrSeasons != null) {
-                    if (primaryGenre != null || item.year.isNotEmpty()) Text("•", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(runtimeOrSeasons, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                }
-                if (cert != null) {
-                    Text(
-                        text = cert,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
-                }
-            }
-
-            if (synopsis.isNotEmpty()) {
-                Text(
-                    text = synopsis,
-                    color = Color.White.copy(alpha = 0.90f),
-                    fontSize = 14.5.sp,
-                    lineHeight = 20.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(top = 4.dp)
-            ) {
-                HeroPillButton(
-                    text = if (hasResume) "Resume" else "Play",
-                    icon = Icons.Default.PlayArrow,
-                    isPrimary = true,
-                    isFocused = isHeroFocused && focusedButtonIndex == 0,
-                    onClick = onClickPlay
-                )
-                HeroPillButton(
-                    text = "More Info",
-                    icon = Icons.Default.Info,
-                    isPrimary = false,
-                    isFocused = isHeroFocused && focusedButtonIndex == 1,
-                    onClick = onClickMoreInfo
-                )
-            }
+            HeroPillButton(
+                text = if (hasResume) "Resume" else "Play",
+                icon = Icons.Default.PlayArrow,
+                isPrimary = true,
+                isFocused = isHeroFocused && focusedButtonIndex == 0,
+                onClick = onClickPlay
+            )
+            HeroPillButton(
+                text = "More Info",
+                icon = Icons.Default.Info,
+                isPrimary = false,
+                isFocused = isHeroFocused && focusedButtonIndex == 1,
+                onClick = onClickMoreInfo
+            )
         }
 
         if (chips.isNotEmpty()) {
@@ -993,9 +1065,35 @@ private fun SpotlightHeroBanner(
                 maxWidth = 340.dp,
                 spacing = 8.dp,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 24.dp, bottom = 26.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(end = 24.dp, top = 22.dp)
             )
+        }
+
+        if (heroCount > 1) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 28.dp, bottom = 30.dp)
+            ) {
+                for (i in 0 until heroCount) {
+                    val isSelected = i == heroIndex
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (isSelected) 18.dp else 6.dp,
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        label = "heroDotWidth"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(dotWidth)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isSelected) Color.White else Color.White.copy(alpha = 0.35f))
+                    )
+                }
+            }
         }
     }
 }

@@ -991,15 +991,13 @@ class CineVaultExoEngine(
     }
 
     private fun updateSkipIntroVisibility() {
-        val dur = _durationSeconds.value
         val cur = _currentTimeSeconds.value
-        val introWindow = resolvedIntroWindow(dur)
         val recapWindow = resolvedRecapWindow()
-        val inIntro = !introDismissed && introWindow != null && cur in introWindow
+        val inIntro = false // Skip Intro disabled for now
         val inRecap = !recapDismissed && recapWindow != null && cur in recapWindow
         val wasAnyEligible = _shouldShowSkipIntro.value || _shouldShowSkipRecap.value
         val isAnyEligible = inIntro || inRecap
-        _shouldShowSkipIntro.value = inIntro
+        _shouldShowSkipIntro.value = false
         _shouldShowSkipRecap.value = inRecap
         if (isAnyEligible && !wasAnyEligible) {
             _skipPromptsVisible.value = true

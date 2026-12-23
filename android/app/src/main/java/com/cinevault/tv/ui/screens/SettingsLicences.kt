@@ -4,16 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,15 +29,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
@@ -102,42 +100,49 @@ internal val OPEN_SOURCE_LICENCES = listOf(
 
 @Composable
 internal fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
+    BackHandler(onBack = onDismiss)
     val closeFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
+        withFrameNanos { }
         runCatching { closeFocus.requestFocus() }
     }
-    BackHandler { onDismiss() }
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.80f))
-            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-            .padding(24.dp)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
-                .widthIn(min = 320.dp, max = 760.dp)
-                .fillMaxHeight(0.86f)
-                .clip(RoundedCornerShape(18.dp))
+                .widthIn(min = 340.dp, max = 760.dp)
+                .fillMaxHeight(0.84f)
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(CineObsidian)
-                .border(1.dp, CineBorder, RoundedCornerShape(18.dp))
-                .pointerInput(Unit) { detectTapGestures { } }
-                .padding(24.dp)
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .padding(22.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Open source licences",
-                    color = CineTextPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f).padding(end = 16.dp)
+                ) {
+                    Text(
+                        text = "Open source licences",
+                        color = CineTextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Attribution and licence notices for bundled third-party components.",
+                        color = CineTextSecondary,
+                        fontSize = 12.5.sp
+                    )
+                }
                 CineTVButton(
                     text = "Close",
                     isPrimary = true,
@@ -155,37 +160,42 @@ internal fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
                 items(OPEN_SOURCE_LICENCES, key = { it.name }, contentType = { "licence_item" }) { entry ->
                     var focused by remember { mutableStateOf(false) }
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(CineCard)
+                            .background(if (focused) CineSurface else CineCard)
                             .border(
-                                width = if (focused) 1.5.dp else 1.dp,
+                                width = if (focused) 2.dp else 1.dp,
                                 color = if (focused) Color.White else CineBorder,
                                 shape = RoundedCornerShape(12.dp)
                             )
-                            .onFocusChanged { focused = it.isFocused }
+                            .onFocusChanged { focused = it.hasFocus }
                             .focusable()
-                            .padding(14.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
-                        Text(
-                            text = entry.name,
-                            color = CineTextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = entry.licence,
-                            color = CineAccentRed,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = entry.name,
+                                color = CineTextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            )
+                            SettingsStatusChip(
+                                label = entry.licence,
+                                tone = SettingsStatusTone.NEUTRAL
+                            )
+                        }
                         Text(
                             text = entry.notice,
                             color = CineTextSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp
                         )
                     }
                 }
@@ -193,3 +203,4 @@ internal fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
         }
     }
 }
+

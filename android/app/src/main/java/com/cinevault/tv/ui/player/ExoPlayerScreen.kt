@@ -451,7 +451,6 @@ fun ExoPlayerScreen(
     val skipFlash by engine.skipFlashDirection.collectAsState()
     val skipFlashSeconds by engine.skipFlashSeconds.collectAsState()
     val statusBanner by engine.statusBannerText.collectAsState()
-    val shouldShowSkipIntro by engine.shouldShowSkipIntro.collectAsState()
     val shouldShowSkipRecap by engine.shouldShowSkipRecap.collectAsState()
     val skipPromptsVisible by engine.skipPromptsVisible.collectAsState()
     val showPauseInfo by engine.showPauseInfo.collectAsState()
@@ -1349,7 +1348,7 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Skip Recap / Skip Intro & Up Next Credits Floating Action Prompts
+        // Skip Recap & Up Next Credits Floating Action Prompts
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1362,7 +1361,7 @@ fun ExoPlayerScreen(
         ) {
             AnimatedVisibility(
                 visible = skipPromptsVisible &&
-                    (shouldShowSkipRecap || shouldShowSkipIntro) &&
+                    shouldShowSkipRecap &&
                     !showPauseInfo &&
                     !showTrackPicker &&
                     !showEpisodePicker &&
@@ -1381,14 +1380,6 @@ fun ExoPlayerScreen(
                             icon = Icons.Default.SkipNext,
                             isPrimary = false,
                             onClick = { engine.skipRecap() }
-                        )
-                    }
-                    if (shouldShowSkipIntro) {
-                        CineTVButton(
-                            text = "Skip Intro",
-                            icon = Icons.Default.SkipNext,
-                            isPrimary = true,
-                            onClick = { engine.skipIntro() }
                         )
                     }
                 }

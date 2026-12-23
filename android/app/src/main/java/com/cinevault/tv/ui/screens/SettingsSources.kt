@@ -1,0 +1,501 @@
+package com.cinevault.tv.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.cinevault.tv.player.SOURCE_LANGUAGE_OPTIONS
+import com.cinevault.tv.player.SourceExcludeTag
+import com.cinevault.tv.player.SourceFilterConfig
+import com.cinevault.tv.player.SourceFilterStore
+import com.cinevault.tv.player.SourceSortPriority
+import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineBorder
+import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.CineTextSecondary
+
+internal fun LazyListScope.settingsSourcesSection(
+    sourceFilterStore: SourceFilterStore,
+    sourceFilterConfig: SourceFilterConfig
+) {
+    item(key = "sources_playback_header") {
+        SettingsGroupHeader(
+            title = "Playback & Preloading",
+            subtitle = "Choose whether cine-sources start immediately or open the picker, and whether Details preloads streams."
+        )
+    }
+
+    item(key = "sources_autoplay_first") {
+        SettingsSwitchRow(
+            title = "Auto-play first matching source",
+            description = if (sourceFilterConfig.autoPlayFirstSource) {
+                "Starts playback with the top filtered source (switch anytime from Sources inside the player)"
+            } else {
+                "Opens the source selection list before playback"
+            },
+            checked = sourceFilterConfig.autoPlayFirstSource,
+            onCheckedChange = { enabled -> sourceFilterStore.setAutoPlayFirstSource(enabled) },
+            icon = Icons.Default.FilterList
+        )
+    }
+
+    item(key = "sources_preload_detail") {
+        SettingsSwitchRow(
+            title = "Preload sources on Details",
+            description = if (sourceFilterConfig.preloadSourcesOnDetail) {
+                "Loads stream sources in the background when opening a movie or show"
+            } else {
+                "Fetches sources only after you press Play"
+            },
+            checked = sourceFilterConfig.preloadSourcesOnDetail,
+            onCheckedChange = { enabled -> sourceFilterStore.setPreloadSourcesOnDetail(enabled) }
+        )
+    }
+
+    item(key = "sources_filtering_header") {
+        SettingsGroupHeader(
+            title = "Sorting & Filtering",
+            subtitle = "Rank streams by file size or resolution, hide unwanted formats, and prioritize audio languages."
+        )
+    }
+
+    item(key = "sources_sort_order") {
+        var showSortDialog by remember { mutableStateOf(false) }
+        SettingsRow(
+            title = "Sort order",
+            description = sourceFilterConfig.sortPriority.description,
+            value = sourceFilterConfig.sortPriority.label,
+            onClick = { showSortDialog = true }
+        )
+        if (showSortDialog) {
+            SettingsChoiceDialog(
+                title = "Sort order",
+                description = "Choose how matching video streams are ordered before playback.",
+                options = SourceSortPriority.entries.map { priority ->
+                    SettingsChoiceOption(
+                        value = priority,
+                        label = priority.label,
+                        description = priority.description
+                    )
+                },
+                selectedValue = sourceFilterConfig.sortPriority,
+                onSelect = { priority -> sourceFilterStore.setSortPriority(priority) },
+                onDismiss = { showSortDialog = false }
+            )
+        }
+    }
+
+    item(key = "sources_excluded_tags") {
+        var showExcludeDialog by remember { mutableStateOf(false) }
+        val excludedCount = sourceFilterConfig.excludedTags.size
+        SettingsRow(
+            title = "Exclude formats & quality",
+            description = if (excludedCount == 0) {
+                "No HDR formats, resolutions, or codecs are hidden"
+            } else {
+                "Hiding ${sourceFilterConfig.excludedTags.joinToString(", ") { it.label }}"
+            },
+            value = if (excludedCount == 0) "None" else "$excludedCount hidden",
+            onClick = { showExcludeDialog = true }
+        )
+        if (showExcludeDialog) {
+            SourceExcludedTagsDialog(
+                excludedTags = sourceFilterConfig.excludedTags,
+                onToggleTag = { tag -> sourceFilterStore.toggleExcludedTag(tag) },
+                onClear = { sourceFilterStore.clearExcludedTags() },
+                onDismiss = { showExcludeDialog = false }
+            )
+        }
+    }
+
+    item(key = "sources_preferred_languages") {
+        var showLanguageDialog by remember { mutableStateOf(false) }
+        val langValue = if (sourceFilterConfig.preferredLanguages.isEmpty()) {
+            "Any"
+        } else {
+            sourceFilterConfig.preferredLanguages.joinToString(" → ")
+        }
+        SettingsRow(
+            title = "Preferred audio language",
+            description = "Tap languages in priority order (1st = highest priority)",
+            value = langValue,
+            onClick = { showLanguageDialog = true }
+        )
+        if (showLanguageDialog) {
+            SourcePreferredLanguagesDialog(
+                preferredLanguages = sourceFilterConfig.preferredLanguages,
+                onToggleLanguage = { lang -> sourceFilterStore.togglePreferredLanguage(lang) },
+                onClear = { sourceFilterStore.clearPreferredLanguages() },
+                onDismiss = { showLanguageDialog = false }
+            )
+        }
+    }
+
+    item(key = "sources_summary_header") {
+        SettingsGroupHeader(title = "Summary")
+    }
+
+    item(key = "sources_live_summary") {
+        val summaryLang = if (sourceFilterConfig.preferredLanguages.isEmpty()) {
+            "Any language"
+        } else {
+            sourceFilterConfig.preferredLanguages.joinToString(" → ") + " → Others"
+        }
+        val summaryExcl = if (sourceFilterConfig.excludedTags.isEmpty()) {
+            "No exclusions"
+        } else {
+            "Excluding ${sourceFilterConfig.excludedTags.joinToString(", ") { it.label }}"
+        }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(CineCard)
+                .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = "Active source rule",
+                color = CineTextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "$summaryLang · ${sourceFilterConfig.sortPriority.label} · $summaryExcl · Auto-play ${if (sourceFilterConfig.autoPlayFirstSource) "ON" else "OFF"} · Preload ${if (sourceFilterConfig.preloadSourcesOnDetail) "ON" else "OFF"}",
+                color = CineTextSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp
+            )
+        }
+    }
+
+    val hasCustomFilters = sourceFilterConfig.excludedTags.isNotEmpty() ||
+        sourceFilterConfig.preferredLanguages.isNotEmpty() ||
+        sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
+        !sourceFilterConfig.autoPlayFirstSource ||
+        !sourceFilterConfig.preloadSourcesOnDetail
+    if (hasCustomFilters) {
+        item(key = "sources_reset_all") {
+            SettingsRow(
+                title = "Reset source filters",
+                description = "Restore default sort order, clear exclusions, and re-enable auto-play & preload",
+                icon = Icons.Default.Refresh,
+                showChevron = false,
+                onClick = { sourceFilterStore.resetAll() },
+                trailing = {
+                    SettingsStatusChip(label = "Reset", tone = SettingsStatusTone.WARNING)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceExcludedTagsDialog(
+    excludedTags: Set<SourceExcludeTag>,
+    onToggleTag: (SourceExcludeTag) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    val initialRequester = remember { FocusRequester() }
+    val tagGroups = remember {
+        listOf("HDR", "Resolution", "Codec").map { group ->
+            group to SourceExcludeTag.entries.filter { it.group == group }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { initialRequester.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(min = 360.dp, max = 540.dp)
+                .heightIn(max = 560.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(CineObsidian)
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .padding(22.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Exclude formats & quality",
+                        color = CineTextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Select formats, resolutions, or codecs to hide from stream results.",
+                        color = CineTextSecondary,
+                        fontSize = 12.5.sp
+                    )
+                }
+                if (excludedTags.isNotEmpty()) {
+                    var clearFocused by remember { mutableStateOf(false) }
+                    Text(
+                        text = "Clear (${excludedTags.size})",
+                        color = if (clearFocused) Color.White else CineAccentRed,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (clearFocused) CineAccentRed else Color.Transparent)
+                            .border(
+                                width = if (clearFocused) 2.dp else 0.dp,
+                                color = if (clearFocused) Color.White else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .onFocusChanged { clearFocused = it.hasFocus }
+                            .clickable { onClear() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+                var isFirstTag = true
+                tagGroups.forEach { (groupName, tags) ->
+                    item(key = "src_excl_group_$groupName") {
+                        Text(
+                            text = groupName.uppercase(),
+                            color = Color.White.copy(alpha = 0.58f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                        )
+                    }
+                    items(
+                        items = tags,
+                        key = { "src_excl_${it.prefKey}" }
+                    ) { tag ->
+                        val isExcluded = tag in excludedTags
+                        val requesterMod = if (isFirstTag) {
+                            isFirstTag = false
+                            Modifier.focusRequester(initialRequester)
+                        } else {
+                            Modifier
+                        }
+                        SourceDialogChoiceRow(
+                            label = if (isExcluded) "Hide ${tag.label}" else tag.label,
+                            isSelected = isExcluded,
+                            onClick = { onToggleTag(tag) },
+                            modifier = requesterMod
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourcePreferredLanguagesDialog(
+    preferredLanguages: List<String>,
+    onToggleLanguage: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    val initialRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { initialRequester.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(min = 360.dp, max = 540.dp)
+                .heightIn(max = 560.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(CineObsidian)
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .padding(22.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Preferred audio language",
+                        color = CineTextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tap languages in priority order (1st = highest priority).",
+                        color = CineTextSecondary,
+                        fontSize = 12.5.sp
+                    )
+                }
+                if (preferredLanguages.isNotEmpty()) {
+                    var clearFocused by remember { mutableStateOf(false) }
+                    Text(
+                        text = "Clear",
+                        color = if (clearFocused) Color.White else CineAccentRed,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (clearFocused) CineAccentRed else Color.Transparent)
+                            .border(
+                                width = if (clearFocused) 2.dp else 0.dp,
+                                color = if (clearFocused) Color.White else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .onFocusChanged { clearFocused = it.hasFocus }
+                            .clickable { onClear() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+                item(key = "src_lang_any") {
+                    SourceDialogChoiceRow(
+                        label = "Any",
+                        isSelected = preferredLanguages.isEmpty(),
+                        onClick = onClear,
+                        modifier = Modifier.focusRequester(initialRequester)
+                    )
+                }
+                items(
+                    items = SOURCE_LANGUAGE_OPTIONS,
+                    key = { "src_lang_$it" }
+                ) { lang ->
+                    val rankIdx = preferredLanguages.indexOf(lang)
+                    val isSelected = rankIdx >= 0
+                    SourceDialogChoiceRow(
+                        label = if (isSelected) "${rankIdx + 1}. $lang" else lang,
+                        isSelected = isSelected,
+                        onClick = { onToggleLanguage(lang) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceDialogChoiceRow(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                when {
+                    focused -> Color(0xFF2B2B2B)
+                    isSelected -> CineSurface
+                    else -> CineCard
+                }
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else if (isSelected) Color.White.copy(alpha = 0.25f) else CineBorder,
+                shape = shape
+            )
+            .onFocusChanged { focused = it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 14.5.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Selected",
+                tint = CineAccentRed,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+

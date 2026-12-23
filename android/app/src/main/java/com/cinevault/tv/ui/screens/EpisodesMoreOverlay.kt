@@ -1,0 +1,813 @@
+package com.cinevault.tv.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Scale
+import com.cinevault.tv.R
+import com.cinevault.tv.model.EpisodeItem
+import com.cinevault.tv.model.PlaybackProgressItem
+import com.cinevault.tv.model.SeasonInfo
+import com.cinevault.tv.model.VideoItem
+import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.delay
+
+private val OverlayLeftScrim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Black,
+        0.34f to Color.Black,
+        0.54f to Color.Black.copy(alpha = 0.80f),
+        1.0f to Color.Black.copy(alpha = 0.72f)
+    )
+)
+
+private val OverlayTopBottomScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Black.copy(alpha = 0.55f),
+        0.16f to Color.Transparent,
+        0.84f to Color.Transparent,
+        1.0f to Color.Black.copy(alpha = 0.85f)
+    )
+)
+
+private val ThumbBottomScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.52f to Color.Transparent,
+        1.0f to Color.Black.copy(alpha = 0.82f)
+    )
+)
+
+internal enum class EpisodesMorePane {
+    EPISODES,
+    TRAILERS
+}
+
+@Composable
+internal fun EpisodesMoreOverlay(
+    title: String,
+    isTV: Boolean,
+    year: String,
+    certification: String?,
+    backdropUrl: String?,
+    logoUrl: String?,
+    seasonNumbers: List<Int>,
+    seasonsInfo: List<SeasonInfo>,
+    selectedSeason: Int,
+    episodes: List<EpisodeItem>,
+    loadingEpisodes: Boolean,
+    activeProgress: PlaybackProgressItem?,
+    videos: List<VideoItem>,
+    initialPane: EpisodesMorePane,
+    onSelectSeason: (Int) -> Unit,
+    onPlayEpisode: (EpisodeItem, Double) -> Unit,
+    onPlayVideo: (VideoItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var activePane by remember(initialPane) { mutableStateOf(initialPane) }
+    val episodeListState = rememberLazyListState()
+    val trailerListState = rememberLazyListState()
+
+    val firstEpisodeFocusRequester = remember { FocusRequester() }
+    val firstTrailerFocusRequester = remember { FocusRequester() }
+    val trailersRailFocusRequester = remember { FocusRequester() }
+    val seasonRailFocusRequesters = remember(seasonNumbers) {
+        seasonNumbers.associateWith { FocusRequester() }
+    }
+
+    val activeRailFocusRequester = when (activePane) {
+        EpisodesMorePane.EPISODES -> seasonRailFocusRequesters[selectedSeason]
+            ?: if (videos.isNotEmpty()) trailersRailFocusRequester else FocusRequester.Default
+        EpisodesMorePane.TRAILERS -> if (videos.isNotEmpty()) trailersRailFocusRequester else FocusRequester.Default
+    }
+
+    val totalEpisodeCount = remember(seasonsInfo, seasonNumbers, episodes, selectedSeason) {
+        val fromSeasons = seasonsInfo
+            .filter { it.seasonNumber in seasonNumbers }
+            .sumOf { it.episodeCount ?: 0 }
+        when {
+            fromSeasons > 0 -> fromSeasons
+            episodes.isNotEmpty() -> episodes.size
+            else -> 0
+        }
+    }
+
+    // Request initial focus on Episode 1 (or first trailer for Movies) so the crisp white frame shows immediately.
+    LaunchedEffect(activePane, loadingEpisodes, episodes.isNotEmpty(), videos.isNotEmpty()) {
+        if (activePane == EpisodesMorePane.EPISODES) {
+            if (!loadingEpisodes && episodes.isNotEmpty()) {
+                for (attempt in 0 until 8) {
+                    withFrameNanos { }
+                    val ok = runCatching {
+                        firstEpisodeFocusRequester.requestFocus()
+                        true
+                    }.getOrDefault(false)
+                    if (ok) break
+                    delay(35L)
+                }
+            }
+        } else if (videos.isNotEmpty()) {
+            for (attempt in 0 until 8) {
+                withFrameNanos { }
+                val ok = runCatching {
+                    firstTrailerFocusRequester.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (ok) break
+                delay(35L)
+            }
+        }
+    }
+
+    val backdropRequest = remember(backdropUrl) {
+        backdropUrl?.replace("/t/p/w780/", "/t/p/w1280/")?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(false)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(1280, 720)
+                .scale(Scale.FILL)
+                .build()
+        }
+    }
+    val logoRequest = remember(logoUrl) {
+        logoUrl?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(false)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(640, 200)
+                .build()
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        val hPad = (maxWidth * 0.042f).coerceIn(32.dp, 56.dp)
+        val vPad = (maxHeight * 0.068f).coerceIn(28.dp, 56.dp)
+        val leftRailWidth = (maxWidth * 0.29f).coerceIn(236.dp, 376.dp)
+        val paneGap = (maxWidth * 0.062f).coerceIn(32.dp, 72.dp)
+        val rightPaneWidth = (maxWidth - hPad * 2 - leftRailWidth - paneGap).coerceAtLeast(360.dp)
+        val thumbWidth = (rightPaneWidth * 0.39f).coerceIn(190.dp, 310.dp)
+        val logoMaxH = (maxHeight * 0.145f).coerceIn(64.dp, 108.dp)
+
+        // Subtle darkened backdrop bleeding behind the right episode list.
+        if (backdropRequest != null) {
+            val painter = rememberAsyncImagePainter(model = backdropRequest)
+            if (painter.state !is AsyncImagePainter.State.Error) {
+                Image(
+                    painter = painter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    alpha = 0.36f,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxWidth(0.72f)
+                        .fillMaxHeight()
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(OverlayLeftScrim)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(OverlayTopBottomScrim)
+        )
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(paneGap),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = hPad)
+        ) {
+            // Left Rail: Brand mark, logo, compact metadata, season rows + Trailers & More
+            Column(
+                modifier = Modifier
+                    .width(leftRailWidth)
+                    .fillMaxHeight()
+                    .padding(top = vPad, bottom = vPad)
+            ) {
+                // Branded SERIES / FILM eyebrow
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_cinevault_mark),
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isTV) "SERIES" else "FILM",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.6.sp,
+                        maxLines = 1
+                    )
+                }
+
+                Box(
+                    contentAlignment = Alignment.BottomStart,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .fillMaxWidth(0.92f)
+                        .heightIn(max = logoMaxH)
+                ) {
+                    val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
+                    if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
+                        Image(
+                            painter = logoPainter,
+                            contentDescription = title,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.BottomStart,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = logoMaxH)
+                        )
+                    } else {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 30.sp,
+                            lineHeight = 34.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Compact metadata row: e.g. 2025 • 6 Episodes [16+]
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 12.dp)
+                ) {
+                    if (year.isNotBlank()) {
+                        Text(
+                            text = year,
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    if (isTV && totalEpisodeCount > 0) {
+                        if (year.isNotBlank()) {
+                            Text(
+                                text = "•",
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "$totalEpisodeCount Episode${if (totalEpisodeCount == 1) "" else "s"}",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    if (!certification.isNullOrBlank()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White.copy(alpha = 0.22f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = certification,
+                                color = Color.White.copy(alpha = 0.92f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Season / Trailers & More selector rail
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(top = 34.dp, bottom = 16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isTV && seasonNumbers.isNotEmpty()) {
+                        val isSingleSeason = seasonNumbers.size == 1
+                        itemsIndexed(
+                            items = seasonNumbers,
+                            key = { _, num -> "rail_season_$num" }
+                        ) { _, seasonNum ->
+                            val isSelected = activePane == EpisodesMorePane.EPISODES && selectedSeason == seasonNum
+                            val infoCount = seasonsInfo.firstOrNull { it.seasonNumber == seasonNum }?.episodeCount
+                            val count = when {
+                                selectedSeason == seasonNum && episodes.isNotEmpty() -> episodes.size
+                                infoCount != null && infoCount > 0 -> infoCount
+                                else -> null
+                            }
+                            val label = if (isSingleSeason) title else "Season $seasonNum"
+                            val countText = count?.let { "$it episode${if (it == 1) "" else "s"}" }.orEmpty()
+                            val railRequester = seasonRailFocusRequesters.getValue(seasonNum)
+                            val rightTarget = if (activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty()) {
+                                firstEpisodeFocusRequester
+                            } else if (videos.isNotEmpty()) {
+                                firstTrailerFocusRequester
+                            } else {
+                                FocusRequester.Cancel
+                            }
+
+                            OverlayRailRow(
+                                label = label,
+                                countText = countText,
+                                isSelected = isSelected,
+                                onClick = {
+                                    activePane = EpisodesMorePane.EPISODES
+                                    if (selectedSeason != seasonNum) {
+                                        onSelectSeason(seasonNum)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .focusRequester(railRequester)
+                                    .focusProperties {
+                                        left = FocusRequester.Cancel
+                                        right = rightTarget
+                                    }
+                            )
+                        }
+                    }
+
+                    if (videos.isNotEmpty()) {
+                        item(key = "rail_trailers") {
+                            val isSelected = activePane == EpisodesMorePane.TRAILERS
+                            val countText = "${videos.size} video${if (videos.size == 1) "" else "s"}"
+                            OverlayRailRow(
+                                label = "Trailers & More",
+                                countText = countText,
+                                isSelected = isSelected,
+                                onClick = { activePane = EpisodesMorePane.TRAILERS },
+                                modifier = Modifier
+                                    .focusRequester(trailersRailFocusRequester)
+                                    .focusProperties {
+                                        left = FocusRequester.Cancel
+                                        right = if (activePane == EpisodesMorePane.TRAILERS) {
+                                            firstTrailerFocusRequester
+                                        } else if (episodes.isNotEmpty()) {
+                                            firstEpisodeFocusRequester
+                                        } else {
+                                            FocusRequester.Cancel
+                                        }
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Right Pane: Large crisp 16:9 thumbnail rows with white focus ring on the thumbnail itself
+            when (activePane) {
+                EpisodesMorePane.EPISODES -> {
+                    if (loadingEpisodes) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(top = vPad + 12.dp)
+                        ) {
+                            repeat(4) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(thumbWidth)
+                                            .aspectRatio(16f / 9f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(CineCard)
+                                    )
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.45f)
+                                                .height(16.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(Color.White.copy(alpha = 0.14f))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.88f)
+                                                .height(13.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.68f)
+                                                .height(13.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (episodes.isNotEmpty()) {
+                        LazyColumn(
+                            state = episodeListState,
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            contentPadding = PaddingValues(top = vPad + 12.dp, bottom = vPad + 28.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            itemsIndexed(
+                                items = episodes,
+                                key = { _, ep -> "ov_ep_${ep.seasonNumber}_${ep.episodeNumber}" }
+                            ) { index, ep ->
+                                val epProgress = if (
+                                    activeProgress?.season == ep.seasonNumber &&
+                                    activeProgress.episode == ep.episodeNumber
+                                ) {
+                                    activeProgress.progressFraction
+                                } else {
+                                    0.0
+                                }
+                                OverlayEpisodeRow(
+                                    thumbUrl = ep.stillURL,
+                                    thumbLabel = "Episode ${ep.episodeNumber}",
+                                    title = ep.name,
+                                    description = ep.overview?.trim().orEmpty(),
+                                    durationText = ep.formattedRuntime.takeIf { it.isNotBlank() }?.let { "($it)" },
+                                    progressFraction = epProgress,
+                                    thumbWidth = thumbWidth,
+                                    onClick = { onPlayEpisode(ep, epProgress) },
+                                    modifier = Modifier
+                                        .then(
+                                            if (index == 0) Modifier.focusRequester(firstEpisodeFocusRequester)
+                                            else Modifier
+                                        )
+                                        .focusProperties {
+                                            left = activeRailFocusRequester
+                                            right = FocusRequester.Cancel
+                                        }
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            Text(
+                                text = "No episode details available for Season $selectedSeason.",
+                                color = CineTextSecondary,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+                }
+
+                EpisodesMorePane.TRAILERS -> {
+                    if (videos.isNotEmpty()) {
+                        LazyColumn(
+                            state = trailerListState,
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            contentPadding = PaddingValues(top = vPad + 12.dp, bottom = vPad + 28.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            itemsIndexed(
+                                items = videos,
+                                key = { _, video -> "ov_vid_${video.id}" }
+                            ) { index, video ->
+                                val subtitle = buildString {
+                                    if (video.official == true) append("Official ")
+                                    append(video.type)
+                                    if (video.site.isNotBlank()) {
+                                        append(" • ")
+                                        append(video.site)
+                                    }
+                                }
+                                OverlayEpisodeRow(
+                                    thumbUrl = "https://img.youtube.com/vi/${video.key}/hqdefault.jpg",
+                                    thumbLabel = video.type.ifBlank { "Video" },
+                                    title = video.name,
+                                    description = subtitle,
+                                    durationText = null,
+                                    progressFraction = 0.0,
+                                    thumbWidth = thumbWidth,
+                                    onClick = { onPlayVideo(video) },
+                                    modifier = Modifier
+                                        .then(
+                                            if (index == 0) Modifier.focusRequester(firstTrailerFocusRequester)
+                                            else Modifier
+                                        )
+                                        .focusProperties {
+                                            left = activeRailFocusRequester
+                                            right = FocusRequester.Cancel
+                                        }
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            Text(
+                                text = "No trailers available for this title.",
+                                color = CineTextSecondary,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayRailRow(
+    label: String,
+    countText: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(6.dp)
+    val bgColor = when {
+        isFocused -> Color(0xFF4F4F4F).copy(alpha = 0.92f)
+        isSelected -> Color(0xFF3E3E3E).copy(alpha = 0.85f)
+        else -> Color.Transparent
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bgColor)
+            .border(
+                width = if (isFocused) 2.dp else 0.dp,
+                color = if (isFocused) Color.White else Color.Transparent,
+                shape = shape
+            )
+            .onFocusChanged { isFocused = it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected || isFocused) Color.White else Color.White.copy(alpha = 0.72f),
+            fontSize = 15.sp,
+            fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp)
+        )
+        if (countText.isNotEmpty()) {
+            Text(
+                text = countText,
+                color = if (isSelected || isFocused) Color.White.copy(alpha = 0.86f) else Color.White.copy(alpha = 0.50f),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun OverlayEpisodeRow(
+    thumbUrl: String?,
+    thumbLabel: String,
+    title: String,
+    description: String,
+    durationText: String?,
+    progressFraction: Double,
+    thumbWidth: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var isFocused by remember { mutableStateOf(false) }
+    val thumbShape = RoundedCornerShape(8.dp)
+    val imageRequest = remember(thumbUrl) {
+        thumbUrl?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(640, 360)
+                .scale(Scale.FILL)
+                .build()
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(vertical = 2.dp)
+    ) {
+        // Crisp 16:9 thumbnail with white focus ring directly around the image
+        Box(
+            modifier = Modifier
+                .width(thumbWidth)
+                .aspectRatio(16f / 9f)
+                .graphicsLayer {
+                    val s = if (isFocused) 1.025f else 1f
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(thumbShape)
+                .background(CineCard)
+                .border(
+                    width = if (isFocused) 2.5.dp else 0.dp,
+                    color = if (isFocused) Color.White else Color.Transparent,
+                    shape = thumbShape
+                )
+        ) {
+            if (imageRequest != null) {
+                val painter = rememberAsyncImagePainter(model = imageRequest)
+                if (painter.state is AsyncImagePainter.State.Error) {
+                    PosterFallbackBox()
+                } else {
+                    Image(
+                        painter = painter,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                PosterFallbackBox()
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ThumbBottomScrim)
+            )
+
+            Text(
+                text = thumbLabel,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 10.dp)
+            )
+
+            if (progressFraction in 0.02..0.92) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.24f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progressFraction.toFloat().coerceAtLeast(0.04f))
+                            .background(CineAccentRed)
+                    )
+                }
+            }
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 17.5.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (description.isNotEmpty()) {
+                Text(
+                    text = description,
+                    color = Color.White.copy(alpha = if (isFocused) 0.85f else 0.72f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!durationText.isNullOrBlank()) {
+                Text(
+                    text = durationText,
+                    color = Color.White.copy(alpha = 0.56f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}

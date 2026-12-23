@@ -246,6 +246,10 @@ fun DetailScreen(
     var selectedSeason by remember(uniqueMediaKey) { mutableIntStateOf(1) }
     var episodes by remember(uniqueMediaKey) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var loadingEpisodes by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var showEpisodesMoreOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var episodesMoreInitialPane by remember(uniqueMediaKey) {
+        mutableStateOf(if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS)
+    }
 
     var isCastExpanded by remember(uniqueMediaKey) { mutableStateOf(false) }
 
@@ -628,7 +632,7 @@ fun DetailScreen(
                 detailListState.firstVisibleItemScrollOffset > 0
         }
     }
-    BackHandler(enabled = isRouteActive && isDetailScrolled) {
+    BackHandler(enabled = isRouteActive && isDetailScrolled && !showEpisodesMoreOverlay) {
         scope.launch {
             detailListState.animateScrollToItem(0)
             withFrameNanos { }
@@ -644,6 +648,13 @@ fun DetailScreen(
             if (!focused) {
                 runCatching { playFocusRequester.requestFocus() }
             }
+        }
+    }
+    BackHandler(enabled = isRouteActive && showEpisodesMoreOverlay) {
+        showEpisodesMoreOverlay = false
+        scope.launch {
+            withFrameNanos { }
+            runCatching { episodesMoreFocusRequester.requestFocus() }
         }
     }
 
@@ -668,7 +679,7 @@ fun DetailScreen(
         }
 
         // Start trailer ~1s after backdrop is shown (or immediately when selected from Trailers tab)
-        LaunchedEffect(detailCardKey, canAutoplayTrailer, isScrolledPastHero, trailerSource, manualTrailerVideo) {
+        LaunchedEffect(detailCardKey, canAutoplayTrailer, isScrolledPastHero, showEpisodesMoreOverlay, trailerSource, manualTrailerVideo) {
             val source = trailerSource
             if (!canAutoplayTrailer || source == null) {
                 if (isLaunchingWatch || (!autoplayPreviews && manualTrailerVideo == null) || source == null) {
@@ -678,7 +689,7 @@ fun DetailScreen(
                 }
                 return@LaunchedEffect
             }
-            if (isScrolledPastHero) {
+            if (isScrolledPastHero || showEpisodesMoreOverlay) {
                 playerHolder.pause(detailCardKey)
                 return@LaunchedEffect
             }
@@ -686,7 +697,7 @@ fun DetailScreen(
                 playerHolder.resume(detailCardKey, muted = isMuted)
             } else {
                 if (manualTrailerVideo == null) delay(650L)
-                if (!isScrolledPastHero && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
+                if (!isScrolledPastHero && !showEpisodesMoreOverlay && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
                     playerHolder.play(cardKey = detailCardKey, source = source, muted = isMuted)
                 }
             }
@@ -1214,18 +1225,14 @@ fun DetailScreen(
                             )
 
                             if (showEpisodesOrTrailersButton) {
-                                val targetTab = if (isTV) DetailSectionTab.EPISODES else DetailSectionTab.TRAILERS
+                                val targetPane = if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS
                                 val buttonLabel = if (isTV) "Episodes & More" else "Trailers & More"
                                 DetailActionButton(
                                     text = buttonLabel,
                                     icon = Icons.Default.VideoLibrary,
                                     onClick = {
-                                        selectedTab = targetTab
-                                        scope.launch {
-                                            detailListState.animateScrollToItem(2)
-                                            withFrameNanos { }
-                                            runCatching { tabFocusRequesters.getValue(targetTab).requestFocus() }
-                                        }
+                                        episodesMoreInitialPane = targetPane
+                                        showEpisodesMoreOverlay = true
                                     },
                                     modifier = Modifier
                                         .width(heroActionWidth)
@@ -1745,6 +1752,61 @@ fun DetailScreen(
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showEpisodesMoreOverlay,
+            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            EpisodesMoreOverlay(
+                title = resolvedTitle,
+                isTV = isTV,
+                year = resolvedYear,
+                certification = resolvedCert,
+                backdropUrl = resolvedArt,
+                logoUrl = resolvedLogo,
+                seasonNumbers = seasonNumbers,
+                seasonsInfo = showDetail?.seasons.orEmpty(),
+                selectedSeason = selectedSeason,
+                episodes = episodes,
+                loadingEpisodes = loadingEpisodes,
+                activeProgress = activeProgress,
+                videos = youtubeVideos,
+                initialPane = episodesMoreInitialPane,
+                onSelectSeason = { seasonNum ->
+                    selectedSeason = seasonNum
+                    scope.launch {
+                        loadingEpisodes = true
+                        episodes = runCatching {
+                            tmdb.fetchSeasonEpisodes(item.id, seasonNum)
+                        }.getOrDefault(emptyList())
+                        loadingEpisodes = false
+                    }
+                },
+                onPlayEpisode = { ep, epProgress ->
+                    showEpisodesMoreOverlay = false
+                    launchWatch(
+                        season = ep.seasonNumber,
+                        episode = ep.episodeNumber,
+                        episodeTitle = ep.name,
+                        resumeSeconds = if (epProgress in 0.02..0.92) {
+                            activeProgress?.positionSeconds
+                        } else {
+                            null
+                        }
+                    )
+                },
+                onPlayVideo = { video ->
+                    showEpisodesMoreOverlay = false
+                    manualTrailerVideo = video
+                    layoutStore.setTrailerMuted(false)
+                    scope.launch {
+                        detailListState.animateScrollToItem(0)
+                    }
+                }
+            )
         }
     }
 }

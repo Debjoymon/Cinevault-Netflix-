@@ -1,5 +1,6 @@
 package com.cinevault.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -7,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,43 +17,52 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.cinevault.tv.player.SubtitleColorPreset
-import com.cinevault.tv.ui.components.tvFocusHighlight
+import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -99,8 +110,8 @@ internal fun SettingsCategoryRow(
     category: SettingsCategory,
     subtitle: String,
     isSelected: Boolean,
-    showChevron: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
@@ -117,7 +128,7 @@ internal fun SettingsCategoryRow(
         targetValue = when {
             isFocused -> Color.White
             isSelected -> Color.White.copy(alpha = 0.22f)
-            else -> if (showChevron) CineBorder else Color.Transparent
+            else -> Color.Transparent
         },
         animationSpec = tween<Color>(durationMillis = 150),
         label = "settingsCatBorder"
@@ -131,25 +142,23 @@ internal fun SettingsCategoryRow(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (showChevron && !isFocused && !isSelected) CineCard else bgColor)
+            .background(bgColor)
             .border(borderWidth, borderColor, shape)
             .onFocusChanged { isFocused = it.isFocused }
             .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = if (showChevron) 64.dp else 56.dp)
+            .defaultMinSize(minHeight = 56.dp)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        if (!showChevron) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(if (isSelected) CineAccentRed else Color.Transparent)
-            )
-        }
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (isSelected) CineAccentRed else Color.Transparent)
+        )
         Icon(
             imageVector = category.icon,
             contentDescription = null,
@@ -171,14 +180,6 @@ internal fun SettingsCategoryRow(
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (showChevron) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = CineTextSecondary,
-                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -259,94 +260,357 @@ internal fun QrCodeView(content: String, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-internal fun EngineSpecRow(title: String, value: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(CineSurface.copy(alpha = 0.5f))
-            .defaultMinSize(minHeight = 52.dp)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Text(
-            text = title,
-            color = CineTextSecondary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier
-                .weight(0.32f)
-                .wrapContentHeight()
-        )
-        Text(
-            text = value,
-            color = CineTextPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .weight(0.68f)
-                .wrapContentHeight()
-        )
-    }
+
+internal enum class SettingsStatusTone {
+    NEUTRAL,
+    ACTIVE,
+    WARNING,
+    ERROR
 }
+
+internal data class SettingsChoiceOption<T>(
+    val value: T,
+    val label: String,
+    val description: String? = null
+)
+
 @Composable
-internal fun SubtitleColorSwatchChip(
-    preset: SubtitleColorPreset,
-    isSelected: Boolean,
-    onClick: () -> Unit
+internal fun SettingsGroupHeader(
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val chipShape = RoundedCornerShape(50)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .tvFocusHighlight(
-                isFocused = focused,
-                shape = chipShape,
-                glowColor = Color.White,
-                focusedScale = 1.05f,
-                focusedElevation = 10.dp,
-                restingElevation = 0.dp,
-                isPill = true,
-                pulseGlow = false
-            )
-            .clip(chipShape)
-            .background(
-                when {
-                    isSelected -> CineAccentRed.copy(alpha = 0.22f)
-                    focused -> CineSurface
-                    else -> CineObsidian
-                }
-            )
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = when {
-                    focused -> Color.White
-                    isSelected -> CineAccentRed
-                    else -> CineBorder
-                },
-                shape = chipShape
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(13.dp)
-                .clip(CircleShape)
-                .background(preset.toComposeColor(100))
-                .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape)
-        )
         Text(
-            text = preset.label,
-            color = if (isSelected || focused) Color.White else CineTextSecondary,
-            fontSize = 13.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+            text = title.uppercase(),
+            color = Color.White.copy(alpha = 0.58f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                color = CineTextSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SettingsStatusChip(
+    label: String,
+    tone: SettingsStatusTone = SettingsStatusTone.NEUTRAL,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = when (tone) {
+        SettingsStatusTone.NEUTRAL -> CineSurface
+        SettingsStatusTone.ACTIVE -> Color(0xFF1A3A24)
+        SettingsStatusTone.WARNING -> Color(0xFF3E2D12)
+        SettingsStatusTone.ERROR -> Color(0xFF3E181E)
+    }
+    val fgColor = when (tone) {
+        SettingsStatusTone.NEUTRAL -> CineTextSecondary
+        SettingsStatusTone.ACTIVE -> Color(0xFF7BE09B)
+        SettingsStatusTone.WARNING -> Color(0xFFFFC861)
+        SettingsStatusTone.ERROR -> Color(0xFFFF8A96)
+    }
+    val borderColor = when (tone) {
+        SettingsStatusTone.NEUTRAL -> CineBorder
+        SettingsStatusTone.ACTIVE -> Color(0xFF2E6B40)
+        SettingsStatusTone.WARNING -> Color(0xFF7A561E)
+        SettingsStatusTone.ERROR -> Color(0xFF7D2E38)
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = fgColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
+
+@Composable
+internal fun SettingsRow(
+    title: String,
+    description: String? = null,
+    value: String? = null,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    showChevron: Boolean = onClick != null && value != null,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    val bgColor: Color by animateColorAsState(
+        targetValue = if (isFocused) Color(0xFF252525) else CineCard,
+        animationSpec = tween(durationMillis = 120),
+        label = "settingsRowBg"
+    )
+    val interactionMod = if (onClick != null && enabled) {
+        Modifier
+            .onFocusChanged { isFocused = it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+    } else {
+        Modifier
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
+            .clip(shape)
+            .background(bgColor)
+            .border(
+                width = if (isFocused) 2.dp else 1.dp,
+                color = if (isFocused) Color.White else CineBorder,
+                shape = shape
+            )
+            .then(interactionMod)
+            .defaultMinSize(minHeight = 62.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isFocused) Color.White else CineTextSecondary,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                text = title,
+                color = CineTextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!description.isNullOrBlank()) {
+                Text(
+                    text = description,
+                    color = CineTextSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (trailing != null) {
+            trailing()
+        } else {
+            if (!value.isNullOrBlank()) {
+                Text(
+                    text = value,
+                    color = if (isFocused) Color.White else CineTextSecondary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (showChevron) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = if (isFocused) Color.White else CineTextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SettingsSwitchRow(
+    title: String,
+    description: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier
+) {
+    SettingsRow(
+        title = title,
+        description = description,
+        icon = icon,
+        enabled = enabled,
+        showChevron = false,
+        onClick = { onCheckedChange(!checked) },
+        trailing = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = CineAccentRed,
+                    uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
+                    uncheckedTrackColor = CineSurface,
+                    uncheckedBorderColor = CineBorder
+                )
+            )
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun <T> SettingsChoiceDialog(
+    title: String,
+    description: String? = null,
+    options: List<SettingsChoiceOption<T>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    val selectedIndex = remember(options, selectedValue) {
+        options.indexOfFirst { it.value == selectedValue }.coerceAtLeast(0)
+    }
+    val initialRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { initialRequester.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .widthIn(min = 340.dp, max = 520.dp)
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(CineObsidian)
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .padding(22.dp)
+        ) {
+            Text(
+                text = title,
+                color = CineTextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (!description.isNullOrBlank()) {
+                Text(
+                    text = description,
+                    color = CineTextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            }
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+                itemsIndexed(options) { index, option ->
+                    var itemFocused by remember { mutableStateOf(false) }
+                    val isSelected = option.value == selectedValue
+                    val itemShape = RoundedCornerShape(10.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (index == selectedIndex) Modifier.focusRequester(initialRequester) else Modifier)
+                            .clip(itemShape)
+                            .background(
+                                when {
+                                    itemFocused -> Color(0xFF2B2B2B)
+                                    isSelected -> CineSurface
+                                    else -> CineCard
+                                }
+                            )
+                            .border(
+                                width = if (itemFocused) 2.dp else 1.dp,
+                                color = if (itemFocused) Color.White else if (isSelected) Color.White.copy(alpha = 0.25f) else CineBorder,
+                                shape = itemShape
+                            )
+                            .onFocusChanged { itemFocused = it.hasFocus }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    onSelect(option.value)
+                                    onDismiss()
+                                }
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = option.label,
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!option.description.isNullOrBlank()) {
+                                Text(
+                                    text = option.description,
+                                    color = CineTextSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected",
+                                tint = CineAccentRed,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 
