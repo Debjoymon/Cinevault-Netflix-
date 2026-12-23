@@ -54,10 +54,7 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
           script: |
             adb wait-for-device
-            gradle -p android :app:generateReleaseBaselineProfile \
-              -PincludeX86Abi=true \
-              -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY \
-              --no-daemon --stacktrace --max-workers=2
+            gradle -p android :app:generateReleaseBaselineProfile -PincludeX86Abi=true -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY --no-daemon --stacktrace --max-workers=2
 
       - name: Upload generated Baseline Profile artifacts
         uses: actions/upload-artifact@v4
