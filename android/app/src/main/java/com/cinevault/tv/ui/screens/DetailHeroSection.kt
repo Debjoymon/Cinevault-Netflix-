@@ -69,6 +69,7 @@ import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
@@ -134,6 +135,8 @@ internal fun DetailHeroSection(
     hasMuteButton: Boolean,
     isMuted: Boolean,
     ctaText: String,
+    resumeProgressFraction: Float? = null,
+    remainingTimeText: String? = null,
     sourcePreviewText: String? = null,
     sourcePreviewState: SourcePreviewState = SourcePreviewState.HIDDEN,
     showEpisodesOrTrailersButton: Boolean,
@@ -584,6 +587,41 @@ internal fun DetailHeroSection(
                                 down = playFocusRequester
                             }
                     )
+                }
+            }
+
+            if (resumeProgressFraction != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .width(heroActionWidth)
+                        .padding(top = 4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.22f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(resumeProgressFraction)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(CineAccentRed)
+                        )
+                    }
+                    if (!remainingTimeText.isNullOrBlank()) {
+                        Text(
+                            text = remainingTimeText,
+                            color = Color.White.copy(alpha = 0.64f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 

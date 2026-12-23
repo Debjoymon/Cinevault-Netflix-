@@ -72,7 +72,6 @@ import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.CrewMember
 import com.cinevault.tv.model.EpisodeItem
-import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
@@ -204,9 +203,6 @@ fun DetailScreen(
     var reviews by remember(uniqueMediaKey) {
         mutableStateOf(tmdb.cachedReviews(item.id, item.resolvedMediaType).orEmpty())
     }
-    var isReviewsLoaded by remember(uniqueMediaKey) { mutableStateOf(reviews.isNotEmpty()) }
-    var imdbSummary by remember(uniqueMediaKey) { mutableStateOf<ImdbMetaSummary?>(null) }
-    var isImdbLoading by remember(uniqueMediaKey) { mutableStateOf(true) }
     var activeReview by remember(uniqueMediaKey) { mutableStateOf<TitleReview?>(null) }
 
     var sourcePreviewState by remember(uniqueMediaKey) { mutableStateOf(SourcePreviewState.HIDDEN) }
@@ -541,53 +537,14 @@ fun DetailScreen(
         }
     }
 
-    // Lazily load TMDB written reviews for the bottom Ratings & Reviews section
+    // Lazily load TMDB written reviews (section stays hidden when empty)
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
-        if (reviews.isNotEmpty() && reloadNonce == 0) {
-            isReviewsLoaded = true
-            return@LaunchedEffect
-        }
-        isReviewsLoaded = false
+        if (reviews.isNotEmpty() && reloadNonce == 0) return@LaunchedEffect
         withFrameNanos { }
         delay(80L)
-        try {
-            val fetched = tmdb.fetchReviews(item.id, item.resolvedMediaType)
-            if (fetched.isNotEmpty() || reloadNonce > 0) {
-                reviews = fetched
-            }
-        } finally {
-            isReviewsLoaded = true
-        }
-    }
-
-    // Load IMDb rating & awards via Cinemeta once IMDb ID is known
-    LaunchedEffect(uniqueMediaKey, isDetailLoaded, prefetchImdbId, resolvedPrefetchImdbId, reloadNonce) {
-        val candidateImdbId = prefetchImdbId?.takeIf { it.isNotBlank() }
-            ?: resolvedPrefetchImdbId?.takeIf { it.isNotBlank() }
-        if (candidateImdbId == null && !isDetailLoaded) {
-            isImdbLoading = true
-            return@LaunchedEffect
-        }
-        val cleanId = candidateImdbId
-            ?: runCatching { tmdb.resolveImdbId(item.id, item.resolvedMediaType) }
-                .getOrNull()
-                ?.takeIf { it.isNotBlank() }
-        if (cleanId == null) {
-            isImdbLoading = false
-            return@LaunchedEffect
-        }
-        resolvedPrefetchImdbId = cleanId
-        val cached = tmdb.cachedImdbSummary(cleanId, item.resolvedMediaType)
-        if (cached != null && reloadNonce == 0) {
-            imdbSummary = cached
-            isImdbLoading = false
-            return@LaunchedEffect
-        }
-        isImdbLoading = true
-        try {
-            imdbSummary = tmdb.fetchImdbSummary(cleanId, item.resolvedMediaType)
-        } finally {
-            isImdbLoading = false
+        val fetched = tmdb.fetchReviews(item.id, item.resolvedMediaType)
+        if (fetched.isNotEmpty() || reloadNonce > 0) {
+            reviews = fetched
         }
     }
 
@@ -721,7 +678,6 @@ fun DetailScreen(
             .map(::formatMoodTag)
     }
     val resolvedRating = (movieDetail?.voteAverage ?: showDetail?.voteAverage ?: item.voteAverage)?.takeIf { it > 0.0 }
-    val resolvedVoteCount = (movieDetail?.voteCount ?: showDetail?.voteCount)?.takeIf { it > 0 }
     val qualityBadge = remember(activeProgress?.streamTitle, prefetchedQualityBadge) {
         if (activeProgress?.streamTitle != null) {
             detectQualityBadge(activeProgress.streamTitle)
@@ -777,12 +733,8 @@ fun DetailScreen(
     val likeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val watchedFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val muteFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val firstCastFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val firstReviewFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
 
     var isHeroComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isCastComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isReviewsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     val hasMuteButton = trailerSource != null && !hasPlayerError
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
@@ -790,13 +742,13 @@ fun DetailScreen(
     val hasActiveOverlay = showEpisodesMoreOverlay || showMoreLikeThisOverlay || activeReview != null
 
     val heroOrDefault = if (isHeroComposed) moreLikeFocusRequester else FocusRequester.Default
-    val firstBelowHero = when {
-        castAndCrewPeople.isNotEmpty() && isCastComposed -> firstCastFocusRequester
-        reviews.isNotEmpty() && isReviewsComposed -> firstReviewFocusRequester
-        else -> FocusRequester.Cancel
+    val firstBelowHero = if (castAndCrewPeople.isNotEmpty() || reviews.isNotEmpty()) {
+        FocusRequester.Default
+    } else {
+        FocusRequester.Cancel
     }
-    val belowCast = if (reviews.isNotEmpty() && isReviewsComposed) firstReviewFocusRequester else FocusRequester.Cancel
-    val aboveReviews = if (castAndCrewPeople.isNotEmpty() && isCastComposed) firstCastFocusRequester else heroOrDefault
+    val belowCast = if (reviews.isNotEmpty()) FocusRequester.Default else FocusRequester.Cancel
+    val aboveReviews = if (castAndCrewPeople.isNotEmpty()) FocusRequester.Default else heroOrDefault
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
 
@@ -849,7 +801,8 @@ fun DetailScreen(
     ) {
         val hPad = 48.dp
         val vPad = 27.dp
-        val heroHeight = maxHeight
+        val hasBelowFoldContent = castAndCrewPeople.isNotEmpty() || reviews.isNotEmpty()
+        val heroHeight = if (hasBelowFoldContent) (maxHeight * 0.87f).coerceAtLeast(480.dp) else maxHeight
         val heroActionWidth = (maxWidth * 0.30f).coerceIn(228.dp, 340.dp)
         val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
 
@@ -965,6 +918,21 @@ fun DetailScreen(
                     onDispose { isHeroComposed = false }
                 }
                 val primaryGenre = resolvedGenres.firstOrNull()?.takeIf { it.isNotBlank() }
+                val resumeProgressFraction = if (isPartlyWatched && activeProgress != null) {
+                    activeProgress.progressFraction.toFloat().coerceIn(0.02f, 0.98f)
+                } else {
+                    null
+                }
+                val remainingTimeText = remember(isPartlyWatched, activeProgress) {
+                    if (!isPartlyWatched || activeProgress == null) return@remember null
+                    val remainingSec = (activeProgress.durationSeconds - activeProgress.positionSeconds).coerceAtLeast(0.0)
+                    val remainingMin = (remainingSec / 60.0).toInt()
+                    when {
+                        remainingMin <= 0 -> null
+                        remainingMin >= 60 -> "${remainingMin / 60}h ${remainingMin % 60}m left"
+                        else -> "${remainingMin}m left"
+                    }
+                }
                 DetailHeroSection(
                     heroHeight = heroHeight,
                     heroActionWidth = heroActionWidth,
@@ -997,6 +965,8 @@ fun DetailScreen(
                     hasMuteButton = hasMuteButton,
                     isMuted = isMuted,
                     ctaText = heroPlayPlan.label,
+                    resumeProgressFraction = resumeProgressFraction,
+                    remainingTimeText = remainingTimeText,
                     sourcePreviewText = sourcePreviewText,
                     sourcePreviewState = sourcePreviewState,
                     showEpisodesOrTrailersButton = showEpisodesOrTrailersButton,
@@ -1139,13 +1109,8 @@ fun DetailScreen(
             // 3. Cast & Crew Rail
             if (castAndCrewPeople.isNotEmpty()) {
                 item(key = "cast_crew_rail", contentType = "cast_crew_rail") {
-                    DisposableEffect(Unit) {
-                        isCastComposed = true
-                        onDispose { isCastComposed = false }
-                    }
                     DetailCastCrewSection(
                         people = castAndCrewPeople,
-                        firstItemFocusRequester = firstCastFocusRequester,
                         upRequester = heroOrDefault,
                         downRequester = belowCast,
                         hPad = hPad,
@@ -1155,24 +1120,16 @@ fun DetailScreen(
                 }
             }
 
-            // 4. IMDb & TMDB Reviews
-            item(key = "ratings_reviews", contentType = "ratings_reviews") {
-                DisposableEffect(reviews.isNotEmpty()) {
-                    isReviewsComposed = reviews.isNotEmpty()
-                    onDispose { isReviewsComposed = false }
+            // 4. Reviews (hidden when empty)
+            if (reviews.isNotEmpty()) {
+                item(key = "ratings_reviews", contentType = "ratings_reviews") {
+                    DetailReviewsSection(
+                        reviews = reviews,
+                        upRequester = aboveReviews,
+                        hPad = hPad,
+                        onSelectReview = { activeReview = it }
+                    )
                 }
-                DetailReviewsSection(
-                    imdbSummary = imdbSummary,
-                    isImdbLoading = isImdbLoading,
-                    tmdbRating = resolvedRating,
-                    tmdbVoteCount = resolvedVoteCount,
-                    reviews = reviews,
-                    isReviewsLoaded = isReviewsLoaded,
-                    firstItemFocusRequester = firstReviewFocusRequester,
-                    upRequester = aboveReviews,
-                    hPad = hPad,
-                    onSelectReview = { activeReview = it }
-                )
             }
         }
 

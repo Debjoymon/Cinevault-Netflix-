@@ -607,6 +607,7 @@ fun MoviePosterCardTV(
     modifier: Modifier = Modifier,
     cardKey: String = "${item.id}",
     focusRequester: FocusRequester? = null,
+    surfaceModifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
     cardWidth: Dp = 148.dp,
     accentColor: Color = CineAccentRed,
@@ -712,6 +713,7 @@ fun MoviePosterCardTV(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .then(surfaceModifier)
                 .then(sharedPosterModifier)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {

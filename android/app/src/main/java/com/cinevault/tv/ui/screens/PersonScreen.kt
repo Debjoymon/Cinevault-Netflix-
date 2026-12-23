@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -74,6 +76,24 @@ private enum class PersonCreditTab(val label: String) {
 private val PersonPortraitFallback = Color(0xFF1C1C1C)
 private val SkeletonSurface = Color(0xFF161616)
 
+private val PersonBackdropLeftScrim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to CineObsidian,
+        0.34f to CineObsidian,
+        0.58f to CineObsidian.copy(alpha = 0.84f),
+        1.0f to CineObsidian.copy(alpha = 0.72f)
+    )
+)
+
+private val PersonBackdropVerticalScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to CineObsidian.copy(alpha = 0.55f),
+        0.22f to Color.Transparent,
+        0.78f to Color.Transparent,
+        1.0f to CineObsidian.copy(alpha = 0.92f)
+    )
+)
+
 @Composable
 fun PersonScreen(
     personId: Int,
@@ -101,6 +121,7 @@ fun PersonScreen(
     var selectedTab by remember(personId) { mutableStateOf(PersonCreditTab.MOVIES) }
     var hasInitializedTab by remember(personId) { mutableStateOf(false) }
     var hasRequestedInitialFocus by remember(personId) { mutableStateOf(false) }
+    var isFirstGridItemComposed by remember(personId, selectedTab) { mutableStateOf(false) }
 
     val gridState = rememberLazyGridState()
     val firstGridFocusRequester = remember(personId) { FocusRequester() }
@@ -186,6 +207,8 @@ fun PersonScreen(
         val leftRailWidth = (maxWidth * 0.27f).coerceIn(230.dp, 320.dp)
         val paneGap = (maxWidth * 0.045f).coerceIn(28.dp, 52.dp)
         val columns = 4
+        val rightPaneWidth = (maxWidth - hPad * 2 - leftRailWidth - paneGap).coerceAtLeast(420.dp)
+        val cardWidth = ((rightPaneWidth - 14.dp * (columns - 1)) / columns).coerceIn(112.dp, 180.dp)
 
         when {
             isLoading -> {
@@ -311,6 +334,51 @@ fun PersonScreen(
                     }.joinToString(" · ")
                 }
 
+                val ambientBackdropUrl = remember(activeItems, movieCredits, showCredits, directingCredits) {
+                    activeItems.firstOrNull { !it.backdropURL.isNullOrBlank() }?.backdropURL
+                        ?: (movieCredits + showCredits + directingCredits)
+                            .firstOrNull { !it.backdropURL.isNullOrBlank() }?.backdropURL
+                }
+                val ambientBackdropRequest = remember(ambientBackdropUrl) {
+                    ambientBackdropUrl?.let { url ->
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .crossfade(true)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .size(1280, 720)
+                            .scale(Scale.FILL)
+                            .build()
+                    }
+                }
+
+                if (ambientBackdropRequest != null) {
+                    val bgPainter = rememberAsyncImagePainter(model = ambientBackdropRequest)
+                    if (bgPainter.state !is AsyncImagePainter.State.Error) {
+                        Image(
+                            painter = bgPainter,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            alpha = 0.26f,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxWidth(0.72f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(PersonBackdropLeftScrim)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(PersonBackdropVerticalScrim)
+                )
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(paneGap),
                     modifier = Modifier
@@ -415,17 +483,29 @@ fun PersonScreen(
                                         label = tab.label,
                                         countText = count.toString(),
                                         isSelected = isSelected,
-                                        onClick = { selectedTab = tab },
+                                        onFocused = {
+                                            if (selectedTab != tab) {
+                                                selectedTab = tab
+                                            }
+                                        },
+                                        onClick = {
+                                            if (selectedTab != tab) {
+                                                selectedTab = tab
+                                            }
+                                            if (isFirstGridItemComposed) {
+                                                runCatching { firstGridFocusRequester.requestFocus() }
+                                            }
+                                        },
                                         modifier = Modifier
                                             .focusRequester(tabFocusRequesters.getValue(tab))
                                             .focusProperties {
                                                 if (index == 0) up = FocusRequester.Cancel
                                                 if (index == availableTabs.lastIndex) down = FocusRequester.Cancel
                                                 left = FocusRequester.Cancel
-                                                right = if (activeItems.isNotEmpty()) {
-                                                    firstGridFocusRequester
-                                                } else {
-                                                    FocusRequester.Cancel
+                                                right = when {
+                                                    isFirstGridItemComposed -> firstGridFocusRequester
+                                                    activeItems.isNotEmpty() -> FocusRequester.Default
+                                                    else -> FocusRequester.Cancel
                                                 }
                                             }
                                     )
@@ -456,18 +536,26 @@ fun PersonScreen(
                                 val isLastCol = index % columns == columns - 1 || index == activeItems.lastIndex
                                 val isFirstRow = index < columns
 
+                                if (index == 0) {
+                                    DisposableEffect(Unit) {
+                                        isFirstGridItemComposed = true
+                                        onDispose { isFirstGridItemComposed = false }
+                                    }
+                                }
+
                                 MoviePosterCardTV(
                                     item = credit,
                                     cardKey = "person_${personId}_${selectedTab.name}_${typeKey}_${credit.id}",
+                                    cardWidth = cardWidth,
                                     focusRequester = if (index == 0) firstGridFocusRequester else null,
-                                    libraryEntry = entries["$typeKey:${credit.id}"],
-                                    progressItem = progressById[credit.id],
-                                    onClick = { onOpenDetail(credit) },
-                                    modifier = Modifier.focusProperties {
+                                    surfaceModifier = Modifier.focusProperties {
                                         if (isFirstCol) left = activeTabRequester
                                         if (isLastCol) right = FocusRequester.Cancel
                                         if (isFirstRow) up = FocusRequester.Cancel
-                                    }
+                                    },
+                                    libraryEntry = entries["$typeKey:${credit.id}"],
+                                    progressItem = progressById[credit.id],
+                                    onClick = { onOpenDetail(credit) }
                                 )
                             }
                         }
@@ -496,6 +584,7 @@ private fun PersonRailTabRow(
     label: String,
     countText: String,
     isSelected: Boolean,
+    onFocused: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -518,7 +607,10 @@ private fun PersonRailTabRow(
                 color = if (isFocused) Color.White else Color.Transparent,
                 shape = shape
             )
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged {
+                isFocused = it.hasFocus
+                if (it.hasFocus) onFocused()
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

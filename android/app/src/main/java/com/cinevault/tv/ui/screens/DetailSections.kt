@@ -3,6 +3,8 @@
 package com.cinevault.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,7 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -65,7 +67,6 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
-import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
@@ -99,20 +100,25 @@ internal data class DetailPersonEntry(
 @Composable
 internal fun DetailCastCrewSection(
     people: List<DetailPersonEntry>,
-    firstItemFocusRequester: FocusRequester,
     upRequester: FocusRequester,
     downRequester: FocusRequester,
     hPad: Dp,
     onSelectPerson: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var isRowFocused by remember { mutableStateOf(false) }
+    val headingColor by animateColorAsState(
+        targetValue = if (isRowFocused) Color.White else Color.White.copy(alpha = 0.56f),
+        animationSpec = tween(durationMillis = 140),
+        label = "castHeadingColor"
+    )
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         Text(
             text = "Cast & Crew",
-            color = Color.White.copy(alpha = 0.92f),
+            color = headingColor,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -122,7 +128,9 @@ internal fun DetailCastCrewSection(
         LazyRow(
             contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { isRowFocused = it.hasFocus }
         ) {
             itemsIndexed(
                 items = people,
@@ -132,17 +140,12 @@ internal fun DetailCastCrewSection(
                 DetailPersonCard(
                     person = person,
                     onClick = { onSelectPerson(person.id) },
-                    modifier = Modifier
-                        .then(
-                            if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
-                            else Modifier
-                        )
-                        .focusProperties {
-                            up = upRequester
-                            down = downRequester
-                            if (index == 0) left = FocusRequester.Cancel
-                            if (index == people.lastIndex) right = FocusRequester.Cancel
-                        }
+                    modifier = Modifier.focusProperties {
+                        up = upRequester
+                        down = downRequester
+                        if (index == 0) left = FocusRequester.Cancel
+                        if (index == people.lastIndex) right = FocusRequester.Cancel
+                    }
                 )
             }
         }
@@ -263,192 +266,54 @@ private fun PersonInitialsFallback(initials: String) {
 
 @Composable
 internal fun DetailReviewsSection(
-    imdbSummary: ImdbMetaSummary?,
-    isImdbLoading: Boolean,
-    tmdbRating: Double?,
-    tmdbVoteCount: Int?,
     reviews: List<TitleReview>,
-    isReviewsLoaded: Boolean,
-    firstItemFocusRequester: FocusRequester,
     upRequester: FocusRequester,
     hPad: Dp,
     onSelectReview: (TitleReview) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val imdbScoreText = imdbSummary?.ratingText
-        ?: imdbSummary?.rating?.let { String.format(Locale.US, "%.1f", it) }
-    val tmdbScoreText = tmdbRating?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
-    val hasAnyRating = isImdbLoading || imdbScoreText != null || tmdbScoreText != null
-
+    var isRowFocused by remember { mutableStateOf(false) }
+    val headingColor by animateColorAsState(
+        targetValue = if (isRowFocused) Color.White else Color.White.copy(alpha = 0.56f),
+        animationSpec = tween(durationMillis = 140),
+        label = "reviewsHeadingColor"
+    )
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Text(
+            text = "Reviews",
+            color = headingColor,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = hPad)
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = hPad)
+                .onFocusChanged { isRowFocused = it.hasFocus }
         ) {
-            Text(
-                text = "Reviews",
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-
-            if (hasAnyRating) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isImdbLoading && imdbScoreText == null) {
-                        InlineRatingToken(
-                            label = "IMDb",
-                            labelColor = ImdbGold,
-                            score = "…",
-                            suffix = null
-                        )
-                    } else if (imdbScoreText != null) {
-                        InlineRatingToken(
-                            label = "IMDb",
-                            labelColor = ImdbGold,
-                            score = imdbScoreText,
-                            suffix = "/10"
-                        )
+            itemsIndexed(
+                items = reviews,
+                key = { _, review -> "review_${review.id}" },
+                contentType = { _, _ -> "detail_review_card" }
+            ) { index, review ->
+                DetailReviewCard(
+                    review = review,
+                    onClick = { onSelectReview(review) },
+                    modifier = Modifier.focusProperties {
+                        up = upRequester
+                        down = FocusRequester.Cancel
+                        if (index == 0) left = FocusRequester.Cancel
+                        if (index == reviews.lastIndex) right = FocusRequester.Cancel
                     }
-
-                    if ((isImdbLoading || imdbScoreText != null) && tmdbScoreText != null) {
-                        Text(
-                            text = "·",
-                            color = Color.White.copy(alpha = 0.28f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    if (tmdbScoreText != null) {
-                        val voteSuffix = tmdbVoteCount?.takeIf { it > 0 }?.let { "(${formatVoteCount(it)})" }
-                        InlineRatingToken(
-                            label = "TMDB",
-                            labelColor = Color.White.copy(alpha = 0.52f),
-                            score = tmdbScoreText,
-                            suffix = voteSuffix
-                        )
-                    }
-                }
-            }
-        }
-
-        imdbSummary?.awards?.takeIf { it.isNotBlank() }?.let { awards ->
-            Text(
-                text = awards,
-                color = Color.White.copy(alpha = 0.54f),
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = hPad)
-            )
-        }
-
-        when {
-            !isReviewsLoaded && reviews.isEmpty() -> {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad, vertical = 4.dp)
-                ) {
-                    repeat(3) {
-                        Box(
-                            modifier = Modifier
-                                .width(360.dp)
-                                .height(156.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(CardSurface)
-                        )
-                    }
-                }
-            }
-
-            reviews.isNotEmpty() -> {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    itemsIndexed(
-                        items = reviews,
-                        key = { _, review -> "review_${review.id}" },
-                        contentType = { _, _ -> "detail_review_card" }
-                    ) { index, review ->
-                        DetailReviewCard(
-                            review = review,
-                            onClick = { onSelectReview(review) },
-                            modifier = Modifier
-                                .then(
-                                    if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
-                                    else Modifier
-                                )
-                                .focusProperties {
-                                    up = upRequester
-                                    down = FocusRequester.Cancel
-                                    if (index == 0) left = FocusRequester.Cancel
-                                    if (index == reviews.lastIndex) right = FocusRequester.Cancel
-                                }
-                        )
-                    }
-                }
-            }
-
-            else -> {
-                Text(
-                    text = "No written reviews yet.",
-                    color = Color.White.copy(alpha = 0.48f),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = hPad, vertical = 2.dp)
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun InlineRatingToken(
-    label: String,
-    labelColor: Color,
-    score: String,
-    suffix: String?
-) {
-    Row(
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = label,
-            color = labelColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            modifier = Modifier.padding(bottom = 1.dp)
-        )
-        Text(
-            text = score,
-            color = Color.White,
-            fontSize = 14.5.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
-        if (!suffix.isNullOrBlank()) {
-            Text(
-                text = suffix,
-                color = Color.White.copy(alpha = 0.46f),
-                fontSize = 11.5.sp,
-                maxLines = 1,
-                modifier = Modifier.padding(bottom = 1.dp)
-            )
         }
     }
 }
@@ -693,12 +558,6 @@ private fun formatRatingScore(rating: Double): String =
     } else {
         "${String.format(Locale.US, "%.1f", rating)}/10"
     }
-
-private fun formatVoteCount(count: Int): String = when {
-    count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
-    count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1_000.0)
-    else -> count.toString()
-}
 
 private fun formatReviewDate(rawIso: String?): String? {
     val datePart = rawIso?.take(10)?.takeIf { it.length == 10 } ?: return null
