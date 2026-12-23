@@ -1,5 +1,7 @@
 package com.cinevault.tv.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +25,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -148,30 +155,28 @@ internal fun EpisodesMoreOverlay(
         }
     }
 
-    // Request initial focus on Episode 1 (or first trailer for Movies) so the crisp white frame shows immediately.
+    var hasRequestedInitialFocus by remember { mutableStateOf(false) }
+
+    // Request initial focus once on overlay open so switching seasons doesn't yank focus off the rail.
     LaunchedEffect(activePane, loadingEpisodes, episodes.isNotEmpty(), videos.isNotEmpty()) {
-        if (activePane == EpisodesMorePane.EPISODES) {
-            if (!loadingEpisodes && episodes.isNotEmpty()) {
-                for (attempt in 0 until 8) {
-                    withFrameNanos { }
-                    val ok = runCatching {
-                        firstEpisodeFocusRequester.requestFocus()
-                        true
-                    }.getOrDefault(false)
-                    if (ok) break
-                    delay(35L)
-                }
+        if (hasRequestedInitialFocus) return@LaunchedEffect
+        val targetRequester = when {
+            activePane == EpisodesMorePane.EPISODES && loadingEpisodes -> return@LaunchedEffect
+            activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty() -> firstEpisodeFocusRequester
+            activePane == EpisodesMorePane.TRAILERS && videos.isNotEmpty() -> firstTrailerFocusRequester
+            else -> activeRailFocusRequester
+        }
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            val ok = runCatching {
+                targetRequester.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                hasRequestedInitialFocus = true
+                break
             }
-        } else if (videos.isNotEmpty()) {
-            for (attempt in 0 until 8) {
-                withFrameNanos { }
-                val ok = runCatching {
-                    firstTrailerFocusRequester.requestFocus()
-                    true
-                }.getOrDefault(false)
-                if (ok) break
-                delay(35L)
-            }
+            delay(35L)
         }
     }
 
@@ -366,7 +371,7 @@ internal fun EpisodesMoreOverlay(
                         itemsIndexed(
                             items = seasonNumbers,
                             key = { _, num -> "rail_season_$num" }
-                        ) { _, seasonNum ->
+                        ) { seasonIndex, seasonNum ->
                             val isSelected = activePane == EpisodesMorePane.EPISODES && selectedSeason == seasonNum
                             val infoCount = seasonsInfo.firstOrNull { it.seasonNumber == seasonNum }?.episodeCount
                             val count = when {
@@ -384,6 +389,8 @@ internal fun EpisodesMoreOverlay(
                             } else {
                                 FocusRequester.Cancel
                             }
+                            val isFirstRailItem = seasonIndex == 0
+                            val isLastRailItem = seasonIndex == seasonNumbers.lastIndex && videos.isEmpty()
 
                             OverlayRailRow(
                                 label = label,
@@ -398,6 +405,8 @@ internal fun EpisodesMoreOverlay(
                                 modifier = Modifier
                                     .focusRequester(railRequester)
                                     .focusProperties {
+                                        if (isFirstRailItem) up = FocusRequester.Cancel
+                                        if (isLastRailItem) down = FocusRequester.Cancel
                                         left = FocusRequester.Cancel
                                         right = rightTarget
                                     }
@@ -409,6 +418,7 @@ internal fun EpisodesMoreOverlay(
                         item(key = "rail_trailers") {
                             val isSelected = activePane == EpisodesMorePane.TRAILERS
                             val countText = "${videos.size} video${if (videos.size == 1) "" else "s"}"
+                            val isOnlyRailItem = !isTV || seasonNumbers.isEmpty()
                             OverlayRailRow(
                                 label = "Trailers & More",
                                 countText = countText,
@@ -417,6 +427,8 @@ internal fun EpisodesMoreOverlay(
                                 modifier = Modifier
                                     .focusRequester(trailersRailFocusRequester)
                                     .focusProperties {
+                                        if (isOnlyRailItem) up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
                                         left = FocusRequester.Cancel
                                         right = if (activePane == EpisodesMorePane.TRAILERS) {
                                             firstTrailerFocusRequester
@@ -521,6 +533,8 @@ internal fun EpisodesMoreOverlay(
                                             else Modifier
                                         )
                                         .focusProperties {
+                                            if (index == 0) up = FocusRequester.Cancel
+                                            if (index == episodes.lastIndex) down = FocusRequester.Cancel
                                             left = activeRailFocusRequester
                                             right = FocusRequester.Cancel
                                         }
@@ -580,6 +594,8 @@ internal fun EpisodesMoreOverlay(
                                             else Modifier
                                         )
                                         .focusProperties {
+                                            if (index == 0) up = FocusRequester.Cancel
+                                            if (index == videos.lastIndex) down = FocusRequester.Cancel
                                             left = activeRailFocusRequester
                                             right = FocusRequester.Cancel
                                         }
@@ -679,6 +695,11 @@ private fun OverlayEpisodeRow(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
+    val playOverlayAlpha by animateFloatAsState(
+        targetValue = if (isFocused) 1f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "overlayPlayAlpha"
+    )
     val thumbShape = RoundedCornerShape(8.dp)
     val imageRequest = remember(thumbUrl) {
         thumbUrl?.let { url ->
@@ -746,6 +767,52 @@ private fun OverlayEpisodeRow(
                     .fillMaxSize()
                     .background(ThumbBottomScrim)
             )
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(38.dp)
+                    .graphicsLayer { alpha = playOverlayAlpha }
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.64f))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            if (progressFraction > 0.92) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.74f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Watched",
+                        tint = Color(0xFF46D369),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Watched",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
 
             Text(
                 text = thumbLabel,

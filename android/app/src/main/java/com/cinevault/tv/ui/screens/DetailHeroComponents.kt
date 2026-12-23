@@ -61,14 +61,13 @@ import com.cinevault.tv.ui.theme.CineTextSecondary
 @Composable
 internal fun DetailFallbackTitle(
     title: String,
-    isCompact: Boolean,
     modifier: Modifier = Modifier
 ) {
     Text(
         text = title,
         color = Color.White,
-        fontSize = if (isCompact) 24.sp else 32.sp,
-        lineHeight = if (isCompact) 30.sp else 38.sp,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,

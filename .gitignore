@@ -1,5 +1,9 @@
 build/
 .gradle/
+android/build/
+android/.gradle/
+android/app/build/
+android/benchmark/build/
 local.properties
 *.apk
 *.aab
@@ -11,6 +15,7 @@ local.properties
 android/app/libs/lib-decoder-ffmpeg-release.aar
 .aistudio/
 public/
+public/assets/
 preview.mjs
 metadata.json
 

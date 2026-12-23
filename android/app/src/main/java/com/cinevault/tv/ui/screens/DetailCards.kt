@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +74,7 @@ internal fun MoreLikeThisCardTV(
     item: MediaItem,
     cardKey: String,
     onClick: () -> Unit,
+    staggerIndex: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -99,7 +99,7 @@ internal fun MoreLikeThisCardTV(
 
     LaunchedEffect(item.id, item.resolvedMediaType) {
         if (enrichment == null) {
-            delay(180L)
+            delay(180L + (staggerIndex.coerceIn(0, 8) * 90L))
             val fetched = runCatching { tmdb.fetchQuickCardEnrichment(item.id, item.resolvedMediaType) }.getOrNull()
             if (fetched != null) {
                 enrichment = fetched
@@ -296,7 +296,6 @@ internal fun MoreLikeThisCardTV(
             verticalArrangement = Arrangement.spacedBy(7.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
                 .padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
             Row(

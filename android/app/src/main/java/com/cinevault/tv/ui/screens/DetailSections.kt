@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -140,7 +141,6 @@ internal fun DetailSectionTabsBar(
 internal fun EpisodeRowNetflix(
     ep: EpisodeItem,
     progressFraction: Double,
-    isCompact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -193,7 +193,7 @@ internal fun EpisodeRowNetflix(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(if (isCompact) 32.dp else 36.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.58f))
                     .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
@@ -202,10 +202,36 @@ internal fun EpisodeRowNetflix(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = "Play episode",
                     tint = Color.White,
-                    modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            if (progressFraction in 0.02..0.92) {
+            if (progressFraction > 0.92) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.74f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Watched",
+                        tint = Color(0xFF46D369),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Watched",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            } else if (progressFraction in 0.02..0.92) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -242,55 +268,7 @@ internal fun EpisodeRowNetflix(
         modifier = modifier.fillMaxWidth()
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val compactThumbWidth = (maxWidth * 0.34f).coerceIn(112.dp, 176.dp)
             val tvThumbWidth = (maxWidth * 0.22f).coerceIn(148.dp, 260.dp)
-        if (isCompact) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp, horizontal = 6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    EpisodeThumb(thumbModifier = Modifier.width(compactThumbWidth))
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "${ep.episodeNumber}. ${ep.name}",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (ep.formattedRuntime.isNotEmpty()) {
-                            Text(
-                                text = ep.formattedRuntime,
-                                color = Color(0xFF9A9A9A),
-                                fontSize = 12.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                if (!ep.overview.isNullOrBlank()) {
-                    Text(
-                        text = ep.overview,
-                        color = Color(0xFFB3B3B3),
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.5.sp,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -351,7 +329,6 @@ internal fun EpisodeRowNetflix(
                     }
                 }
             }
-        }
         }
     }
 }
