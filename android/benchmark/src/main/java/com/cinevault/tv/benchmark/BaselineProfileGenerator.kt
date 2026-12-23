@@ -16,10 +16,14 @@ class BaselineProfileGenerator {
     @get:Rule
     val rule = BaselineProfileRule()
 
+    private fun waitBriefly(device: UiDevice, ms: Long = 1_500L) {
+        device.waitForIdle(ms)
+    }
+
     private fun dismissLayoutChooserIfShown(device: UiDevice) {
         device.findObject(By.textContains("Android TV"))?.let {
             it.click()
-            device.waitForIdle()
+            waitBriefly(device)
         }
     }
 
@@ -27,11 +31,12 @@ class BaselineProfileGenerator {
     fun generateStartupProfile() {
         rule.collect(
             packageName = "com.cinevault.tv",
-            includeInStartupProfile = true
+            includeInStartupProfile = true,
+            maxIterations = 3
         ) {
             pressHome()
             startActivityAndWait()
-            device.waitForIdle()
+            waitBriefly(device, 2_000L)
             dismissLayoutChooserIfShown(device)
         }
     }
@@ -40,38 +45,39 @@ class BaselineProfileGenerator {
     fun generateBaselineProfile() {
         rule.collect(
             packageName = "com.cinevault.tv",
-            includeInStartupProfile = false
+            includeInStartupProfile = false,
+            maxIterations = 3
         ) {
             pressHome()
             startActivityAndWait()
-            device.waitForIdle()
+            waitBriefly(device, 2_000L)
             dismissLayoutChooserIfShown(device)
 
             repeat(5) {
                 device.pressDPadRight()
             }
-            device.waitForIdle()
+            waitBriefly(device, 1_000L)
 
             repeat(2) {
                 device.pressDPadDown()
             }
-            device.waitForIdle()
+            waitBriefly(device, 1_000L)
 
             repeat(3) {
                 device.pressDPadRight()
             }
-            device.waitForIdle()
+            waitBriefly(device, 1_000L)
 
             device.pressDPadCenter()
-            device.waitForIdle()
+            waitBriefly(device, 1_500L)
 
             repeat(3) {
                 device.pressDPadDown()
             }
-            device.waitForIdle()
+            waitBriefly(device, 1_000L)
 
             device.pressBack()
-            device.waitForIdle()
+            waitBriefly(device, 1_000L)
         }
     }
 }
