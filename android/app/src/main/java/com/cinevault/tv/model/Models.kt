@@ -162,6 +162,7 @@ data class MovieDetail(
     @SerialName("release_date") val releaseDate: String? = null,
     val runtime: Int? = null,
     @SerialName("vote_average") val voteAverage: Double? = null,
+    @SerialName("vote_count") val voteCount: Int? = null,
     val genres: List<Genre>? = null,
     val status: String? = null,
     val budget: Long? = null,
@@ -221,6 +222,7 @@ data class ShowDetail(
     @SerialName("number_of_seasons") val numberOfSeasons: Int? = null,
     @SerialName("number_of_episodes") val numberOfEpisodes: Int? = null,
     @SerialName("vote_average") val voteAverage: Double? = null,
+    @SerialName("vote_count") val voteCount: Int? = null,
     val genres: List<Genre>? = null,
     val status: String? = null,
     val seasons: List<SeasonInfo>? = null,
@@ -657,3 +659,27 @@ data class PosterGradientPalette(
         )
     }
 }
+
+// MARK: - Ratings & Reviews
+
+enum class ReviewSource(val label: String) {
+    TMDB("TMDB"),
+    IMDB("IMDb")
+}
+
+@Immutable
+data class TitleReview(
+    val id: String,
+    val author: String,
+    val rating: Double?,
+    val content: String,
+    val createdAt: String?,
+    val source: ReviewSource = ReviewSource.TMDB
+)
+
+@Immutable
+data class ImdbMetaSummary(
+    val rating: Double?,
+    val ratingText: String?,
+    val awards: String?
+)

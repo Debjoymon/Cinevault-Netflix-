@@ -9,13 +9,16 @@ import com.cinevault.tv.model.ChipType
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ExternalIDs
 import com.cinevault.tv.model.Genre
+import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.LastEpisodeInfo
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
 import com.cinevault.tv.model.PersonDetail
+import com.cinevault.tv.model.ReviewSource
 import com.cinevault.tv.model.SeasonInfo
 import com.cinevault.tv.model.ShowDetail
+import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.model.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -131,6 +134,8 @@ class TMDBService(
     private val quickEnrichmentCache = LruCache<String, QuickCardEnrichment>(100)
     private val discoverCache = LruCache<String, List<MediaItem>>(40)
     private val cardChipsCache = LruCache<String, List<CardChip>>(100)
+    private val reviewsCache = LruCache<String, List<TitleReview>>(60)
+    private val imdbSummaryCache = LruCache<String, ImdbMetaSummary>(80)
 
     fun currentCachedHomeFeed(): HomeFeed? =
         if (cachedHomeFeedKey == effectiveKey) cachedHomeFeed else null
@@ -211,6 +216,7 @@ class TMDBService(
         quickEnrichmentCache.evictAll()
         discoverCache.evictAll()
         cardChipsCache.evictAll()
+        reviewsCache.evictAll()
         _userApiKey.value = trimmed
     }
 
@@ -314,6 +320,7 @@ class TMDBService(
         @SerialName("release_date") val releaseDate: String? = null,
         val runtime: Int? = null,
         @SerialName("vote_average") val voteAverage: Double? = null,
+        @SerialName("vote_count") val voteCount: Int? = null,
         val genres: List<Genre>? = null,
         val status: String? = null,
         val budget: Long? = null,
@@ -341,6 +348,7 @@ class TMDBService(
         @SerialName("number_of_seasons") val numberOfSeasons: Int? = null,
         @SerialName("number_of_episodes") val numberOfEpisodes: Int? = null,
         @SerialName("vote_average") val voteAverage: Double? = null,
+        @SerialName("vote_count") val voteCount: Int? = null,
         val genres: List<Genre>? = null,
         val status: String? = null,
         val seasons: List<SeasonInfo>? = null,
@@ -364,20 +372,34 @@ class TMDBService(
 
     @Serializable
     private data class ReviewAuthorDetails(
+        val name: String? = null,
         val username: String? = null,
         val rating: Double? = null
     )
 
     @Serializable
     private data class TMDBReview(
+        val id: String = "",
         val author: String? = null,
         @SerialName("author_details") val authorDetails: ReviewAuthorDetails? = null,
-        val content: String = ""
+        val content: String = "",
+        @SerialName("created_at") val createdAt: String? = null
     )
 
     @Serializable
     private data class ReviewsResponse(
         val results: List<TMDBReview> = emptyList()
+    )
+
+    @Serializable
+    private data class CinemetaMeta(
+        val imdbRating: String? = null,
+        val awards: String? = null
+    )
+
+    @Serializable
+    private data class CinemetaResponse(
+        val meta: CinemetaMeta? = null
     )
 
     @Serializable
@@ -768,6 +790,7 @@ class TMDBService(
             releaseDate = payload.releaseDate,
             runtime = payload.runtime,
             voteAverage = payload.voteAverage,
+            voteCount = payload.voteCount,
             genres = payload.genres,
             status = payload.status,
             budget = payload.budget,
@@ -815,6 +838,7 @@ class TMDBService(
             numberOfSeasons = payload.numberOfSeasons,
             numberOfEpisodes = payload.numberOfEpisodes,
             voteAverage = payload.voteAverage,
+            voteCount = payload.voteCount,
             genres = payload.genres,
             status = payload.status,
             seasons = payload.seasons,
@@ -856,6 +880,110 @@ class TMDBService(
         val unique = tagMediaType(combined.distinctBy { it.id }.filter { it.id != id }.take(16), type)
         recommendationsCache.put(cacheKey, unique)
         return unique
+    }
+
+    fun cachedReviews(id: Int, mediaType: MediaType): List<TitleReview>? {
+        if (mediaType == MediaType.PERSON || id <= 0) return null
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        return reviewsCache.get("$type:$id")
+    }
+
+    suspend fun fetchReviews(id: Int, mediaType: MediaType): List<TitleReview> {
+        if (mediaType == MediaType.PERSON || id <= 0 || !hasKey) return emptyList()
+        val type = if (mediaType == MediaType.TV) "tv" else "movie"
+        val cacheKey = "$type:$id"
+        reviewsCache.get(cacheKey)?.let { return it }
+
+        val rawReviews = runCatching {
+            tmdbGet<ReviewsResponse>(
+                endpoint = "/$type/$id/reviews",
+                params = mapOf("language" to "en-US", "page" to "1")
+            ).results
+        }.getOrDefault(emptyList())
+
+        val cleaned = rawReviews.mapIndexedNotNull { index, review ->
+            val body = cleanReviewText(review.content)
+            if (body.isBlank()) return@mapIndexedNotNull null
+            val author = review.authorDetails?.name?.trim()?.takeIf { it.isNotEmpty() }
+                ?: review.author?.trim()?.takeIf { it.isNotEmpty() }
+                ?: review.authorDetails?.username?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "TMDB User"
+            val rating = review.authorDetails?.rating?.takeIf { it > 0.0 }
+            TitleReview(
+                id = review.id.ifBlank { "${cacheKey}_rev_$index" },
+                author = author,
+                rating = rating,
+                content = body,
+                createdAt = review.createdAt?.takeIf { it.isNotBlank() },
+                source = ReviewSource.TMDB
+            )
+        }
+            .sortedWith(
+                compareByDescending<TitleReview> { it.rating != null }
+                    .thenByDescending { it.rating ?: 0.0 }
+            )
+            .take(10)
+
+        reviewsCache.put(cacheKey, cleaned)
+        return cleaned
+    }
+
+    fun cachedImdbSummary(imdbId: String?, mediaType: MediaType): ImdbMetaSummary? {
+        val cleanId = imdbId?.trim()?.takeIf { it.startsWith("tt") } ?: return null
+        val type = if (mediaType == MediaType.TV) "series" else "movie"
+        return imdbSummaryCache.get("$type:$cleanId")
+    }
+
+    suspend fun fetchImdbSummary(imdbId: String?, mediaType: MediaType): ImdbMetaSummary? {
+        if (mediaType == MediaType.PERSON) return null
+        val cleanId = imdbId?.trim()?.takeIf { it.startsWith("tt") } ?: return null
+        val type = if (mediaType == MediaType.TV) "series" else "movie"
+        val cacheKey = "$type:$cleanId"
+        imdbSummaryCache.get(cacheKey)?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder()
+                    .url("https://v3-cinemeta.strem.io/meta/$type/$cleanId.json")
+                    .header("Accept", "application/json")
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body?.string().orEmpty()
+                    if (body.isBlank()) return@use null
+                    val meta = json.decodeFromString<CinemetaResponse>(body).meta ?: return@use null
+                    val ratingText = meta.imdbRating?.trim()?.takeIf {
+                        it.isNotEmpty() && !it.equals("N/A", ignoreCase = true)
+                    }
+                    val rating = ratingText?.toDoubleOrNull()?.takeIf { it > 0.0 }
+                    val awards = meta.awards?.trim()?.takeIf {
+                        it.isNotEmpty() && !it.equals("N/A", ignoreCase = true)
+                    }
+                    if (rating == null && awards == null) return@use null
+                    ImdbMetaSummary(
+                        rating = rating,
+                        ratingText = ratingText?.takeIf { rating != null },
+                        awards = awards
+                    ).also { imdbSummaryCache.put(cacheKey, it) }
+                }
+            }.getOrNull()
+        }
+    }
+
+    private fun cleanReviewText(input: String): String {
+        val normalized = input
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace(HTML_TAG_REGEX, " ")
+            .replace(MD_LINK_REGEX, "$1")
+            .replace(MD_FORMAT_REGEX, "")
+        return normalized
+            .split('\n')
+            .joinToString("\n") { line ->
+                line.replace(MULTI_SPACE_REGEX, " ").trim()
+            }
+            .replace(MULTI_NEWLINE_REGEX, "\n\n")
+            .trim()
     }
 
     suspend fun fetchRuntimeOrSeasons(id: Int, mediaType: MediaType): String? {
@@ -1192,6 +1320,7 @@ class TMDBService(
         val MD_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]*\\)")
         val MD_FORMAT_REGEX = Regex("[*_~`>#]+")
         val MULTI_SPACE_REGEX = Regex("\\s+")
+        val MULTI_NEWLINE_REGEX = Regex("\\n{3,}")
     }
 
     fun selectBestTrailer(

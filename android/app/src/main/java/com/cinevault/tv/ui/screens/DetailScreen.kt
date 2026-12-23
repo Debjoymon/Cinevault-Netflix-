@@ -8,7 +8,6 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,13 +23,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -74,22 +71,22 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
-import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.EpisodeItem
+import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
 import com.cinevault.tv.model.ShowDetail
+import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
@@ -110,12 +107,6 @@ import java.util.concurrent.atomic.AtomicLong
 internal val detailTrailerKeyCounter = AtomicLong(0L)
 
 private val WHITESPACE_REGEX = Regex("\\s+")
-
-internal enum class DetailSectionTab(val label: String) {
-    EPISODES("EPISODES"),
-    MORE_LIKE_THIS("MORE LIKE THIS"),
-    TRAILERS("TRAILERS & MORE")
-}
 
 @OptIn(
     ExperimentalComposeUiApi::class,
@@ -194,9 +185,6 @@ fun DetailScreen(
     var loadError by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    var selectedTab by remember(uniqueMediaKey) {
-        mutableStateOf(if (isTV) DetailSectionTab.EPISODES else DetailSectionTab.MORE_LIKE_THIS)
-    }
     var selectedSeason by remember(uniqueMediaKey) { mutableIntStateOf(1) }
     var episodes by remember(uniqueMediaKey) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var loadingEpisodes by remember(uniqueMediaKey) { mutableStateOf(false) }
@@ -204,6 +192,15 @@ fun DetailScreen(
     var episodesMoreInitialPane by remember(uniqueMediaKey) {
         mutableStateOf(if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS)
     }
+    var showMoreLikeThisOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
+
+    var reviews by remember(uniqueMediaKey) {
+        mutableStateOf(tmdb.cachedReviews(item.id, item.resolvedMediaType).orEmpty())
+    }
+    var isReviewsLoaded by remember(uniqueMediaKey) { mutableStateOf(reviews.isNotEmpty()) }
+    var imdbSummary by remember(uniqueMediaKey) { mutableStateOf<ImdbMetaSummary?>(null) }
+    var isImdbLoading by remember(uniqueMediaKey) { mutableStateOf(true) }
+    var activeReview by remember(uniqueMediaKey) { mutableStateOf<TitleReview?>(null) }
 
     var isCastExpanded by remember(uniqueMediaKey) { mutableStateOf(false) }
 
@@ -231,7 +228,6 @@ fun DetailScreen(
     val detailListState = rememberLazyListState()
     val sharedTransitionScope = LocalSharedTransitionScope.current
     val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
-    val activeSharedCardKey = LocalActiveSharedCardKey.current
 
     val sharedPosterModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
@@ -352,6 +348,56 @@ fun DetailScreen(
             }
         } finally {
             isRecsLoaded = true
+        }
+    }
+
+    // Lazily load TMDB written reviews for the bottom Ratings & Reviews section
+    LaunchedEffect(uniqueMediaKey, reloadNonce) {
+        if (reviews.isNotEmpty() && reloadNonce == 0) {
+            isReviewsLoaded = true
+            return@LaunchedEffect
+        }
+        isReviewsLoaded = false
+        withFrameNanos { }
+        delay(80L)
+        try {
+            val fetched = tmdb.fetchReviews(item.id, item.resolvedMediaType)
+            if (fetched.isNotEmpty() || reloadNonce > 0) {
+                reviews = fetched
+            }
+        } finally {
+            isReviewsLoaded = true
+        }
+    }
+
+    // Load IMDb rating & awards via Cinemeta once IMDb ID is known
+    LaunchedEffect(uniqueMediaKey, isDetailLoaded, prefetchImdbId, resolvedPrefetchImdbId, reloadNonce) {
+        val candidateImdbId = prefetchImdbId?.takeIf { it.isNotBlank() }
+            ?: resolvedPrefetchImdbId?.takeIf { it.isNotBlank() }
+        if (candidateImdbId == null && !isDetailLoaded) {
+            isImdbLoading = true
+            return@LaunchedEffect
+        }
+        val cleanId = candidateImdbId
+            ?: runCatching { tmdb.resolveImdbId(item.id, item.resolvedMediaType) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        if (cleanId == null) {
+            isImdbLoading = false
+            return@LaunchedEffect
+        }
+        resolvedPrefetchImdbId = cleanId
+        val cached = tmdb.cachedImdbSummary(cleanId, item.resolvedMediaType)
+        if (cached != null && reloadNonce == 0) {
+            imdbSummary = cached
+            isImdbLoading = false
+            return@LaunchedEffect
+        }
+        isImdbLoading = true
+        try {
+            imdbSummary = tmdb.fetchImdbSummary(cleanId, item.resolvedMediaType)
+        } finally {
+            isImdbLoading = false
         }
     }
 
@@ -485,6 +531,7 @@ fun DetailScreen(
             .map(::formatMoodTag)
     }
     val resolvedRating = (movieDetail?.voteAverage ?: showDetail?.voteAverage ?: item.voteAverage)?.takeIf { it > 0.0 }
+    val resolvedVoteCount = (movieDetail?.voteCount ?: showDetail?.voteCount)?.takeIf { it > 0 }
     val qualityBadge = remember(activeProgress?.streamTitle) {
         detectQualityBadge(activeProgress?.streamTitle)
     }
@@ -509,60 +556,26 @@ fun DetailScreen(
     val likeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val muteFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val castMoreFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val tabFocusRequesters = remember(uniqueMediaKey) { DetailSectionTab.entries.associateWith { FocusRequester() } }
-    val firstSeasonFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val firstRecFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val firstTrailerFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val firstReviewFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
 
     var isHeroComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isCastMoreComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isTabsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isSeasonsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isRecsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var isTrailersComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var isReviewsComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     val hasMuteButton = trailerSource != null && !hasPlayerError
     val showCastMoreButton = cast.size > 3
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
     val showEpisodesOrTrailersButton = (isTV && showSeasonsSection) || (!isTV && youtubeVideos.isNotEmpty())
-    val availableTabs = remember(isTV, showSeasonsSection, youtubeVideos, isDetailLoaded) {
-        buildList {
-            if (isTV && (showSeasonsSection || !isDetailLoaded)) add(DetailSectionTab.EPISODES)
-            add(DetailSectionTab.MORE_LIKE_THIS)
-            if (youtubeVideos.isNotEmpty() || !isDetailLoaded) add(DetailSectionTab.TRAILERS)
-        }
-    }
-    LaunchedEffect(availableTabs) {
-        if (selectedTab !in availableTabs) {
-            selectedTab = availableTabs.firstOrNull() ?: DetailSectionTab.MORE_LIKE_THIS
-        }
-    }
+    val hasActiveOverlay = showEpisodesMoreOverlay || showMoreLikeThisOverlay || activeReview != null
 
-    val activeTabFocusRequester = tabFocusRequesters.getValue(selectedTab)
     val heroOrDefault = if (isHeroComposed) moreLikeFocusRequester else FocusRequester.Default
-    val firstContentBelowTabs = when (selectedTab) {
-        DetailSectionTab.EPISODES -> if (showSeasonsSection && isSeasonsComposed) firstSeasonFocusRequester else FocusRequester.Default
-        DetailSectionTab.MORE_LIKE_THIS -> if (recs.isNotEmpty() && isRecsComposed) firstRecFocusRequester else FocusRequester.Default
-        DetailSectionTab.TRAILERS -> if (youtubeVideos.isNotEmpty() && isTrailersComposed) firstTrailerFocusRequester else FocusRequester.Default
-    }
     val firstBelowHero = when {
         showCastMoreButton && isCastMoreComposed -> castMoreFocusRequester
-        isTabsComposed -> activeTabFocusRequester
-        else -> firstContentBelowTabs
+        reviews.isNotEmpty() && isReviewsComposed -> firstReviewFocusRequester
+        else -> FocusRequester.Cancel
     }
-    val belowInfo = when {
-        isTabsComposed -> activeTabFocusRequester
-        else -> firstContentBelowTabs
-    }
-    val aboveTabs = when {
-        showCastMoreButton && isCastMoreComposed -> castMoreFocusRequester
-        else -> heroOrDefault
-    }
-    val aboveTabContent = when {
-        isTabsComposed -> activeTabFocusRequester
-        showCastMoreButton && isCastMoreComposed -> castMoreFocusRequester
-        else -> heroOrDefault
-    }
+    val belowInfo = if (reviews.isNotEmpty() && isReviewsComposed) firstReviewFocusRequester else FocusRequester.Cancel
+    val aboveReviews = if (showCastMoreButton && isCastMoreComposed) castMoreFocusRequester else heroOrDefault
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
 
@@ -586,22 +599,11 @@ fun DetailScreen(
                 detailListState.firstVisibleItemScrollOffset > 0
         }
     }
-    BackHandler(enabled = isRouteActive && isDetailScrolled && !showEpisodesMoreOverlay) {
+    BackHandler(enabled = isRouteActive && isDetailScrolled && !hasActiveOverlay) {
         scope.launch {
             detailListState.animateScrollToItem(0)
             withFrameNanos { }
-            val targetRequester = if (selectedTab == DetailSectionTab.EPISODES && showEpisodesOrTrailersButton) {
-                episodesMoreFocusRequester
-            } else {
-                playFocusRequester
-            }
-            val focused = runCatching {
-                targetRequester.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (!focused) {
-                runCatching { playFocusRequester.requestFocus() }
-            }
+            runCatching { playFocusRequester.requestFocus() }
         }
     }
     BackHandler(enabled = isRouteActive && showEpisodesMoreOverlay) {
@@ -609,6 +611,13 @@ fun DetailScreen(
         scope.launch {
             withFrameNanos { }
             runCatching { episodesMoreFocusRequester.requestFocus() }
+        }
+    }
+    BackHandler(enabled = isRouteActive && showMoreLikeThisOverlay) {
+        showMoreLikeThisOverlay = false
+        scope.launch {
+            withFrameNanos { }
+            runCatching { moreLikeFocusRequester.requestFocus() }
         }
     }
 
@@ -630,8 +639,8 @@ fun DetailScreen(
             }
         }
 
-        // Start trailer ~1s after backdrop is shown (or immediately when selected from Trailers tab)
-        LaunchedEffect(detailCardKey, canAutoplayTrailer, isScrolledPastHero, showEpisodesMoreOverlay, trailerSource, manualTrailerVideo) {
+        // Start trailer ~1s after backdrop is shown (or immediately when selected from Trailers overlay)
+        LaunchedEffect(detailCardKey, canAutoplayTrailer, isScrolledPastHero, hasActiveOverlay, trailerSource, manualTrailerVideo) {
             val source = trailerSource
             if (!canAutoplayTrailer || source == null) {
                 if (isLaunchingWatch || (!autoplayPreviews && manualTrailerVideo == null) || source == null) {
@@ -641,7 +650,7 @@ fun DetailScreen(
                 }
                 return@LaunchedEffect
             }
-            if (isScrolledPastHero || showEpisodesMoreOverlay) {
+            if (isScrolledPastHero || hasActiveOverlay) {
                 playerHolder.pause(detailCardKey)
                 return@LaunchedEffect
             }
@@ -649,7 +658,7 @@ fun DetailScreen(
                 playerHolder.resume(detailCardKey, muted = isMuted)
             } else {
                 if (manualTrailerVideo == null) delay(650L)
-                if (!isScrolledPastHero && !showEpisodesMoreOverlay && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
+                if (!isScrolledPastHero && !hasActiveOverlay && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
                     playerHolder.play(cardKey = detailCardKey, source = source, muted = isMuted)
                 }
             }
@@ -720,16 +729,16 @@ fun DetailScreen(
             }
         }
 
-        val recColumns = 3
-        val recRows = remember(recs) { recs.chunked(recColumns) }
-        val trailerColumns = 2
-        val trailerRows = remember(youtubeVideos) { youtubeVideos.chunked(trailerColumns) }
+        val reviewColumns = 2
+        val reviewRows = remember(reviews) { reviews.chunked(reviewColumns) }
 
         LazyColumn(
             state = detailListState,
-            contentPadding = PaddingValues(bottom = vPad + 16.dp),
+            contentPadding = PaddingValues(bottom = vPad + 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = !hasActiveOverlay }
         ) {
             // 1. Hero
             item(key = "hero", contentType = "hero") {
@@ -823,12 +832,7 @@ fun DetailScreen(
                         showEpisodesMoreOverlay = true
                     },
                     onMoreLikeThisClick = {
-                        selectedTab = DetailSectionTab.MORE_LIKE_THIS
-                        scope.launch {
-                            detailListState.animateScrollToItem(2)
-                            withFrameNanos { }
-                            runCatching { tabFocusRequesters.getValue(DetailSectionTab.MORE_LIKE_THIS).requestFocus() }
-                        }
+                        showMoreLikeThisOverlay = true
                     }
                 )
             }
@@ -977,346 +981,165 @@ fun DetailScreen(
                 }
             }
 
-            // 3. Netflix-style Section Tabs (Episodes / More Like This / Trailers & More)
-            item(key = "detail_section_tabs", contentType = "detail_tabs") {
-                DisposableEffect(Unit) {
-                    isTabsComposed = true
-                    onDispose { isTabsComposed = false }
-                }
-                DetailSectionTabsBar(
-                    tabs = availableTabs,
-                    selectedTab = selectedTab,
-                    tabFocusRequesters = tabFocusRequesters,
-                    onSelectTab = { selectedTab = it },
-                    upRequester = aboveTabs,
-                    downRequester = firstContentBelowTabs,
-                    modifier = Modifier.padding(horizontal = hPad, vertical = 4.dp)
+            // 3. IMDb & TMDB Ratings & Reviews
+            item(key = "ratings_reviews_header", contentType = "ratings_reviews_header") {
+                DetailRatingsSummarySection(
+                    imdbSummary = imdbSummary,
+                    isImdbLoading = isImdbLoading,
+                    tmdbRating = resolvedRating,
+                    tmdbVoteCount = resolvedVoteCount,
+                    reviewCount = reviews.size,
+                    modifier = Modifier.padding(start = hPad, end = hPad, top = 8.dp)
                 )
             }
 
-            when (selectedTab) {
-                DetailSectionTab.EPISODES -> {
-                    if (showSeasonsSection) {
-                        item(key = "episodes_header", contentType = "episodes_header") {
-                            DisposableEffect(Unit) {
-                                isSeasonsComposed = true
-                                onDispose { isSeasonsComposed = false }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+            if (!isReviewsLoaded && reviews.isEmpty()) {
+                item(key = "reviews_skeleton", contentType = "reviews_skeleton") {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                    ) {
+                        repeat(reviewColumns) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = hPad, vertical = 4.dp)
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CineCard)
+                                    .border(1.dp, CineBorder, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 18.dp, vertical = 16.dp)
                             ) {
-                                CineSeasonDropdown(
-                                    seasonNumbers = seasonNumbers,
-                                    selectedSeason = selectedSeason,
-                                    onSelectSeason = { seasonNum ->
-                                        selectedSeason = seasonNum
-                                        scope.launch {
-                                            loadingEpisodes = true
-                                            episodes = runCatching {
-                                                tmdb.fetchSeasonEpisodes(item.id, seasonNum)
-                                            }.getOrDefault(emptyList())
-                                            loadingEpisodes = false
-                                        }
-                                    },
-                                    triggerFocusRequester = firstSeasonFocusRequester,
-                                    isActive = isRouteActive,
-                                    accentColor = CineAccentRed,
-                                    triggerModifier = Modifier.focusProperties {
-                                        up = aboveTabContent
-                                        left = FocusRequester.Cancel
-                                        right = FocusRequester.Cancel
-                                    }
-                                )
-                                if (!loadingEpisodes && episodes.isNotEmpty()) {
-                                    Text(
-                                        text = "${episodes.size} Episode${if (episodes.size == 1) "" else "s"}",
-                                        color = CineTextSecondary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-
-                        if (loadingEpisodes) {
-                            item(key = "episodes_skeleton", contentType = "episodes_skeleton") {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = hPad, vertical = 4.dp)
-                                ) {
-                                    repeat(3) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(176.dp)
-                                                    .aspectRatio(16f / 9f)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(CineCard)
-                                            )
-                                            Column(
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(0.55f)
-                                                        .height(14.dp)
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(CineSurface)
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth(0.90f)
-                                                        .height(12.dp)
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(CineCard)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else if (episodes.isNotEmpty()) {
-                            itemsIndexed(
-                                items = episodes,
-                                key = { _, ep -> "ep_${item.id}_${ep.seasonNumber}_${ep.episodeNumber}" },
-                                contentType = { _, _ -> "episode_row" }
-                            ) { epIndex, ep ->
-                                val epProgress = if (
-                                    activeProgress?.season == ep.seasonNumber &&
-                                    activeProgress.episode == ep.episodeNumber
-                                ) {
-                                    activeProgress.progressFraction
-                                } else {
-                                    0.0
-                                }
-                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad)) {
-                                    EpisodeRowNetflix(
-                                        ep = ep,
-                                        progressFraction = epProgress,
-                                        onClick = {
-                                            launchWatch(
-                                                season = ep.seasonNumber,
-                                                episode = ep.episodeNumber,
-                                                episodeTitle = ep.name,
-                                                resumeSeconds = if (epProgress in 0.02..0.92) {
-                                                    activeProgress?.positionSeconds
-                                                } else {
-                                                    null
-                                                }
-                                            )
-                                        },
-                                        modifier = Modifier.focusProperties {
-                                            if (epIndex == 0 && isSeasonsComposed) {
-                                                up = firstSeasonFocusRequester
-                                            }
-                                            left = FocusRequester.Cancel
-                                            right = FocusRequester.Cancel
-                                        }
-                                    )
-                                    if (epIndex < episodes.lastIndex) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(0.5.dp)
-                                                .background(Color.White.copy(alpha = 0.08f))
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            item(key = "episodes_empty", contentType = "episodes_empty") {
-                                Text(
-                                    text = "No episode details available for Season $selectedSeason.",
-                                    color = CineTextSecondary,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(horizontal = hPad, vertical = 12.dp)
+                                        .fillMaxWidth(0.45f)
+                                        .height(14.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CineSurface)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.95f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.82f)
+                                        .height(12.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
                                 )
                             }
                         }
                     }
                 }
+            } else if (reviewRows.isNotEmpty()) {
+                itemsIndexed(
+                    items = reviewRows,
+                    key = { _, row -> "review_row_${item.id}_${row.joinToString("_") { it.id }}" },
+                    contentType = { _, _ -> "review_row" }
+                ) { rowIndex, row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                    ) {
+                        row.forEachIndexed { colIndex, review ->
+                            val isFirstCard = rowIndex == 0 && colIndex == 0
+                            val isFirstRow = rowIndex == 0
+                            val isLastRow = rowIndex == reviewRows.lastIndex
+                            val isFirstCol = colIndex == 0
+                            val isLastCol = colIndex == row.lastIndex
 
-                DetailSectionTab.MORE_LIKE_THIS -> {
-                    if (recRows.isNotEmpty()) {
-                        itemsIndexed(
-                            items = recRows,
-                            key = { _, row ->
-                                "rec_row_${item.id}_${row.joinToString("_") { "${it.resolvedMediaType.rawValue}_${it.id}" }}"
+                            key("review_${review.id}") {
+                                if (isFirstCard) {
+                                    DisposableEffect(Unit) {
+                                        isReviewsComposed = true
+                                        onDispose { isReviewsComposed = false }
+                                    }
+                                }
+                                DetailReviewCard(
+                                    review = review,
+                                    onClick = { activeReview = review },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(
+                                            if (isFirstCard) Modifier.focusRequester(firstReviewFocusRequester)
+                                            else Modifier
+                                        )
+                                        .focusProperties {
+                                            if (isFirstRow) up = aboveReviews
+                                            if (isLastRow) down = FocusRequester.Cancel
+                                            if (isFirstCol) left = FocusRequester.Cancel
+                                            if (isLastCol) right = FocusRequester.Cancel
+                                        }
+                                )
+                            }
+                        }
+                        repeat(reviewColumns - row.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                item(key = "reviews_empty", contentType = "reviews_empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CineCard)
+                            .border(1.dp, CineBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 18.dp, vertical = 16.dp)
+                    ) {
+                        Text(
+                            text = if (isDetailLoaded) {
+                                "No written TMDB reviews yet for this title."
+                            } else {
+                                "Loading reviews…"
                             },
-                            contentType = { _, _ -> "more_like_this_row" }
-                        ) { rowIndex, row ->
-                            val rowVisibleState = remember(uniqueMediaKey, rowIndex) {
-                                MutableTransitionState(false).apply { targetState = true }
-                            }
-                            AnimatedVisibility(
-                                visibleState = rowVisibleState,
-                                enter = fadeIn(tween(durationMillis = 320, easing = FastOutSlowInEasing)),
-                                exit = fadeOut(tween(180))
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    verticalAlignment = Alignment.Top,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = hPad)
-                                ) {
-                                    row.forEachIndexed { colIndex, rec ->
-                                        val stableKey = "rec_${item.id}_${rec.resolvedMediaType.rawValue}_${rec.id}"
-                                        val recCardKey = "detail_$stableKey"
-                                        val isFirstCard = rowIndex == 0 && colIndex == 0
-                                        val isFirstRow = rowIndex == 0
-                                        val isFirstCol = colIndex == 0
-                                        val isLastInRow = colIndex == row.lastIndex
-
-                                        key(stableKey) {
-                                            if (isFirstCard) {
-                                                DisposableEffect(Unit) {
-                                                    isRecsComposed = true
-                                                    onDispose { isRecsComposed = false }
-                                                }
-                                            }
-                                            MoreLikeThisCardTV(
-                                                item = rec,
-                                                cardKey = recCardKey,
-                                                staggerIndex = rowIndex * recColumns + colIndex,
-                                                onClick = {
-                                                    activeSharedCardKey?.value = recCardKey
-                                                    onOpenDetail(rec)
-                                                },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .then(
-                                                        if (isFirstCard) Modifier.focusRequester(firstRecFocusRequester)
-                                                        else Modifier
-                                                    )
-                                                    .focusProperties {
-                                                        if (isFirstRow) {
-                                                            up = aboveTabContent
-                                                        }
-                                                        if (isFirstCol) left = FocusRequester.Cancel
-                                                        if (isLastInRow) right = FocusRequester.Cancel
-                                                    }
-                                            )
-                                        }
-                                    }
-                                    repeat(recColumns - row.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    } else if (!isRecsLoaded && loadError == null && item.resolvedMediaType != MediaType.PERSON && tmdb.hasKey) {
-                        item(key = "more_like_this_skeleton", contentType = "more_like_this_skeleton") {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = hPad, vertical = 4.dp)
-                            ) {
-                                repeat(recColumns) {
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .aspectRatio(16f / 9f)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(CineCard)
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        item(key = "more_like_this_empty", contentType = "more_like_this_empty") {
-                            Text(
-                                text = "No similar titles found.",
-                                color = CineTextSecondary,
-                                fontSize = 14.sp,
-                                modifier = Modifier.padding(horizontal = hPad, vertical = 12.dp)
-                            )
-                        }
-                    }
-                }
-
-                DetailSectionTab.TRAILERS -> {
-                    if (trailerRows.isNotEmpty()) {
-                        itemsIndexed(
-                            items = trailerRows,
-                            key = { _, row -> "trailer_row_${item.id}_${row.joinToString("_") { it.id }}" },
-                            contentType = { _, _ -> "trailer_row" }
-                        ) { rowIndex, row ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalAlignment = Alignment.Top,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = hPad)
-                            ) {
-                                row.forEachIndexed { colIndex, video ->
-                                    val isFirstCard = rowIndex == 0 && colIndex == 0
-                                    val isFirstRow = rowIndex == 0
-                                    val isFirstCol = colIndex == 0
-                                    val isLastInRow = colIndex == row.lastIndex
-
-                                    key("trailer_${video.id}") {
-                                        if (isFirstCard) {
-                                            DisposableEffect(Unit) {
-                                                isTrailersComposed = true
-                                                onDispose { isTrailersComposed = false }
-                                            }
-                                        }
-                                        TrailerCardNetflix(
-                                            video = video,
-                                            isPlaying = activeTrailerVideo?.key == video.key && isVideoShowing,
-                                            onClick = {
-                                                manualTrailerVideo = video
-                                                layoutStore.setTrailerMuted(false)
-                                                scope.launch {
-                                                    detailListState.animateScrollToItem(0)
-                                                    withFrameNanos { }
-                                                    runCatching { playFocusRequester.requestFocus() }
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .then(
-                                                    if (isFirstCard) Modifier.focusRequester(firstTrailerFocusRequester)
-                                                    else Modifier
-                                                )
-                                                .focusProperties {
-                                                    if (isFirstRow) up = aboveTabContent
-                                                    if (isFirstCol) left = FocusRequester.Cancel
-                                                    if (isLastInRow) right = FocusRequester.Cancel
-                                                }
-                                        )
-                                    }
-                                }
-                                repeat(trailerColumns - row.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    } else {
-                        item(key = "trailers_empty", contentType = "trailers_empty") {
-                            Text(
-                                text = if (isDetailLoaded) "No trailers available for this title." else "Loading trailers…",
-                                color = CineTextSecondary,
-                                fontSize = 14.sp,
-                                modifier = Modifier.padding(horizontal = hPad, vertical = 12.dp)
-                            )
-                        }
+                            color = CineTextSecondary,
+                            fontSize = 13.5.sp
+                        )
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showMoreLikeThisOverlay,
+            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            MoreLikeThisOverlay(
+                parentMediaId = item.id,
+                title = resolvedTitle,
+                isTV = isTV,
+                year = resolvedYear,
+                runtimeOrSeasons = resolvedRuntime,
+                certification = resolvedCert,
+                backdropUrl = resolvedArt,
+                logoUrl = resolvedLogo,
+                recs = recs,
+                isRecsLoaded = isRecsLoaded,
+                onOpenDetail = { rec ->
+                    showMoreLikeThisOverlay = false
+                    onOpenDetail(rec)
+                }
+            )
+        }
+
+        activeReview?.let { review ->
+            ReviewReaderDialog(
+                review = review,
+                onDismiss = { activeReview = null }
+            )
         }
 
         AnimatedVisibility(

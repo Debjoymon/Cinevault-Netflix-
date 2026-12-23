@@ -40,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -75,6 +78,11 @@ internal fun MoreLikeThisCardTV(
     cardKey: String,
     onClick: () -> Unit,
     staggerIndex: Int = 0,
+    artFocusRequester: FocusRequester? = null,
+    isFirstRow: Boolean = false,
+    isLastRow: Boolean = false,
+    isFirstCol: Boolean = false,
+    isLastCol: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -198,6 +206,12 @@ internal fun MoreLikeThisCardTV(
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .then(sharedArtModifier)
+                .then(if (artFocusRequester != null) Modifier.focusRequester(artFocusRequester) else Modifier)
+                .focusProperties {
+                    if (isFirstRow) up = FocusRequester.Cancel
+                    if (isFirstCol) left = FocusRequester.Cancel
+                    if (isLastCol) right = FocusRequester.Cancel
+                }
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (imageRequest != null) {
@@ -355,7 +369,12 @@ internal fun MoreLikeThisCardTV(
                     isCircle = true,
                     pulseGlow = false,
                     onFocusStateChange = { isAddFocused = it },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier
+                        .size(32.dp)
+                        .focusProperties {
+                            if (isLastCol) right = FocusRequester.Cancel
+                            if (isLastRow) down = FocusRequester.Cancel
+                        }
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
