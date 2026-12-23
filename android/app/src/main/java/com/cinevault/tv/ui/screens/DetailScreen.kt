@@ -657,6 +657,7 @@ fun DetailScreen(
         val hPad = 48.dp
         val vPad = 27.dp
         val heroHeight = maxHeight
+        val heroActionWidth = (maxWidth * 0.30f).coerceIn(228.dp, 340.dp)
         val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
 
         val isScrolledPastHero by remember(heroHeightPx) {
@@ -1202,7 +1203,7 @@ fun DetailScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .width((maxWidth * 0.30f).coerceIn(228.dp, 340.dp))
+                                    .width(heroActionWidth)
                                     .focusRequester(playFocusRequester)
                                     .focusProperties {
                                         up = addFocusRequester
@@ -1227,7 +1228,7 @@ fun DetailScreen(
                                         }
                                     },
                                     modifier = Modifier
-                                        .width((maxWidth * 0.30f).coerceIn(228.dp, 340.dp))
+                                        .width(heroActionWidth)
                                         .focusRequester(episodesMoreFocusRequester)
                                         .focusProperties {
                                             up = playFocusRequester
@@ -1250,7 +1251,7 @@ fun DetailScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .width((maxWidth * 0.30f).coerceIn(228.dp, 340.dp))
+                                    .width(heroActionWidth)
                                     .focusRequester(moreLikeFocusRequester)
                                     .focusProperties {
                                         up = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else playFocusRequester
