@@ -30,10 +30,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 import okhttp3.CacheControl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -464,11 +466,11 @@ class TMDBService(
         @SerialName("combined_credits") val combinedCredits: CombinedCredits? = null
     )
 
-    private suspend fun tmdbGetRaw(
+    private fun buildTmdbRequest(
         endpoint: String,
         params: Map<String, String> = emptyMap(),
         bypassHttpCache: Boolean = false
-    ): String = withContext(Dispatchers.IO) {
+    ): Request {
         val key = effectiveKey
         if (key.isEmpty()) {
             throw IOException("TMDB API Key missing. Please add your free TMDB API key in Settings.")
@@ -490,8 +492,15 @@ class TMDBService(
         if (bypassHttpCache) {
             reqBuilder.cacheControl(CacheControl.FORCE_NETWORK)
         }
+        return reqBuilder.build()
+    }
 
-        val call = client.newCall(reqBuilder.build())
+    private suspend fun tmdbGetRaw(
+        endpoint: String,
+        params: Map<String, String> = emptyMap(),
+        bypassHttpCache: Boolean = false
+    ): String = withContext(Dispatchers.IO) {
+        val call = client.newCall(buildTmdbRequest(endpoint, params, bypassHttpCache))
         val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cause ->
             if (cause is CancellationException) {
                 runCatching { call.cancel() }
@@ -512,13 +521,32 @@ class TMDBService(
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     private suspend inline fun <reified T> tmdbGet(
         endpoint: String,
         params: Map<String, String> = emptyMap(),
         bypassHttpCache: Boolean = false
     ): T = withContext(Dispatchers.IO) {
-        val body = tmdbGetRaw(endpoint, params, bypassHttpCache)
-        json.decodeFromString<T>(body)
+        val call = client.newCall(buildTmdbRequest(endpoint, params, bypassHttpCache))
+        val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                runCatching { call.cancel() }
+            }
+        }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    if (response.code == 401) {
+                        throw IOException("Invalid TMDB API key or token (HTTP 401).")
+                    }
+                    throw IOException("TMDB error HTTP ${response.code}")
+                }
+                val body = response.body ?: throw IOException("Empty TMDB response")
+                json.decodeFromStream<T>(body.byteStream())
+            }
+        } finally {
+            cancelHandle?.dispose()
+        }
     }
 
     private data class FeedSlot(
