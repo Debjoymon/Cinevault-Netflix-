@@ -356,8 +356,8 @@ internal fun SettingsRow(
     value: String? = null,
     icon: ImageVector? = null,
     enabled: Boolean = true,
-    showChevron: Boolean = onClick != null && value != null,
     onClick: (() -> Unit)? = null,
+    showChevron: Boolean = onClick != null && value != null,
     trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -612,5 +612,3 @@ internal fun <T> SettingsChoiceDialog(
         }
     }
 }
-
-
