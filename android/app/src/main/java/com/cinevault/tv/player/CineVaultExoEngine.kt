@@ -109,8 +109,8 @@ data class ExoBufferConfig(
                 ExoBufferConfig(
                     minBufferMs = 15_000,
                     maxBufferMs = 50_000,
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 1_250,
-                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 5_000 else 3_500,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 750,
+                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 5_000 else 3_000,
                     backBufferMs = 10_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
@@ -118,8 +118,8 @@ data class ExoBufferConfig(
                 ExoBufferConfig(
                     minBufferMs = 30_000,
                     maxBufferMs = 120_000,
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 1_500,
-                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 6_000 else 4_000,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 900,
+                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 6_000 else 3_500,
                     backBufferMs = 15_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
