@@ -545,7 +545,7 @@ fun ShowcaseRowTV(
     val showMetadataPanel by remember(isRowActive, rowExpandProvider) {
         derivedStateOf { isRowActive || rowExpandProvider() > 0.01f }
     }
-    val focusBoostAnim by animateFloatAsState(
+    val focusBoostState = animateFloatAsState(
         targetValue = if (isContentFocused) 1f else 0f,
         animationSpec = SHOWCASE_SPRING,
         label = "showcaseFocusBoost"
@@ -666,7 +666,7 @@ fun ShowcaseRowTV(
                                 (1f - abs(d)).coerceIn(0f, 1f) * rowExpandProvider().coerceIn(0f, 1f)
                             },
                             rowExpandProvider = rowExpandProvider,
-                            focusBoostProvider = { focusBoostAnim },
+                            focusBoostProvider = { focusBoostState.value },
                             isContentFocusedProvider = isContentFocusedProvider,
                             isSettledActive = isRowActive && isSelected && settledOnCard,
                             keepBackdropMounted = keepBackdropMounted,
@@ -786,6 +786,22 @@ private fun ShowcaseCardNode(
     val context = LocalContext.current
     val extraWPx = expandedWPx - posterWPx
     val cornerRadius = remember(cornerRadiusPx) { CornerRadius(cornerRadiusPx, cornerRadiusPx) }
+    val focusStroke = remember(focusStrokePx) { Stroke(width = focusStrokePx) }
+    val restingStroke = remember(restingStrokePx) { Stroke(width = restingStrokePx) }
+    val focusInnerCorner = remember(cornerRadiusPx, focusStrokePx) {
+        val r = (cornerRadiusPx - focusStrokePx * 0.5f).coerceAtLeast(0f)
+        CornerRadius(r, r)
+    }
+    val restingInnerCorner = remember(cornerRadiusPx, restingStrokePx) {
+        val r = (cornerRadiusPx - restingStrokePx * 0.5f).coerceAtLeast(0f)
+        CornerRadius(r, r)
+    }
+    val collapsedClipShape = remember(posterWPx, cornerRadiusPx) {
+        ClipWidthRoundedShape(posterWPx.roundToInt().toFloat(), cornerRadiusPx)
+    }
+    val expandedClipShape = remember(expandedWPx, cornerRadiusPx) {
+        ClipWidthRoundedShape(expandedWPx.roundToInt().toFloat(), cornerRadiusPx)
+    }
 
     val posterUrl = item.cardPosterURL
     val backdropUrl = resolvedCardBackdropUrl(item, fallbackBackdropUrl)
@@ -908,19 +924,19 @@ private fun ShowcaseCardNode(
                         color = color,
                         topLeft = Offset(half, half),
                         size = Size((curW - strokeW).coerceAtLeast(0f), (size.height - strokeW).coerceAtLeast(0f)),
-                        cornerRadius = CornerRadius(
-                            (cornerRadiusPx - half).coerceAtLeast(0f),
-                            (cornerRadiusPx - half).coerceAtLeast(0f)
-                        ),
-                        style = Stroke(width = strokeW)
+                        cornerRadius = if (focused) focusInnerCorner else restingInnerCorner,
+                        style = if (focused) focusStroke else restingStroke
                     )
                 }
             }
             .graphicsLayer {
                 val expand = expandProvider().coerceIn(0f, 1f)
-                val curW = (posterWPx + extraWPx * expand).roundToInt().toFloat()
                 clip = true
-                shape = ClipWidthRoundedShape(curW, cornerRadiusPx)
+                shape = when {
+                    expand <= 0.001f -> collapsedClipShape
+                    expand >= 0.999f -> expandedClipShape
+                    else -> ClipWidthRoundedShape((posterWPx + extraWPx * expand).roundToInt().toFloat(), cornerRadiusPx)
+                }
             }
             .background(CineCard)
             .drawWithContent {
