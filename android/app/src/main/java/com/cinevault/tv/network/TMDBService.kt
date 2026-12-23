@@ -94,7 +94,10 @@ data class TVDetailBundle(
 @Immutable
 data class PersonDetailBundle(
     val person: PersonDetail,
-    val credits: List<MediaItem>
+    val credits: List<MediaItem>,
+    val movies: List<MediaItem> = emptyList(),
+    val shows: List<MediaItem> = emptyList(),
+    val directing: List<MediaItem> = emptyList()
 )
 
 class TMDBService(
@@ -412,9 +415,40 @@ class TMDBService(
     private data class SeasonResponse(val episodes: List<EpisodeItem> = emptyList())
 
     @Serializable
+    private data class PersonCrewCredit(
+        val id: Int,
+        val title: String? = null,
+        val name: String? = null,
+        val overview: String? = null,
+        @SerialName("poster_path") val posterPath: String? = null,
+        @SerialName("backdrop_path") val backdropPath: String? = null,
+        @SerialName("vote_average") val voteAverage: Double? = null,
+        @SerialName("release_date") val releaseDate: String? = null,
+        @SerialName("first_air_date") val firstAirDate: String? = null,
+        @SerialName("media_type") val mediaType: String? = null,
+        @SerialName("genre_ids") val genreIds: List<Int>? = null,
+        val job: String? = null,
+        val department: String? = null
+    ) {
+        fun toMediaItem(): MediaItem = MediaItem(
+            id = id,
+            title = title,
+            name = name,
+            overview = overview,
+            posterPath = posterPath,
+            backdropPath = backdropPath,
+            voteAverage = voteAverage,
+            releaseDate = releaseDate,
+            firstAirDate = firstAirDate,
+            mediaType = mediaType,
+            genreIds = genreIds
+        )
+    }
+
+    @Serializable
     private data class CombinedCredits(
         val cast: List<MediaItem>? = null,
-        val crew: List<MediaItem>? = null
+        val crew: List<PersonCrewCredit>? = null
     )
 
     @Serializable
@@ -1377,19 +1411,52 @@ class TMDBService(
             knownForDepartment = payload.knownForDepartment,
             profilePath = payload.profilePath
         )
-        val all = (payload.combinedCredits?.cast.orEmpty()) + (payload.combinedCredits?.crew.orEmpty())
-        val seen = HashSet<String>()
-        val credits = mutableListOf<MediaItem>()
-        for (item in all) {
-            if (item.posterPath == null) continue
-            val type = item.mediaType ?: if (item.title != null) "movie" else "tv"
-            val key = "$type:${item.id}"
-            if (seen.add(key)) {
-                credits.add(item)
+        val castItems = payload.combinedCredits?.cast.orEmpty()
+        val crewRaw = payload.combinedCredits?.crew.orEmpty()
+        val crewItems = crewRaw.map { it.toMediaItem() }
+
+        fun dedupeAndSort(source: List<MediaItem>, limit: Int): List<MediaItem> {
+            val seen = HashSet<String>()
+            val out = mutableListOf<MediaItem>()
+            for (item in source) {
+                if (item.posterPath == null) continue
+                val type = item.mediaType ?: if (item.title != null) "movie" else "tv"
+                val key = "$type:${item.id}"
+                if (seen.add(key)) {
+                    out.add(item)
+                }
             }
+            out.sortByDescending { it.voteAverage ?: 0.0 }
+            return out.take(limit)
         }
-        credits.sortByDescending { it.voteAverage ?: 0.0 }
-        val bundle = PersonDetailBundle(person = person, credits = credits.take(24))
+
+        val all = castItems + crewItems
+        val credits = dedupeAndSort(all, 24)
+        val movies = dedupeAndSort(
+            all.filter { (it.mediaType ?: if (it.title != null) "movie" else "tv") == "movie" },
+            36
+        )
+        val shows = dedupeAndSort(
+            all.filter { (it.mediaType ?: if (it.title != null) "movie" else "tv") == "tv" },
+            36
+        )
+        val directing = dedupeAndSort(
+            crewRaw.filter { credit ->
+                credit.department.equals("Directing", ignoreCase = true) ||
+                    credit.job.equals("Director", ignoreCase = true) ||
+                    credit.job.equals("Creator", ignoreCase = true) ||
+                    credit.job.equals("Showrunner", ignoreCase = true)
+            }.map { it.toMediaItem() },
+            36
+        )
+
+        val bundle = PersonDetailBundle(
+            person = person,
+            credits = credits,
+            movies = movies,
+            shows = shows,
+            directing = directing
+        )
         personDetailCache.put(id, bundle)
         return bundle
     }

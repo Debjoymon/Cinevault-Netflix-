@@ -1,30 +1,29 @@
 package com.cinevault.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,31 +33,46 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.Image
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PersonDetail
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
-import com.cinevault.tv.ui.theme.CineAccentRed
-import com.cinevault.tv.ui.theme.CineBorder
-import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+private enum class PersonCreditTab(val label: String) {
+    MOVIES("Movies"),
+    SHOWS("TV Shows"),
+    DIRECTING("Directing")
+}
+
+private val PersonPortraitFallback = Color(0xFF1C1C1C)
+private val SkeletonSurface = Color(0xFF161616)
 
 @Composable
 fun PersonScreen(
@@ -66,6 +80,8 @@ fun PersonScreen(
     onBack: () -> Unit,
     onOpenDetail: (MediaItem) -> Unit
 ) {
+    BackHandler(onBack = onBack)
+
     val context = LocalContext.current
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
@@ -74,11 +90,23 @@ fun PersonScreen(
     val continueWatching by store.continueWatching.collectAsState()
     val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
 
-    var person by remember { mutableStateOf<PersonDetail?>(null) }
-    var credits by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var person by remember(personId) { mutableStateOf<PersonDetail?>(null) }
+    var movieCredits by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var showCredits by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var directingCredits by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var isLoading by remember(personId) { mutableStateOf(true) }
+    var errorMessage by remember(personId) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
+
+    var selectedTab by remember(personId) { mutableStateOf(PersonCreditTab.MOVIES) }
+    var hasInitializedTab by remember(personId) { mutableStateOf(false) }
+    var hasRequestedInitialFocus by remember(personId) { mutableStateOf(false) }
+
+    val gridState = rememberLazyGridState()
+    val firstGridFocusRequester = remember(personId) { FocusRequester() }
+    val tabFocusRequesters = remember(personId) {
+        PersonCreditTab.entries.associateWith { FocusRequester() }
+    }
 
     LaunchedEffect(personId, reloadNonce) {
         isLoading = true
@@ -86,149 +114,436 @@ fun PersonScreen(
         try {
             val bundle = tmdb.fetchPersonDetail(personId)
             person = bundle.person
-            credits = bundle.credits
+            movieCredits = bundle.movies
+            showCredits = bundle.shows
+            directingCredits = bundle.directing
+            if (!hasInitializedTab) {
+                selectedTab = when {
+                    bundle.person.knownForDepartment.equals("Directing", ignoreCase = true) &&
+                        bundle.directing.isNotEmpty() -> PersonCreditTab.DIRECTING
+                    bundle.movies.isNotEmpty() -> PersonCreditTab.MOVIES
+                    bundle.shows.isNotEmpty() -> PersonCreditTab.SHOWS
+                    bundle.directing.isNotEmpty() -> PersonCreditTab.DIRECTING
+                    else -> PersonCreditTab.MOVIES
+                }
+                hasInitializedTab = true
+            }
         } catch (e: Exception) {
-            errorMessage = e.localizedMessage ?: "Failed to load profile."
+            errorMessage = e.localizedMessage ?: "Failed to load filmography."
         }
         isLoading = false
     }
 
-    val hPad = 42.dp
+    val availableTabs = remember(movieCredits, showCredits, directingCredits) {
+        buildList {
+            if (movieCredits.isNotEmpty()) add(PersonCreditTab.MOVIES)
+            if (showCredits.isNotEmpty()) add(PersonCreditTab.SHOWS)
+            if (directingCredits.isNotEmpty()) add(PersonCreditTab.DIRECTING)
+        }
+    }
+
+    val activeItems = remember(selectedTab, movieCredits, showCredits, directingCredits) {
+        when (selectedTab) {
+            PersonCreditTab.MOVIES -> movieCredits
+            PersonCreditTab.SHOWS -> showCredits
+            PersonCreditTab.DIRECTING -> directingCredits
+        }
+    }
+
+    val activeTabRequester = tabFocusRequesters.getValue(
+        if (selectedTab in availableTabs) selectedTab else (availableTabs.firstOrNull() ?: PersonCreditTab.MOVIES)
+    )
+
+    LaunchedEffect(selectedTab) {
+        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+            gridState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(isLoading, activeItems.isNotEmpty()) {
+        if (isLoading || hasRequestedInitialFocus || activeItems.isEmpty()) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            val ok = runCatching {
+                firstGridFocusRequester.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                hasRequestedInitialFocus = true
+                break
+            }
+            delay(35L)
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
-            .padding(horizontal = hPad, vertical = 28.dp)
     ) {
-        val avatarSize = (maxWidth * 0.11f).coerceIn(84.dp, 140.dp)
-        val gridMinSize = (maxWidth * 0.16f).coerceIn(124.dp, 196.dp)
+        val hPad = (maxWidth * 0.042f).coerceIn(32.dp, 56.dp)
+        val vPad = (maxHeight * 0.06f).coerceIn(28.dp, 48.dp)
+        val leftRailWidth = (maxWidth * 0.27f).coerceIn(230.dp, 320.dp)
+        val paneGap = (maxWidth * 0.045f).coerceIn(28.dp, 52.dp)
+        val columns = 4
+
         when {
             isLoading -> {
-                CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.align(Alignment.Center))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(paneGap),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = hPad, vertical = vPad)
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.width(leftRailWidth)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(108.dp)
+                                .aspectRatio(3f / 4f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SkeletonSurface)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(22.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.White.copy(alpha = 0.12f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.White.copy(alpha = 0.07f))
+                        )
+                        repeat(3) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(if (it == 2) 0.65f else 0.92f)
+                                    .height(11.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                            )
+                        }
+                    }
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        repeat(2) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                repeat(columns) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(2f / 3f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(SkeletonSurface)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
+
             errorMessage != null -> {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.align(Alignment.Center)
                 ) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(44.dp))
-                    Text("Failed to Load Profile", color = CineTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(errorMessage.orEmpty(), color = CineTextSecondary, fontSize = 14.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Unable to load profile",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        color = CineTextSecondary,
+                        fontSize = 13.5.sp
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(top = 6.dp)
+                    ) {
                         CineTVButton(text = "Back", onClick = onBack)
                         CineTVButton(text = "Retry", isPrimary = true, onClick = { reloadNonce++ })
                     }
                 }
             }
+
             person != null -> {
                 val p = person!!
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = gridMinSize),
-                    contentPadding = PaddingValues(bottom = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.fillMaxSize()
+                val initials = remember(p.name) {
+                    val parts = p.name.trim().split(Regex("[\\s-]+")).filter { it.isNotEmpty() }
+                    when {
+                        parts.size >= 2 -> "${parts.first().first()}${parts.last().first()}".uppercase(Locale.US)
+                        else -> parts.firstOrNull()?.take(2)?.uppercase(Locale.US) ?: "?"
+                    }
+                }
+                val photoRequest = remember(p.photoURL) {
+                    p.photoURL?.let { url ->
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .crossfade(true)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .size(260, 346)
+                            .scale(Scale.FILL)
+                            .build()
+                    }
+                }
+                val metaLine = remember(p.knownForDepartment, p.birthday, p.placeOfBirth) {
+                    buildList {
+                        p.knownForDepartment?.takeIf { it.isNotBlank() }?.let(::add)
+                        p.birthday?.takeIf { it.length >= 4 }?.let { add("Born ${it.substring(0, 4)}") }
+                        p.placeOfBirth?.takeIf { it.isNotBlank() }?.let(::add)
+                    }.joinToString(" · ")
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(paneGap),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = hPad)
                 ) {
-                    item(
-                        key = "person_header",
-                        contentType = "person_header",
-                        span = { GridItemSpan(maxLineSpan) }
+                    // Left Rail: rounded portrait, clean bio, Movies / TV Shows / Directing tab rail
+                    Column(
+                        modifier = Modifier
+                            .width(leftRailWidth)
+                            .fillMaxHeight()
+                            .padding(top = vPad, bottom = vPad)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            CineTVIconButton(
-                                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                size = 46.dp,
-                                onClick = onBack
-                            )
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(22.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(avatarSize)
-                                        .clip(CircleShape)
-                                        .background(CineCard)
-                                        .border(1.5.dp, CineBorder, CircleShape)
-                                ) {
-                                    val photoRequest = remember(p.photoURL) {
-                                        p.photoURL?.let { url ->
-                                            ImageRequest.Builder(context)
-                                                .data(url)
-                                                .crossfade(true)
-                                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                                .diskCachePolicy(CachePolicy.ENABLED)
-                                                .size(240, 240)
-                                                .build()
-                                        }
-                                    }
-                                    if (photoRequest != null) {
-                                        Image(
-                                            painter = rememberAsyncImagePainter(model = photoRequest),
-                                            contentDescription = p.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(Icons.Default.Person, contentDescription = null, tint = CineTextSecondary, modifier = Modifier.size(44.dp))
-                                    }
-                                }
-
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val portraitShape = RoundedCornerShape(8.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(108.dp)
+                                .aspectRatio(3f / 4f)
+                                .clip(portraitShape)
+                                .background(PersonPortraitFallback)
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), portraitShape)
+                        ) {
+                            if (photoRequest != null) {
+                                val painter = rememberAsyncImagePainter(model = photoRequest)
+                                if (painter.state is AsyncImagePainter.State.Error) {
                                     Text(
-                                        text = p.name,
-                                        color = CineTextPrimary,
-                                        fontSize = 28.sp,
+                                        text = initials,
+                                        color = Color.White.copy(alpha = 0.36f),
+                                        fontSize = 26.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    if (!p.knownForDepartment.isNullOrBlank()) {
-                                        Text(p.knownForDepartment, color = CineAccentRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    if (!p.placeOfBirth.isNullOrBlank()) {
-                                        Text(p.placeOfBirth, color = CineTextSecondary, fontSize = 13.sp)
-                                    }
+                                } else {
+                                    Image(
+                                        painter = painter,
+                                        contentDescription = p.name,
+                                        contentScale = ContentScale.Crop,
+                                        alignment = Alignment.TopCenter,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
-                            }
-
-                            if (!p.biography.isNullOrBlank()) {
+                            } else {
                                 Text(
-                                    text = p.biography,
-                                    color = CineTextSecondary,
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                    maxLines = 5
+                                    text = initials,
+                                    color = Color.White.copy(alpha = 0.36f),
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
 
-                            if (credits.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("Known For", color = CineTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = p.name,
+                            color = Color.White,
+                            fontSize = 26.sp,
+                            lineHeight = 31.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 16.dp)
+                        )
+
+                        if (metaLine.isNotEmpty()) {
+                            Text(
+                                text = metaLine,
+                                color = Color.White.copy(alpha = 0.56f),
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 5.dp)
+                            )
+                        }
+
+                        if (!p.biography.isNullOrBlank()) {
+                            Text(
+                                text = p.biography.trim(),
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 12.dp)
+                            )
+                        }
+
+                        if (availableTabs.isNotEmpty()) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 26.dp)
+                            ) {
+                                availableTabs.forEachIndexed { index, tab ->
+                                    val count = when (tab) {
+                                        PersonCreditTab.MOVIES -> movieCredits.size
+                                        PersonCreditTab.SHOWS -> showCredits.size
+                                        PersonCreditTab.DIRECTING -> directingCredits.size
+                                    }
+                                    val isSelected = tab == selectedTab
+                                    PersonRailTabRow(
+                                        label = tab.label,
+                                        countText = count.toString(),
+                                        isSelected = isSelected,
+                                        onClick = { selectedTab = tab },
+                                        modifier = Modifier
+                                            .focusRequester(tabFocusRequesters.getValue(tab))
+                                            .focusProperties {
+                                                if (index == 0) up = FocusRequester.Cancel
+                                                if (index == availableTabs.lastIndex) down = FocusRequester.Cancel
+                                                left = FocusRequester.Cancel
+                                                right = if (activeItems.isNotEmpty()) {
+                                                    firstGridFocusRequester
+                                                } else {
+                                                    FocusRequester.Cancel
+                                                }
+                                            }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    items(
-                        items = credits,
-                        key = { "${it.mediaType ?: "m"}-${it.id}" },
-                        contentType = { "person_credit" }
-                    ) { item ->
-                        val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
-                        MoviePosterCardTV(
-                            item = item,
-                            cardKey = "person_${personId}_${typeKey}_${item.id}",
-                            libraryEntry = entries["$typeKey:${item.id}"],
-                            progressItem = progressById[item.id],
-                            onClick = { onOpenDetail(item) }
-                        )
+                    // Right Pane: clean 4-column poster grid
+                    if (activeItems.isNotEmpty()) {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(top = vPad, bottom = vPad + 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            itemsIndexed(
+                                items = activeItems,
+                                key = { _, credit -> "${selectedTab.name}_${credit.mediaType ?: "m"}_${credit.id}" },
+                                contentType = { _, _ -> "person_credit_card" }
+                            ) { index, credit ->
+                                val typeKey = if (credit.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                                val isFirstCol = index % columns == 0
+                                val isLastCol = index % columns == columns - 1 || index == activeItems.lastIndex
+                                val isFirstRow = index < columns
+
+                                MoviePosterCardTV(
+                                    item = credit,
+                                    cardKey = "person_${personId}_${selectedTab.name}_${typeKey}_${credit.id}",
+                                    focusRequester = if (index == 0) firstGridFocusRequester else null,
+                                    libraryEntry = entries["$typeKey:${credit.id}"],
+                                    progressItem = progressById[credit.id],
+                                    onClick = { onOpenDetail(credit) },
+                                    modifier = Modifier.focusProperties {
+                                        if (isFirstCol) left = activeTabRequester
+                                        if (isLastCol) right = FocusRequester.Cancel
+                                        if (isFirstRow) up = FocusRequester.Cancel
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            Text(
+                                text = "No ${selectedTab.label.lowercase(Locale.US)} credits found.",
+                                color = CineTextSecondary,
+                                fontSize = 14.sp
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PersonRailTabRow(
+    label: String,
+    countText: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(6.dp)
+    val bgColor = when {
+        isFocused -> Color(0xFF4F4F4F).copy(alpha = 0.92f)
+        isSelected -> Color(0xFF3E3E3E).copy(alpha = 0.85f)
+        else -> Color.Transparent
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bgColor)
+            .border(
+                width = if (isFocused) 2.dp else 0.dp,
+                color = if (isFocused) Color.White else Color.Transparent,
+                shape = shape
+            )
+            .onFocusChanged { isFocused = it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 11.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected || isFocused) Color.White else Color.White.copy(alpha = 0.70f),
+            fontSize = 15.sp,
+            fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp)
+        )
+        Text(
+            text = countText,
+            color = if (isSelected || isFocused) Color.White.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.46f),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }

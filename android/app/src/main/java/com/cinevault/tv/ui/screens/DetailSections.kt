@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -54,7 +55,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,297 +66,430 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.model.ImdbMetaSummary
-import com.cinevault.tv.model.ReviewSource
 import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.theme.CineBorder
-import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineSurface
-import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
 
 private val ImdbGold = Color(0xFFF5C518)
-private val TmdbTeal = Color(0xFF01B4E4)
-private val TmdbNavy = Color(0xFF0D253F)
+private val CardSurface = Color(0xFF161616)
+private val CardSurfaceFocused = Color(0xFF222222)
+private val PersonCardFallback = Color(0xFF1C1C1C)
+
+private val PersonBottomScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.48f to Color.Transparent,
+        1.0f to Color.Black.copy(alpha = 0.88f)
+    )
+)
+
+internal data class DetailPersonEntry(
+    val id: Int,
+    val name: String,
+    val role: String,
+    val photoUrl: String?,
+    val initials: String
+)
 
 @Composable
-internal fun DetailRatingsSummarySection(
+internal fun DetailCastCrewSection(
+    people: List<DetailPersonEntry>,
+    firstItemFocusRequester: FocusRequester,
+    upRequester: FocusRequester,
+    downRequester: FocusRequester,
+    hPad: Dp,
+    onSelectPerson: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "Cast & Crew",
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = hPad)
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            itemsIndexed(
+                items = people,
+                key = { _, person -> "person_${person.id}_${person.role}" },
+                contentType = { _, _ -> "detail_person_card" }
+            ) { index, person ->
+                DetailPersonCard(
+                    person = person,
+                    onClick = { onSelectPerson(person.id) },
+                    modifier = Modifier
+                        .then(
+                            if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
+                            else Modifier
+                        )
+                        .focusProperties {
+                            up = upRequester
+                            down = downRequester
+                            if (index == 0) left = FocusRequester.Cancel
+                            if (index == people.lastIndex) right = FocusRequester.Cancel
+                        }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailPersonCard(
+    person: DetailPersonEntry,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var isFocused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    val imageRequest = remember(person.photoUrl) {
+        person.photoUrl?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .crossfade(true)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(280, 374)
+                .scale(Scale.FILL)
+                .build()
+        }
+    }
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = shape,
+        containerColor = PersonCardFallback,
+        focusedContainerColor = PersonCardFallback,
+        borderWidth = if (isFocused) 2.dp else 1.dp,
+        borderColor = if (isFocused) Color.White else Color.White.copy(alpha = 0.08f),
+        focusedBorderWidth = 2.dp,
+        glowColor = Color.Transparent,
+        focusedScale = 1.04f,
+        focusedElevation = 0.dp,
+        restingElevation = 0.dp,
+        cornerRadius = 8.dp,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it },
+        modifier = modifier
+            .width(122.dp)
+            .aspectRatio(3f / 4f)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (imageRequest != null) {
+                val painter = rememberAsyncImagePainter(model = imageRequest)
+                if (painter.state is AsyncImagePainter.State.Error) {
+                    PersonInitialsFallback(initials = person.initials)
+                } else {
+                    Image(
+                        painter = painter,
+                        contentDescription = person.name,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                PersonInitialsFallback(initials = person.initials)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PersonBottomScrim)
+            )
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    text = person.name,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (person.role.isNotBlank()) {
+                    Text(
+                        text = person.role,
+                        color = Color.White.copy(alpha = 0.68f),
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonInitialsFallback(initials: String) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PersonCardFallback)
+            .padding(bottom = 24.dp)
+    ) {
+        Text(
+            text = initials,
+            color = Color.White.copy(alpha = 0.34f),
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+internal fun DetailReviewsSection(
     imdbSummary: ImdbMetaSummary?,
     isImdbLoading: Boolean,
     tmdbRating: Double?,
     tmdbVoteCount: Int?,
-    reviewCount: Int,
+    reviews: List<TitleReview>,
+    isReviewsLoaded: Boolean,
+    firstItemFocusRequester: FocusRequester,
+    upRequester: FocusRequester,
+    hPad: Dp,
+    onSelectReview: (TitleReview) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val imdbScoreText = imdbSummary?.ratingText
+        ?: imdbSummary?.rating?.let { String.format(Locale.US, "%.1f", it) }
+    val tmdbScoreText = tmdbRating?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
+    val hasAnyRating = isImdbLoading || imdbScoreText != null || tmdbScoreText != null
+
     Column(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color.White.copy(alpha = 0.12f))
-        )
-
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = hPad)
         ) {
             Text(
-                text = "RATINGS & REVIEWS",
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.6.sp,
+                text = "Reviews",
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
-            if (reviewCount > 0) {
-                Text(
-                    text = "$reviewCount written review${if (reviewCount == 1) "" else "s"}",
-                    color = CineTextSecondary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
-            }
-        }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            // IMDb Rating & Awards Card
-            val imdbScoreText = imdbSummary?.ratingText
-                ?: imdbSummary?.rating?.let { String.format(Locale.US, "%.1f", it) }
-            RatingSourceCard(
-                badgeText = "IMDb",
-                badgeBg = ImdbGold,
-                badgeFg = Color.Black,
-                scoreText = imdbScoreText,
-                isLoading = isImdbLoading && imdbSummary == null,
-                subtitle = imdbSummary?.awards ?: "IMDb Audience Score",
-                modifier = Modifier.weight(1f)
-            )
-
-            // TMDB Rating & Community Count Card
-            val tmdbScoreText = tmdbRating?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
-            val tmdbSubtitle = remember(tmdbVoteCount, reviewCount) {
-                buildList {
-                    tmdbVoteCount?.takeIf { it > 0 }?.let { add("${formatVoteCount(it)} ratings") }
-                    if (reviewCount > 0) add("$reviewCount review${if (reviewCount == 1) "" else "s"}")
-                }.joinToString(" · ").ifEmpty { "TMDB Community Score" }
-            }
-            RatingSourceCard(
-                badgeText = "TMDB",
-                badgeBg = TmdbTeal,
-                badgeFg = TmdbNavy,
-                scoreText = tmdbScoreText,
-                isLoading = false,
-                subtitle = tmdbSubtitle,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun RatingSourceCard(
-    badgeText: String,
-    badgeBg: Color,
-    badgeFg: Color,
-    scoreText: String?,
-    isLoading: Boolean,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = modifier
-            .clip(shape)
-            .background(CineCard)
-            .border(1.dp, CineBorder, shape)
-            .padding(horizontal = 18.dp, vertical = 14.dp)
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.Start
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(badgeBg)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = badgeText,
-                    color = badgeFg,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.5.sp,
-                    maxLines = 1
-                )
-            }
-            when {
-                isLoading -> {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 58.dp, height = 24.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(CineSurface)
-                    )
-                }
-                scoreText != null -> {
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = scoreText,
-                            color = Color.White,
-                            fontSize = 26.sp,
-                            lineHeight = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
+            if (hasAnyRating) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isImdbLoading && imdbScoreText == null) {
+                        InlineRatingToken(
+                            label = "IMDb",
+                            labelColor = ImdbGold,
+                            score = "…",
+                            suffix = null
                         )
+                    } else if (imdbScoreText != null) {
+                        InlineRatingToken(
+                            label = "IMDb",
+                            labelColor = ImdbGold,
+                            score = imdbScoreText,
+                            suffix = "/10"
+                        )
+                    }
+
+                    if ((isImdbLoading || imdbScoreText != null) && tmdbScoreText != null) {
                         Text(
-                            text = "/10",
-                            color = CineTextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier.padding(bottom = 3.dp)
+                            text = "·",
+                            color = Color.White.copy(alpha = 0.28f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (tmdbScoreText != null) {
+                        val voteSuffix = tmdbVoteCount?.takeIf { it > 0 }?.let { "(${formatVoteCount(it)})" }
+                        InlineRatingToken(
+                            label = "TMDB",
+                            labelColor = Color.White.copy(alpha = 0.52f),
+                            score = tmdbScoreText,
+                            suffix = voteSuffix
                         )
                     }
                 }
-                else -> {
-                    Text(
-                        text = "N/A",
-                        color = CineTextSecondary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
             }
         }
 
-        Box(
-            modifier = Modifier
-                .size(width = 1.dp, height = 42.dp)
-                .background(Color.White.copy(alpha = 0.10f))
-        )
+        imdbSummary?.awards?.takeIf { it.isNotBlank() }?.let { awards ->
+            Text(
+                text = awards,
+                color = Color.White.copy(alpha = 0.54f),
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = hPad)
+            )
+        }
 
-        Text(
-            text = subtitle,
-            color = Color.White.copy(alpha = 0.80f),
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        when {
+            !isReviewsLoaded && reviews.isEmpty() -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad, vertical = 4.dp)
+                ) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .width(360.dp)
+                                .height(156.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CardSurface)
+                        )
+                    }
+                }
+            }
+
+            reviews.isNotEmpty() -> {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    itemsIndexed(
+                        items = reviews,
+                        key = { _, review -> "review_${review.id}" },
+                        contentType = { _, _ -> "detail_review_card" }
+                    ) { index, review ->
+                        DetailReviewCard(
+                            review = review,
+                            onClick = { onSelectReview(review) },
+                            modifier = Modifier
+                                .then(
+                                    if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
+                                    else Modifier
+                                )
+                                .focusProperties {
+                                    up = upRequester
+                                    down = FocusRequester.Cancel
+                                    if (index == 0) left = FocusRequester.Cancel
+                                    if (index == reviews.lastIndex) right = FocusRequester.Cancel
+                                }
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                Text(
+                    text = "No written reviews yet.",
+                    color = Color.White.copy(alpha = 0.48f),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = hPad, vertical = 2.dp)
+                )
+            }
+        }
     }
 }
 
 @Composable
-internal fun DetailReviewCard(
+private fun InlineRatingToken(
+    label: String,
+    labelColor: Color,
+    score: String,
+    suffix: String?
+) {
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = 1.dp)
+        )
+        Text(
+            text = score,
+            color = Color.White,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+        if (!suffix.isNullOrBlank()) {
+            Text(
+                text = suffix,
+                color = Color.White.copy(alpha = 0.46f),
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(bottom = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailReviewCard(
     review: TitleReview,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
-    val initial = remember(review.author) {
-        review.author.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "R"
-    }
+    val shape = RoundedCornerShape(8.dp)
     val formattedDate = remember(review.createdAt) { formatReviewDate(review.createdAt) }
 
     CineInteractiveSurface(
         onClick = onClick,
         shape = shape,
-        containerColor = CineCard,
-        focusedContainerColor = Color(0xFF222222),
+        containerColor = CardSurface,
+        focusedContainerColor = CardSurfaceFocused,
         borderWidth = if (isFocused) 2.dp else 1.dp,
-        borderColor = if (isFocused) Color.White else CineBorder,
+        borderColor = if (isFocused) Color.White else Color.White.copy(alpha = 0.08f),
         focusedBorderWidth = 2.dp,
         glowColor = Color.Transparent,
-        focusedScale = 1.015f,
+        focusedScale = 1.02f,
         focusedElevation = 0.dp,
         restingElevation = 0.dp,
-        cornerRadius = 10.dp,
+        cornerRadius = 8.dp,
         pulseGlow = false,
         onFocusStateChange = { isFocused = it },
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .width(368.dp)
+            .height(156.dp)
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(CineSurface)
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                ) {
-                    Text(
-                        text = initial,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = review.author,
-                        color = CineTextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (formattedDate != null) {
-                        Text(
-                            text = formattedDate,
-                            color = CineTextSecondary,
-                            fontSize = 11.5.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                ReviewSourcePill(source = review.source)
-
-                review.rating?.let { rating ->
-                    ReviewRatingBadge(rating = rating)
-                }
-            }
-
             Text(
                 text = review.content,
-                color = Color(0xFFD6D6D6),
+                color = Color.White.copy(alpha = if (isFocused) 0.94f else 0.86f),
                 fontSize = 13.5.sp,
                 lineHeight = 19.5.sp,
                 minLines = 4,
@@ -364,13 +497,59 @@ internal fun DetailReviewCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Text(
-                text = "Read full review",
-                color = if (isFocused) Color.White else CineTextSecondary,
-                fontSize = 12.sp,
-                fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1
-            )
+            Spacer(modifier = Modifier.weight(1f))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                ) {
+                    Text(
+                        text = review.author,
+                        color = Color.White.copy(alpha = if (isFocused) 0.88f else 0.68f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (formattedDate != null) {
+                        Text(
+                            text = "· $formattedDate",
+                            color = Color.White.copy(alpha = 0.42f),
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                review.rating?.let { rating ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = ImdbGold,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = formatRatingScore(rating),
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -385,6 +564,12 @@ internal fun ReviewReaderDialog(
     val closeFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val formattedDate = remember(review.createdAt) { formatReviewDate(review.createdAt) }
+    val metaParts = remember(formattedDate, review.source) {
+        buildList {
+            formattedDate?.let(::add)
+            add(review.source.label)
+        }.joinToString(" · ")
+    }
 
     LaunchedEffect(review.id) {
         withFrameNanos { }
@@ -397,9 +582,9 @@ internal fun ReviewReaderDialog(
             modifier = Modifier
                 .widthIn(min = 480.dp, max = 680.dp)
                 .heightIn(max = 520.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(CineObsidian)
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
@@ -417,36 +602,45 @@ internal fun ReviewReaderDialog(
                         false
                     }
                 }
-                .padding(24.dp)
+                .padding(26.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.weight(1f)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = review.author,
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = review.author,
-                        color = Color.White,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = metaParts,
+                        color = CineTextSecondary,
+                        fontSize = 12.5.sp
                     )
-                    if (formattedDate != null) {
+                    review.rating?.let { rating ->
                         Text(
-                            text = formattedDate,
-                            color = CineTextSecondary,
+                            text = "·",
+                            color = Color.White.copy(alpha = 0.32f),
                             fontSize = 12.5.sp
                         )
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = ImdbGold,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = formatRatingScore(rating),
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
-                }
-                ReviewSourcePill(source = review.source)
-                review.rating?.let { rating ->
-                    ReviewRatingBadge(rating = rating)
                 }
             }
 
@@ -493,59 +687,12 @@ internal fun ReviewReaderDialog(
     }
 }
 
-@Composable
-private fun ReviewSourcePill(source: ReviewSource) {
-    val bg = if (source == ReviewSource.IMDB) ImdbGold else TmdbTeal
-    val fg = if (source == ReviewSource.IMDB) Color.Black else TmdbNavy
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .clip(RoundedCornerShape(3.dp))
-            .background(bg.copy(alpha = 0.92f))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = source.label,
-            color = fg,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 0.4.sp,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun ReviewRatingBadge(rating: Double) {
-    val label = if (rating % 1.0 == 0.0) {
+private fun formatRatingScore(rating: Double): String =
+    if (rating % 1.0 == 0.0) {
         "${rating.toInt()}/10"
     } else {
         "${String.format(Locale.US, "%.1f", rating)}/10"
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(1.dp, ImdbGold.copy(alpha = 0.38f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Default.Star,
-            contentDescription = null,
-            tint = ImdbGold,
-            modifier = Modifier.size(12.dp)
-        )
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
-    }
-}
 
 private fun formatVoteCount(count: Int): String = when {
     count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
@@ -560,180 +707,4 @@ private fun formatReviewDate(rawIso: String?): String? {
         val formatter = SimpleDateFormat("MMM yyyy", Locale.US)
         parser.parse(datePart)?.let(formatter::format)
     }.getOrNull()
-}
-
-internal data class DetailPersonEntry(
-    val id: Int,
-    val name: String,
-    val role: String,
-    val photoUrl: String?,
-    val initials: String
-)
-
-@Composable
-internal fun DetailCastCrewSection(
-    people: List<DetailPersonEntry>,
-    firstItemFocusRequester: FocusRequester,
-    upRequester: FocusRequester,
-    downRequester: FocusRequester,
-    hPad: Dp,
-    onSelectPerson: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(horizontal = hPad)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color.White.copy(alpha = 0.12f))
-        )
-
-        Text(
-            text = "CAST & CREW",
-            color = Color.White.copy(alpha = 0.78f),
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.6.sp,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = hPad)
-        )
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = hPad, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            itemsIndexed(
-                items = people,
-                key = { _, person -> "person_${person.id}_${person.role}" },
-                contentType = { _, _ -> "detail_person_card" }
-            ) { index, person ->
-                DetailPersonCard(
-                    person = person,
-                    onClick = { onSelectPerson(person.id) },
-                    modifier = Modifier
-                        .then(
-                            if (index == 0) Modifier.focusRequester(firstItemFocusRequester)
-                            else Modifier
-                        )
-                        .focusProperties {
-                            up = upRequester
-                            down = downRequester
-                            if (index == 0) left = FocusRequester.Cancel
-                            if (index == people.lastIndex) right = FocusRequester.Cancel
-                        }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailPersonCard(
-    person: DetailPersonEntry,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    var isFocused by remember { mutableStateOf(false) }
-    val imageRequest = remember(person.photoUrl) {
-        person.photoUrl?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .crossfade(true)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(220, 220)
-                .scale(Scale.FILL)
-                .build()
-        }
-    }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.width(112.dp)
-    ) {
-        CineInteractiveSurface(
-            onClick = onClick,
-            shape = CircleShape,
-            containerColor = CineSurface,
-            focusedContainerColor = CineSurface,
-            borderWidth = if (isFocused) 2.5.dp else 1.dp,
-            borderColor = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f),
-            focusedBorderWidth = 2.5.dp,
-            glowColor = Color.Transparent,
-            focusedScale = 1.06f,
-            focusedElevation = 0.dp,
-            restingElevation = 0.dp,
-            isCircle = true,
-            pulseGlow = false,
-            onFocusStateChange = { isFocused = it },
-            modifier = modifier.size(86.dp)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                if (imageRequest != null) {
-                    val painter = rememberAsyncImagePainter(model = imageRequest)
-                    if (painter.state is AsyncImagePainter.State.Error) {
-                        Text(
-                            text = person.initials,
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Image(
-                            painter = painter,
-                            contentDescription = person.name,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                } else {
-                    Text(
-                        text = person.initials,
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = person.name,
-                color = if (isFocused) Color.White else CineTextPrimary,
-                fontSize = 13.sp,
-                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (person.role.isNotBlank()) {
-                Text(
-                    text = person.role,
-                    color = CineTextSecondary,
-                    fontSize = 11.5.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-    }
 }

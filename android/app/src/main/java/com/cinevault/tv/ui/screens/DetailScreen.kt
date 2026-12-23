@@ -15,21 +15,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,7 +39,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -94,7 +88,6 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.util.PerfLogger
@@ -957,13 +950,10 @@ fun DetailScreen(
             }
         }
 
-        val reviewColumns = 2
-        val reviewRows = remember(reviews) { reviews.chunked(reviewColumns) }
-
         LazyColumn(
             state = detailListState,
             contentPadding = PaddingValues(bottom = vPad + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties { canFocus = !hasActiveOverlay }
@@ -1165,133 +1155,24 @@ fun DetailScreen(
                 }
             }
 
-            // 4. IMDb & TMDB Ratings & Reviews
-            item(key = "ratings_reviews_header", contentType = "ratings_reviews_header") {
-                DetailRatingsSummarySection(
+            // 4. IMDb & TMDB Reviews
+            item(key = "ratings_reviews", contentType = "ratings_reviews") {
+                DisposableEffect(reviews.isNotEmpty()) {
+                    isReviewsComposed = reviews.isNotEmpty()
+                    onDispose { isReviewsComposed = false }
+                }
+                DetailReviewsSection(
                     imdbSummary = imdbSummary,
                     isImdbLoading = isImdbLoading,
                     tmdbRating = resolvedRating,
                     tmdbVoteCount = resolvedVoteCount,
-                    reviewCount = reviews.size,
-                    modifier = Modifier.padding(start = hPad, end = hPad, top = 8.dp)
+                    reviews = reviews,
+                    isReviewsLoaded = isReviewsLoaded,
+                    firstItemFocusRequester = firstReviewFocusRequester,
+                    upRequester = aboveReviews,
+                    hPad = hPad,
+                    onSelectReview = { activeReview = it }
                 )
-            }
-
-            if (!isReviewsLoaded && reviews.isEmpty()) {
-                item(key = "reviews_skeleton", contentType = "reviews_skeleton") {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = hPad)
-                    ) {
-                        repeat(reviewColumns) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(CineCard)
-                                    .border(1.dp, CineBorder, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 18.dp, vertical = 16.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.45f)
-                                        .height(14.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(CineSurface)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.95f)
-                                        .height(12.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.82f)
-                                        .height(12.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (reviewRows.isNotEmpty()) {
-                itemsIndexed(
-                    items = reviewRows,
-                    key = { _, row -> "review_row_${item.id}_${row.joinToString("_") { it.id }}" },
-                    contentType = { _, _ -> "review_row" }
-                ) { rowIndex, row ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = hPad)
-                    ) {
-                        row.forEachIndexed { colIndex, review ->
-                            val isFirstCard = rowIndex == 0 && colIndex == 0
-                            val isFirstRow = rowIndex == 0
-                            val isLastRow = rowIndex == reviewRows.lastIndex
-                            val isFirstCol = colIndex == 0
-                            val isLastCol = colIndex == row.lastIndex
-
-                            key("review_${review.id}") {
-                                if (isFirstCard) {
-                                    DisposableEffect(Unit) {
-                                        isReviewsComposed = true
-                                        onDispose { isReviewsComposed = false }
-                                    }
-                                }
-                                DetailReviewCard(
-                                    review = review,
-                                    onClick = { activeReview = review },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .then(
-                                            if (isFirstCard) Modifier.focusRequester(firstReviewFocusRequester)
-                                            else Modifier
-                                        )
-                                        .focusProperties {
-                                            if (isFirstRow) up = aboveReviews
-                                            if (isLastRow) down = FocusRequester.Cancel
-                                            if (isFirstCol) left = FocusRequester.Cancel
-                                            if (isLastCol) right = FocusRequester.Cancel
-                                        }
-                                )
-                            }
-                        }
-                        repeat(reviewColumns - row.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            } else {
-                item(key = "reviews_empty", contentType = "reviews_empty") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = hPad)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CineCard)
-                            .border(1.dp, CineBorder, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 18.dp, vertical = 16.dp)
-                    ) {
-                        Text(
-                            text = if (isDetailLoaded) {
-                                "No written TMDB reviews yet for this title."
-                            } else {
-                                "Loading reviews…"
-                            },
-                            color = CineTextSecondary,
-                            fontSize = 13.5.sp
-                        )
-                    }
-                }
             }
         }
 
