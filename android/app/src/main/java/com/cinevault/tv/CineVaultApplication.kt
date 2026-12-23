@@ -15,6 +15,10 @@ import com.cinevault.tv.player.OfflineDownloadManager
 import com.cinevault.tv.player.SourceFilterStore
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.ui.theme.LayoutModeStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -50,9 +54,16 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val sourceFilterStore: SourceFilterStore by lazy { SourceFilterStore(this) }
     val subtitleSettingsStore: SubtitleSettingsStore by lazy { SubtitleSettingsStore(this) }
 
+    private val appWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        appWarmupScope.launch {
+            // Pre-warm SharedPreferences & hydration off the main thread before HomeViewModel mounts.
+            tmdbService
+            libraryStore
+        }
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

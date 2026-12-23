@@ -3,6 +3,10 @@ package com.cinevault.tv.viewmodel
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
@@ -348,6 +352,7 @@ class HomeViewModel : ViewModel() {
                         _isFromCache.value = true
                         _isLoading.value = false
                         _errorMessage.value = null
+                        prefetchFirstRowArt(disk, priority)
                     }
                 }
             } else {
@@ -361,6 +366,7 @@ class HomeViewModel : ViewModel() {
                 _isFromCache.value = false
                 _errorMessage.value = null
                 _isLoading.value = false
+                prefetchFirstRowArt(initial, priority)
 
                 // Defer the remaining lower-fold rows briefly so above-the-fold posters decode first;
                 // scrolling down or switching tabs calls requestRemainingRows() to load immediately.
@@ -390,6 +396,42 @@ class HomeViewModel : ViewModel() {
 
     fun clearPendingFocusRestore() {
         _pendingFocusRestoreKey.value = null
+    }
+
+    private fun prefetchFirstRowArt(feed: HomeFeed, priority: String) {
+        val source = when (priority) {
+            "shows" -> feed.trendingTV.ifEmpty { feed.trending.filter { it.resolvedMediaType == MediaType.TV } }
+            "movies" -> feed.trending.filter { it.resolvedMediaType == MediaType.MOVIE }
+            else -> feed.trending
+        }
+        val topItems = source.take(6)
+        if (topItems.isEmpty()) return
+        val loader = app.imageLoader
+        topItems.firstOrNull()?.cardBackdropURL?.let { url ->
+            loader.enqueue(
+                ImageRequest.Builder(app)
+                    .data(url)
+                    .size(780, 439)
+                    .scale(Scale.FILL)
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            )
+        }
+        for (item in topItems) {
+            val url = item.cardPosterURL ?: continue
+            loader.enqueue(
+                ImageRequest.Builder(app)
+                    .data(url)
+                    .size(342, 513)
+                    .scale(Scale.FILL)
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            )
+        }
     }
 
     private fun buildCategoryRows(
