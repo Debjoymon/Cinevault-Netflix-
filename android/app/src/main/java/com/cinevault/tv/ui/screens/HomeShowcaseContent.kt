@@ -107,7 +107,7 @@ import com.cinevault.tv.ui.components.SHOWCASE_SPRING
 import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.StreamingPlatformRowTV
-import com.cinevault.tv.ui.components.rememberHeroRotationProgress
+import com.cinevault.tv.ui.components.rememberHeroAutoRotate
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -123,10 +123,9 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlin.random.Random
 
 private const val HERO_MAX_ROTATION_ITEMS = 6
-private const val HERO_AUTO_ROTATE_MS = 6000L
+private const val HERO_AUTO_ROTATE_MS = 7000L
 
 @Composable
 internal fun TVShowcaseHomeContent(
@@ -205,11 +204,9 @@ internal fun TVShowcaseHomeContent(
     }
     val libraryStore = app.libraryStore
     val libraryEntries by libraryStore.entries.collectAsState()
-    var isHeroAutoPlaying by remember { mutableStateOf(true) }
-    var isHeroRandomRotation by remember { mutableStateOf(true) }
     var heroResetNonce by remember { mutableIntStateOf(0) }
     var heroButtonsExplicitlyFocused by remember { mutableStateOf(false) }
-    var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Watch Now, 1 = My List, 2 = Details
+    var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Play, 1 = My List, 2 = More Info
     val heroExpandAnim = remember { Animatable(if (isHeroActive) 1f else 0f) }
     val showHeroBanner by remember {
         derivedStateOf { heroExpandAnim.value > 0.01f }
@@ -217,19 +214,11 @@ internal fun TVShowcaseHomeContent(
 
     val safeActiveRow = if (rows.isEmpty()) 0 else (activeRowByCategory[category] ?: 0).coerceIn(0, rows.lastIndex)
 
-    fun advanceHeroSlide(direction: Int = 1) {
+    fun advanceHeroSlide() {
         val count = heroItems.size
         if (count <= 1) return
         heroResetNonce++
-        heroIndex = when {
-            direction > 0 && isHeroRandomRotation && count > 2 -> {
-                var candidate = Random.nextInt(count)
-                if (candidate == safeHeroIndex) candidate = (candidate + 1) % count
-                candidate
-            }
-            direction < 0 -> (safeHeroIndex - 1 + count) % count
-            else -> (safeHeroIndex + 1) % count
-        }
+        heroIndex = (safeHeroIndex + 1) % count
     }
 
     LaunchedEffect(isHeroActive, heroItem == null) {
@@ -241,13 +230,12 @@ internal fun TVShowcaseHomeContent(
 
     val shouldAutoRotateHero = isRouteActive &&
         isHeroActive &&
-        isHeroAutoPlaying &&
         heroItems.size > 1
-    val heroRotationProgress = rememberHeroRotationProgress(
+    rememberHeroAutoRotate(
         isRunning = shouldAutoRotateHero,
-        durationMs = HERO_AUTO_ROTATE_MS,
+        intervalMs = HERO_AUTO_ROTATE_MS,
         resetKey = Triple(safeHeroIndex, heroResetNonce, category),
-        onElapsed = { advanceHeroSlide(1) }
+        onElapsed = { advanceHeroSlide() }
     )
 
     LaunchedEffect(safeHeroIndex, heroItems) {
@@ -636,36 +624,23 @@ internal fun TVShowcaseHomeContent(
             if (heroItem != null && showHeroBanner) {
                 val activeHeroKey = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
                 val heroEyebrow = when (category) {
-                    HomeCategory.SHOWS -> "TOP SERIES"
-                    HomeCategory.MOVIES -> "TOP FILM"
-                    HomeCategory.HOME -> "TRENDING"
+                    HomeCategory.SHOWS -> "SERIES"
+                    HomeCategory.MOVIES -> "FILM"
+                    HomeCategory.HOME -> if (heroItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM"
                 }
                 CinematicHeroBanner(
                     heroItems = heroItems,
                     heroIndex = safeHeroIndex,
-                    eyebrowPrefix = heroEyebrow,
+                    eyebrowLabel = heroEyebrow,
                     progressItem = progressByKey[activeHeroKey],
                     inWatchlist = libraryEntries[activeHeroKey]?.isWatchlist == true,
                     trailerRepository = trailerRepository,
-                    rotationProgress = heroRotationProgress,
-                    rotationDurationMs = HERO_AUTO_ROTATE_MS,
-                    isAutoPlaying = isHeroAutoPlaying,
-                    isRandomRotation = isHeroRandomRotation,
                     focusedButtonIndex = heroButtonIndex,
                     isHeroFocused = isContentFocused && isHeroActive,
                     horizontalPadding = horizontalPadding,
                     topClearance = topPadding,
                     contentBottomInset = (heroCanvasHeight - heroRowStartY + 18.dp).coerceAtLeast(24.dp),
                     isCompactHeight = viewport.isCompactHeight,
-                    showRightRail = true,
-                    onSelectSlide = { idx ->
-                        heroIndex = idx.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
-                        heroResetNonce++
-                    },
-                    onPrevSlide = { advanceHeroSlide(-1) },
-                    onNextSlide = { advanceHeroSlide(1) },
-                    onToggleAutoPlay = { isHeroAutoPlaying = !isHeroAutoPlaying },
-                    onToggleRandom = { isHeroRandomRotation = !isHeroRandomRotation },
                     onClickPlay = {
                         runCatching { stageFocusRequester.requestFocus() }
                         isHeroActive = true

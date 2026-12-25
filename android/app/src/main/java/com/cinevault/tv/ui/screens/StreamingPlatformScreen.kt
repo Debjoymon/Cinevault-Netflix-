@@ -84,7 +84,7 @@ import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.CinematicHeroBanner
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.prefetchPosterCards
-import com.cinevault.tv.ui.components.rememberHeroRotationProgress
+import com.cinevault.tv.ui.components.rememberHeroAutoRotate
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -96,7 +96,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
-import kotlin.random.Random
 
 private val platformMediaTypeFilters = listOf(
     "all" to "All",
@@ -381,32 +380,18 @@ fun StreamingPlatformScreen(
             .take(6)
     }
     var platformHeroIndex by remember(platform.id, selectedMediaType) { mutableIntStateOf(0) }
-    var isPlatformHeroAutoPlaying by remember(platform.id) { mutableStateOf(true) }
-    var isPlatformHeroRandom by remember(platform.id) { mutableStateOf(true) }
-    var platformHeroResetNonce by remember(platform.id) { mutableIntStateOf(0) }
     val safePlatformHeroIndex = if (heroItems.isEmpty()) 0 else platformHeroIndex.coerceIn(0, heroItems.lastIndex)
     val spotlightItem = heroItems.getOrNull(safePlatformHeroIndex)
 
-    fun advancePlatformHero(direction: Int = 1) {
-        val count = heroItems.size
-        if (count <= 1) return
-        platformHeroResetNonce++
-        platformHeroIndex = when {
-            direction > 0 && isPlatformHeroRandom && count > 2 -> {
-                var next = Random.nextInt(count)
-                if (next == safePlatformHeroIndex) next = (next + 1) % count
-                next
+    rememberHeroAutoRotate(
+        isRunning = isRouteActive && !isGridMode && heroItems.size > 1,
+        intervalMs = 7000L,
+        resetKey = Pair(safePlatformHeroIndex, selectedMediaType),
+        onElapsed = {
+            if (heroItems.size > 1) {
+                platformHeroIndex = (safePlatformHeroIndex + 1) % heroItems.size
             }
-            direction < 0 -> (safePlatformHeroIndex - 1 + count) % count
-            else -> (safePlatformHeroIndex + 1) % count
         }
-    }
-
-    val platformHeroProgress = rememberHeroRotationProgress(
-        isRunning = isRouteActive && !isGridMode && isPlatformHeroAutoPlaying && heroItems.size > 1,
-        durationMs = 6000L,
-        resetKey = Triple(safePlatformHeroIndex, platformHeroResetNonce, selectedMediaType),
-        onElapsed = { advancePlatformHero(1) }
     )
 
     val headerGradient = remember(platform.id) {
@@ -508,37 +493,24 @@ fun StreamingPlatformScreen(
                                     modifier = Modifier
                                         .padding(horizontal = hPad)
                                         .fillMaxWidth()
-                                        .height(if (viewport.isCompactHeight) 356.dp else 420.dp)
+                                        .height(if (viewport.isCompactHeight) 340.dp else 408.dp)
                                         .clip(heroFrameShape)
-                                        .border(1.dp, Color(0x4400F0FF), heroFrameShape)
+                                        .border(1.dp, CineBorder, heroFrameShape)
                                 ) {
                                     CinematicHeroBanner(
                                         heroItems = heroItems,
                                         heroIndex = safePlatformHeroIndex,
-                                        eyebrowPrefix = platform.name.uppercase(Locale.US),
+                                        eyebrowLabel = platform.name.uppercase(Locale.US),
                                         progressItem = progressByKey[heroKey],
                                         inWatchlist = entries[heroKey]?.isWatchlist == true,
                                         trailerRepository = heroTrailerRepo,
-                                        rotationProgress = platformHeroProgress,
-                                        rotationDurationMs = 6000L,
-                                        isAutoPlaying = isPlatformHeroAutoPlaying,
-                                        isRandomRotation = isPlatformHeroRandom,
                                         focusedButtonIndex = 0,
                                         isHeroFocused = false,
-                                        horizontalPadding = 26.dp,
-                                        topClearance = 18.dp,
-                                        contentBottomInset = 22.dp,
+                                        horizontalPadding = 28.dp,
+                                        topClearance = 20.dp,
+                                        contentBottomInset = 24.dp,
                                         isCompactHeight = viewport.isCompactHeight,
-                                        showRightRail = true,
                                         allowNativeFocus = true,
-                                        onSelectSlide = { idx ->
-                                            platformHeroIndex = idx.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
-                                            platformHeroResetNonce++
-                                        },
-                                        onPrevSlide = { advancePlatformHero(-1) },
-                                        onNextSlide = { advancePlatformHero(1) },
-                                        onToggleAutoPlay = { isPlatformHeroAutoPlaying = !isPlatformHeroAutoPlaying },
-                                        onToggleRandom = { isPlatformHeroRandom = !isPlatformHeroRandom },
                                         onClickPlay = {
                                             onOpenWatch(spotlightItem.toWatchTarget(progressByKey[heroKey]))
                                         },
@@ -845,6 +817,7 @@ private fun PlatformHeaderAndFilters(
 
         // Row 1: Media Type (All / Movies / TV Shows) + View/Sort Mode (Hub / Popular / New / Top Rated)
         LazyRow(
+            contentPadding = PaddingValues(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -898,6 +871,7 @@ private fun PlatformHeaderAndFilters(
                 modifier = Modifier.size(16.dp)
             )
             LazyRow(
+                contentPadding = PaddingValues(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
@@ -998,9 +972,9 @@ private fun PlatformHorizontalRow(
 
         LazyRow(
             state = rowListState,
-            contentPadding = PaddingValues(horizontal = hPad),
+            contentPadding = PaddingValues(horizontal = hPad, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
             itemsIndexed(
                 items = row.items,

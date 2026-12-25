@@ -1026,14 +1026,12 @@ fun MoviePosterCardTV(
                 overflow = TextOverflow.Ellipsis,
                 modifier = sharedTitleModifier
             )
-            if (item.year.isNotEmpty()) {
-                Text(
-                    text = item.year,
-                    color = if (isFocused) Color.White else CineTextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1
-                )
-            }
+            Text(
+                text = item.year.ifEmpty { " " },
+                color = if (isFocused) Color.White else CineTextSecondary,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
         }
     }
 }
