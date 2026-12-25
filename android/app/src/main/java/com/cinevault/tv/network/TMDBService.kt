@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.ChipType
+import com.cinevault.tv.model.CreatorInfo
 import com.cinevault.tv.model.CrewMember
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ExternalIDs
@@ -16,14 +17,20 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
 import com.cinevault.tv.model.PersonDetail
+import com.cinevault.tv.model.ProductionCompany
 import com.cinevault.tv.model.ReviewSource
 import com.cinevault.tv.model.SeasonInfo
 import com.cinevault.tv.model.ShowDetail
+import com.cinevault.tv.model.SpokenLanguage
+import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.model.VideoItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +53,7 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 @Immutable
@@ -102,6 +110,51 @@ data class PersonDetailBundle(
     val directing: List<MediaItem> = emptyList()
 )
 
+@Immutable
+data class PagedMediaResult(
+    val items: List<MediaItem>,
+    val page: Int,
+    val totalPages: Int
+) {
+    val hasMore: Boolean get() = page < totalPages && items.isNotEmpty()
+}
+
+@Immutable
+data class PagedReviewsResult(
+    val items: List<TitleReview>,
+    val page: Int,
+    val totalPages: Int
+) {
+    val hasMore: Boolean get() = page < totalPages && items.isNotEmpty()
+}
+
+@Immutable
+data class StreamingPlatformRowSpec(
+    val id: String,
+    val title: String,
+    val sortMode: String = "popular",
+    val movieGenreIds: String? = null,
+    val tvGenreIds: String? = null,
+    val isRanked: Boolean = false,
+    val minVoteAverage: Double? = null
+)
+
+@Immutable
+data class StreamingPlatformRow(
+    val spec: StreamingPlatformRowSpec,
+    val items: List<MediaItem>,
+    val currentPage: Int = 1,
+    val canLoadMore: Boolean = true
+)
+
+@Immutable
+data class StreamingPlatformFeed(
+    val platform: StreamingPlatform,
+    val mediaType: String,
+    val region: String,
+    val rows: List<StreamingPlatformRow>
+)
+
 class TMDBService(
     context: Context,
     private val okHttpClientProvider: () -> OkHttpClient = {
@@ -140,10 +193,43 @@ class TMDBService(
     private val imdbIdCache = LruCache<String, String>(120)
     private val videosCache = LruCache<String, List<VideoItem>>(80)
     private val quickEnrichmentCache = LruCache<String, QuickCardEnrichment>(100)
-    private val discoverCache = LruCache<String, List<MediaItem>>(40)
+    private val discoverCache = LruCache<String, PagedMediaResult>(60)
+    private val platformFeedCache = LruCache<String, StreamingPlatformFeed>(24)
+    private val platformRegionCache = LruCache<String, String>(24)
     private val cardChipsCache = LruCache<String, List<CardChip>>(100)
     private val reviewsCache = LruCache<String, List<TitleReview>>(60)
     private val imdbSummaryCache = LruCache<String, ImdbMetaSummary>(80)
+    @Volatile
+    private var cachedProviderLogos: Map<Int, String>? = null
+
+    private val sharedRequestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightRequests = ConcurrentHashMap<String, Deferred<Any?>>()
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> coalesceInFlight(
+        key: String,
+        block: suspend () -> T
+    ): T {
+        val existing = inFlightRequests[key]
+        if (existing != null && !existing.isCancelled) {
+            return existing.await() as T
+        }
+        val created = sharedRequestScope.async { block() }
+        val prior = inFlightRequests.putIfAbsent(key, created)
+        val active = if (prior != null && !prior.isCancelled) {
+            created.cancel()
+            prior
+        } else {
+            if (prior != null) {
+                inFlightRequests[key] = created
+            }
+            created.invokeOnCompletion {
+                inFlightRequests.remove(key, created)
+            }
+            created
+        }
+        return active.await() as T
+    }
 
     fun currentCachedHomeFeed(): HomeFeed? =
         if (cachedHomeFeedKey == effectiveKey) cachedHomeFeed else null
@@ -223,8 +309,13 @@ class TMDBService(
         videosCache.evictAll()
         quickEnrichmentCache.evictAll()
         discoverCache.evictAll()
+        platformFeedCache.evictAll()
+        platformRegionCache.evictAll()
+        cachedProviderLogos = null
         cardChipsCache.evictAll()
         reviewsCache.evictAll()
+        inFlightRequests.values.forEach { it.cancel() }
+        inFlightRequests.clear()
         _userApiKey.value = trimmed
     }
 
@@ -248,7 +339,23 @@ class TMDBService(
     )
 
     @Serializable
-    private data class PagedMedia(val results: List<MediaItem> = emptyList())
+    private data class PagedMedia(
+        val page: Int = 1,
+        val results: List<MediaItem> = emptyList(),
+        @SerialName("total_pages") val totalPages: Int = 1
+    )
+
+    @Serializable
+    private data class WatchProviderItem(
+        @SerialName("provider_id") val providerId: Int,
+        @SerialName("provider_name") val providerName: String = "",
+        @SerialName("logo_path") val logoPath: String? = null
+    )
+
+    @Serializable
+    private data class WatchProvidersResponse(
+        val results: List<WatchProviderItem> = emptyList()
+    )
 
     @Serializable
     private data class TMDBLogoAsset(
@@ -344,7 +451,10 @@ class TMDBService(
         val similar: PagedMedia? = null,
         val images: TMDBImagesBlock? = null,
         @SerialName("release_dates") val releaseDates: TMDBReleaseDatesBlock? = null,
-        val keywords: TMDBKeywordsBlock? = null
+        val keywords: TMDBKeywordsBlock? = null,
+        @SerialName("production_companies") val productionCompanies: List<ProductionCompany>? = null,
+        @SerialName("spoken_languages") val spokenLanguages: List<SpokenLanguage>? = null,
+        @SerialName("original_language") val originalLanguage: String? = null
     )
 
     @Serializable
@@ -371,7 +481,12 @@ class TMDBService(
         val images: TMDBImagesBlock? = null,
         @SerialName("content_ratings") val contentRatings: TMDBContentRatingsBlock? = null,
         val keywords: TMDBKeywordsBlock? = null,
-        @SerialName("last_episode_to_air") val lastEpisodeToAir: LastEpisodeInfo? = null
+        @SerialName("last_episode_to_air") val lastEpisodeToAir: LastEpisodeInfo? = null,
+        @SerialName("production_companies") val productionCompanies: List<ProductionCompany>? = null,
+        val networks: List<ProductionCompany>? = null,
+        @SerialName("created_by") val createdBy: List<CreatorInfo>? = null,
+        @SerialName("spoken_languages") val spokenLanguages: List<SpokenLanguage>? = null,
+        @SerialName("original_language") val originalLanguage: String? = null
     )
 
     @Serializable
@@ -399,7 +514,9 @@ class TMDBService(
 
     @Serializable
     private data class ReviewsResponse(
-        val results: List<TMDBReview> = emptyList()
+        val page: Int = 1,
+        val results: List<TMDBReview> = emptyList(),
+        @SerialName("total_pages") val totalPages: Int = 1
     )
 
     @Serializable
@@ -695,7 +812,72 @@ class TMDBService(
     private fun tagMediaType(items: List<MediaItem>, type: String): List<MediaItem> =
         items.map { item -> if (item.mediaType != null) item else item.copy(mediaType = type) }
 
-    suspend fun search(query: String, category: String = "all", genreId: String? = null): List<MediaItem> {
+    fun defaultWatchRegion(): String {
+        val code = Locale.getDefault().country.trim().uppercase(Locale.US)
+        return if (code.length == 2 && code.all { it in 'A'..'Z' }) code else "US"
+    }
+
+    /**
+     * Fetches official TMDB watch-provider square logo URLs keyed by TMDB provider_id.
+     * Cached in memory so Home Streaming Platform cards render crisp logos without repeat requests.
+     */
+    suspend fun fetchWatchProviderLogos(): Map<Int, String> {
+        cachedProviderLogos?.let { return it }
+        if (!hasKey) return emptyMap()
+        return coalesceInFlight("watch_provider_logos:$effectiveKey") {
+            cachedProviderLogos?.let { return@coalesceInFlight it }
+            val fetched = runCatching {
+                val res = tmdbGet<WatchProvidersResponse>(
+                    endpoint = "/watch/providers/movie",
+                    params = mapOf("language" to "en-US")
+                )
+                res.results.mapNotNull { item ->
+                    val path = item.logoPath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    item.providerId to "https://image.tmdb.org/t/p/w185$path"
+                }.toMap()
+            }.getOrDefault(emptyMap())
+            if (fetched.isNotEmpty()) {
+                cachedProviderLogos = fetched
+            }
+            fetched
+        }
+    }
+
+    /**
+     * Loads a subsequent page for any Home feed slot (used for infinite horizontal Home rows).
+     */
+    suspend fun fetchHomeSlotPage(slug: String, page: Int): PagedMediaResult {
+        if (!hasKey) return PagedMediaResult(emptyList(), page, page)
+        val slot = allFeedSlots.firstOrNull { it.slug == slug }
+            ?: return PagedMediaResult(emptyList(), page, page)
+        val safePage = page.coerceAtLeast(1)
+        val params = LinkedHashMap<String, String>(slot.params)
+        params["page"] = safePage.toString()
+        val res = tmdbGet<PagedMedia>(slot.endpoint, params)
+        val tagged = slot.tagType?.let { tagMediaType(res.results, it) } ?: res.results
+        val cleaned = tagged.filter { !it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank() }
+        return PagedMediaResult(
+            items = cleaned,
+            page = res.page.coerceAtLeast(safePage),
+            totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(25)
+        )
+    }
+
+    suspend fun search(query: String, category: String = "all", genreId: String? = null): List<MediaItem> =
+        searchPaged(query = query, category = category, genreId = genreId, page = 1).items
+
+    /**
+     * Paginated search & search-recommendations endpoint supporting infinite scrolling across
+     * free-text search, genre shortcuts, Movies/Series filters, and default recommendations.
+     */
+    suspend fun searchPaged(
+        query: String,
+        category: String = "all",
+        genreId: String? = null,
+        page: Int = 1
+    ): PagedMediaResult {
+        val safePage = page.coerceAtLeast(1)
+        val pageStr = safePage.toString()
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) {
             val endpoint = when (category) {
@@ -704,34 +886,67 @@ class TMDBService(
                 "person" -> "/search/person"
                 else -> "/search/multi"
             }
-            val res = tmdbGet<PagedMedia>(endpoint, mapOf("query" to trimmed, "include_adult" to "false"))
-            return if (category == "movie" || category == "tv" || category == "person") {
+            val res = tmdbGet<PagedMedia>(
+                endpoint = endpoint,
+                params = mapOf("query" to trimmed, "include_adult" to "false", "page" to pageStr)
+            )
+            val items = if (category == "movie" || category == "tv" || category == "person") {
                 tagMediaType(res.results, category)
             } else {
                 res.results
             }
+            return PagedMediaResult(
+                items = items,
+                page = res.page.coerceAtLeast(safePage),
+                totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50)
+            )
         }
 
         if (!genreId.isNullOrEmpty() && (category == "movie" || category == "tv")) {
             val res = tmdbGet<PagedMedia>(
                 endpoint = "/discover/$category",
-                params = mapOf("with_genres" to genreId, "sort_by" to "popularity.desc", "include_adult" to "false")
+                params = mapOf(
+                    "with_genres" to genreId,
+                    "sort_by" to "popularity.desc",
+                    "include_adult" to "false",
+                    "page" to pageStr
+                )
             )
-            return tagMediaType(res.results, category)
+            return PagedMediaResult(
+                items = tagMediaType(res.results, category).filter { !it.posterPath.isNullOrBlank() },
+                page = res.page.coerceAtLeast(safePage),
+                totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50)
+            )
         }
 
         if (category == "movie") {
-            return tagMediaType(tmdbGet<PagedMedia>("/movie/popular", mapOf("page" to "1")).results, "movie")
+            val res = tmdbGet<PagedMedia>("/movie/popular", mapOf("page" to pageStr))
+            return PagedMediaResult(
+                items = tagMediaType(res.results, "movie").filter { !it.posterPath.isNullOrBlank() },
+                page = res.page.coerceAtLeast(safePage),
+                totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50)
+            )
         }
         if (category == "tv") {
-            return tagMediaType(tmdbGet<PagedMedia>("/tv/popular", mapOf("page" to "1")).results, "tv")
+            val res = tmdbGet<PagedMedia>("/tv/popular", mapOf("page" to pageStr))
+            return PagedMediaResult(
+                items = tagMediaType(res.results, "tv").filter { !it.posterPath.isNullOrBlank() },
+                page = res.page.coerceAtLeast(safePage),
+                totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50)
+            )
         }
-        return emptyList()
+        // Default Search Recommendations: paginate weekly trending across movies & TV
+        val res = tmdbGet<PagedMedia>("/trending/all/week", mapOf("page" to pageStr))
+        return PagedMediaResult(
+            items = res.results.filter { it.resolvedMediaType != MediaType.PERSON && !it.posterPath.isNullOrBlank() },
+            page = res.page.coerceAtLeast(safePage),
+            totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50)
+        )
     }
 
     /**
-     * Discovers movies and/or TV series filtered by original language and genre/mood IDs.
-     * Supports "popular", "top_rated", and "newest" sorting with in-memory LRU caching.
+     * Discovers movies and/or TV series filtered by original language, genre/mood IDs,
+     * and optional streaming watch provider IDs.
      */
     suspend fun discover(
         mediaType: String = "all",
@@ -739,8 +954,36 @@ class TMDBService(
         movieGenreIds: String? = null,
         tvGenreIds: String? = null,
         sortMode: String = "popular",
-        page: Int = 1
-    ): List<MediaItem> {
+        page: Int = 1,
+        watchProviderIds: String? = null,
+        watchRegion: String? = null,
+        monetizationTypes: String? = null,
+        minVoteAverage: Double? = null
+    ): List<MediaItem> = discoverPaged(
+        mediaType = mediaType,
+        languageCode = languageCode,
+        movieGenreIds = movieGenreIds,
+        tvGenreIds = tvGenreIds,
+        sortMode = sortMode,
+        page = page,
+        watchProviderIds = watchProviderIds,
+        watchRegion = watchRegion,
+        monetizationTypes = monetizationTypes,
+        minVoteAverage = minVoteAverage
+    ).items
+
+    suspend fun discoverPaged(
+        mediaType: String = "all",
+        languageCode: String? = null,
+        movieGenreIds: String? = null,
+        tvGenreIds: String? = null,
+        sortMode: String = "popular",
+        page: Int = 1,
+        watchProviderIds: String? = null,
+        watchRegion: String? = null,
+        monetizationTypes: String? = null,
+        minVoteAverage: Double? = null
+    ): PagedMediaResult {
         val normalizedType = when (mediaType) {
             "movie", "tv" -> mediaType
             else -> "all"
@@ -748,14 +991,24 @@ class TMDBService(
         val lang = languageCode?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
         val mGenres = movieGenreIds?.trim()?.takeIf { it.isNotEmpty() }
         val tGenres = tvGenreIds?.trim()?.takeIf { it.isNotEmpty() }
+        val providers = watchProviderIds?.trim()?.takeIf { it.isNotEmpty() }
+        val region = watchRegion?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+            ?: if (providers != null) defaultWatchRegion() else null
+        val monetization = monetizationTypes?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (providers != null) "flatrate" else null
+        val minVoteKey = minVoteAverage?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
         val safePage = page.coerceAtLeast(1)
-        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage"
+        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage|${providers.orEmpty()}|${region.orEmpty()}|${monetization.orEmpty()}|$minVoteKey"
         discoverCache.get(cacheKey)?.let { return it }
 
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val minVotes = if (lang != null && lang != "en") "30" else "100"
+        val minVotes = when {
+            providers != null && sortMode == "top_rated" -> "50"
+            lang != null && lang != "en" -> "30"
+            else -> "100"
+        }
 
-        suspend fun fetchFor(type: String): List<MediaItem> {
+        suspend fun fetchFor(type: String, effectiveRegion: String?): PagedMediaResult {
             val isTv = type == "tv"
             val params = LinkedHashMap<String, String>()
             params["include_adult"] = "false"
@@ -768,10 +1021,20 @@ class TMDBService(
                 "newest" -> {
                     params["sort_by"] = if (isTv) "first_air_date.desc" else "primary_release_date.desc"
                     params[if (isTv) "first_air_date.lte" else "primary_release_date.lte"] = today
-                    params["vote_count.gte"] = if (lang != null && lang != "en") "5" else "15"
+                    params["vote_count.gte"] = when {
+                        providers != null -> "5"
+                        lang != null && lang != "en" -> "5"
+                        else -> "15"
+                    }
                 }
                 else -> {
                     params["sort_by"] = "popularity.desc"
+                }
+            }
+            if (minVoteAverage != null) {
+                params["vote_average.gte"] = String.format(Locale.US, "%.1f", minVoteAverage)
+                if (!params.containsKey("vote_count.gte")) {
+                    params["vote_count.gte"] = if (providers != null) "40" else "80"
                 }
             }
             if (lang != null) {
@@ -781,17 +1044,29 @@ class TMDBService(
             if (genreParam != null) {
                 params["with_genres"] = genreParam
             }
+            if (providers != null && effectiveRegion != null) {
+                params["with_watch_providers"] = providers
+                params["watch_region"] = effectiveRegion
+                if (monetization != null) {
+                    params["with_watch_monetization_types"] = monetization
+                }
+            }
             val res = tmdbGet<PagedMedia>("/discover/$type", params)
-            return tagMediaType(res.results, type).filter { !it.posterPath.isNullOrBlank() }
+            val cleaned = tagMediaType(res.results, type).filter { !it.posterPath.isNullOrBlank() }
+            return PagedMediaResult(
+                items = cleaned,
+                page = res.page.coerceAtLeast(safePage),
+                totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50)
+            )
         }
 
-        val combined = when (normalizedType) {
-            "movie" -> fetchFor("movie")
-            "tv" -> fetchFor("tv")
+        suspend fun executeForRegion(effectiveRegion: String?): PagedMediaResult = when (normalizedType) {
+            "movie" -> fetchFor("movie", effectiveRegion)
+            "tv" -> fetchFor("tv", effectiveRegion)
             else -> coroutineScope {
                 val moviesDef = async {
                     try {
-                        Result.success(fetchFor("movie"))
+                        Result.success(fetchFor("movie", effectiveRegion))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -800,7 +1075,7 @@ class TMDBService(
                 }
                 val tvDef = async {
                     try {
-                        Result.success(fetchFor("tv"))
+                        Result.success(fetchFor("tv", effectiveRegion))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -812,12 +1087,15 @@ class TMDBService(
                 if (moviesRes.isFailure && tvRes.isFailure) {
                     throw (moviesRes.exceptionOrNull() ?: tvRes.exceptionOrNull()!!)
                 }
-                val movies = moviesRes.getOrDefault(emptyList())
-                val shows = tvRes.getOrDefault(emptyList())
+                val moviesPage = moviesRes.getOrNull()
+                val tvPage = tvRes.getOrNull()
+                val movies = moviesPage?.items.orEmpty()
+                val shows = tvPage?.items.orEmpty()
+                val maxTotalPages = maxOf(moviesPage?.totalPages ?: 1, tvPage?.totalPages ?: 1)
                 if (movies.isEmpty() && shows.isEmpty()) {
-                    return@coroutineScope emptyList()
+                    return@coroutineScope PagedMediaResult(emptyList(), safePage, safePage)
                 }
-                when (sortMode) {
+                val merged = when (sortMode) {
                     "top_rated" -> (movies + shows).sortedByDescending { it.voteAverage ?: 0.0 }
                     "newest" -> (movies + shows).sortedByDescending { it.releaseDate ?: it.firstAirDate ?: "" }
                     else -> {
@@ -830,18 +1108,217 @@ class TMDBService(
                         interleaved
                     }
                 }.distinctBy { "${it.mediaType ?: "m"}:${it.id}" }
+                PagedMediaResult(
+                    items = merged,
+                    page = safePage,
+                    totalPages = maxTotalPages
+                )
             }
         }
 
-        if (combined.isNotEmpty()) {
-            discoverCache.put(cacheKey, combined)
+        var result = executeForRegion(region)
+        // If a streaming provider has no local-region availability (e.g. Hulu outside US), fall back to US catalog.
+        if (providers != null && safePage == 1 && result.items.isEmpty() && region != null && region != "US") {
+            result = executeForRegion("US")
         }
-        return combined
+
+        if (result.items.isNotEmpty()) {
+            discoverCache.put(cacheKey, result)
+        }
+        return result
     }
+
+    /**
+     * Resolves the best TMDB watch_region for a given StreamingPlatform (local country if supported,
+     * otherwise falls back to US so every platform catalog is rich worldwide).
+     */
+    suspend fun resolveWatchRegionForPlatform(platform: StreamingPlatform): String {
+        platformRegionCache.get(platform.id)?.let { return it }
+        val preferred = defaultWatchRegion()
+        if (preferred == "US") {
+            platformRegionCache.put(platform.id, "US")
+            return "US"
+        }
+        return coalesceInFlight("platform_region:${platform.id}:$preferred") {
+            platformRegionCache.get(platform.id)?.let { return@coalesceInFlight it }
+            val probe = runCatching {
+                discoverPaged(
+                    mediaType = "all",
+                    sortMode = "popular",
+                    page = 1,
+                    watchProviderIds = platform.providerIds,
+                    watchRegion = preferred,
+                    monetizationTypes = "flatrate"
+                )
+            }.getOrNull()
+            val chosen = if (probe != null && probe.items.size >= 6) preferred else "US"
+            platformRegionCache.put(platform.id, chosen)
+            chosen
+        }
+    }
+
+    fun cachedStreamingPlatformHub(platformId: String, mediaType: String): StreamingPlatformFeed? =
+        platformFeedCache.get("$platformId|$mediaType")
+
+    /**
+     * Fetches a full Home-style streaming platform feed (Top 10, New Releases, Recommended,
+     * Top Rated, Trending, and Genre rows) filtered by All / Movies / TV Shows.
+     */
+    suspend fun fetchStreamingPlatformHub(
+        platform: StreamingPlatform,
+        mediaType: String = "all"
+    ): StreamingPlatformFeed {
+        val normalizedType = when (mediaType) {
+            "movie", "tv" -> mediaType
+            else -> "all"
+        }
+        val cacheKey = "${platform.id}|$normalizedType"
+        platformFeedCache.get(cacheKey)?.let { return it }
+
+        return coalesceInFlight("platform_hub:$cacheKey") {
+            platformFeedCache.get(cacheKey)?.let { return@coalesceInFlight it }
+            val region = resolveWatchRegionForPlatform(platform)
+        val specs = listOf(
+            StreamingPlatformRowSpec(
+                id = "top10",
+                title = "Top 10 on ${platform.name}",
+                sortMode = "popular",
+                isRanked = true
+            ),
+            StreamingPlatformRowSpec(
+                id = "new_releases",
+                title = "New on ${platform.name}",
+                sortMode = "newest"
+            ),
+            StreamingPlatformRowSpec(
+                id = "recommended",
+                title = "Recommended on ${platform.name}",
+                sortMode = "popular",
+                minVoteAverage = 7.2
+            ),
+            StreamingPlatformRowSpec(
+                id = "top_rated",
+                title = "Top Rated",
+                sortMode = "top_rated"
+            ),
+            StreamingPlatformRowSpec(
+                id = "popular",
+                title = "Trending & Popular",
+                sortMode = "popular"
+            ),
+            StreamingPlatformRowSpec(
+                id = "action",
+                title = "Action & Adventure",
+                sortMode = "popular",
+                movieGenreIds = "28",
+                tvGenreIds = "10759"
+            ),
+            StreamingPlatformRowSpec(
+                id = "drama",
+                title = "Drama",
+                sortMode = "popular",
+                movieGenreIds = "18",
+                tvGenreIds = "18"
+            ),
+            StreamingPlatformRowSpec(
+                id = "comedy",
+                title = "Comedy",
+                sortMode = "popular",
+                movieGenreIds = "35",
+                tvGenreIds = "35"
+            ),
+            StreamingPlatformRowSpec(
+                id = "scifi",
+                title = "Sci-Fi & Fantasy",
+                sortMode = "popular",
+                movieGenreIds = "878|14",
+                tvGenreIds = "10765"
+            ),
+            StreamingPlatformRowSpec(
+                id = "thriller",
+                title = "Crime & Thrillers",
+                sortMode = "popular",
+                movieGenreIds = "53|80",
+                tvGenreIds = "80|9648"
+            ),
+            StreamingPlatformRowSpec(
+                id = "animation",
+                title = "Animation & Anime",
+                sortMode = "popular",
+                movieGenreIds = "16",
+                tvGenreIds = "16"
+            )
+        )
+
+        val fetchedRows = coroutineScope {
+            // Share page 1 popular fetch between Top 10 (first 10) and Trending & Popular (remaining + page 2).
+            val deferred = specs.map { spec ->
+                spec to async {
+                    runCatching {
+                        val pageToLoad = if (spec.id == "popular") 2 else 1
+                        discoverPaged(
+                            mediaType = normalizedType,
+                            movieGenreIds = spec.movieGenreIds,
+                            tvGenreIds = spec.tvGenreIds,
+                            sortMode = spec.sortMode,
+                            page = pageToLoad,
+                            watchProviderIds = platform.providerIds,
+                            watchRegion = region,
+                            monetizationTypes = "flatrate",
+                            minVoteAverage = spec.minVoteAverage
+                        )
+                    }.getOrNull()
+                }
+            }
+            deferred.mapNotNull { (spec, def) ->
+                val paged = def.await() ?: return@mapNotNull null
+                if (paged.items.isEmpty()) return@mapNotNull null
+                val rowItems = if (spec.isRanked) paged.items.take(10) else paged.items
+                StreamingPlatformRow(
+                    spec = spec,
+                    items = rowItems,
+                    currentPage = paged.page,
+                    canLoadMore = !spec.isRanked && paged.hasMore
+                )
+            }
+        }
+
+        val feed = StreamingPlatformFeed(
+            platform = platform,
+            mediaType = normalizedType,
+            region = region,
+            rows = fetchedRows
+        )
+        if (fetchedRows.isNotEmpty()) {
+            platformFeedCache.put(cacheKey, feed)
+        }
+        feed
+        }
+    }
+
+    suspend fun fetchStreamingPlatformRowPage(
+        platform: StreamingPlatform,
+        spec: StreamingPlatformRowSpec,
+        mediaType: String,
+        region: String,
+        page: Int
+    ): PagedMediaResult = discoverPaged(
+        mediaType = mediaType,
+        movieGenreIds = spec.movieGenreIds,
+        tvGenreIds = spec.tvGenreIds,
+        sortMode = spec.sortMode,
+        page = page,
+        watchProviderIds = platform.providerIds,
+        watchRegion = region,
+        monetizationTypes = "flatrate",
+        minVoteAverage = spec.minVoteAverage
+    )
 
     suspend fun fetchMovieDetail(id: Int): MovieDetailBundle {
         movieDetailCache.get(id)?.let { return it }
-        val payload = tmdbGet<MovieAppendPayload>(
+        return coalesceInFlight("movie_detail:$id") {
+            movieDetailCache.get(id)?.let { return@coalesceInFlight it }
+            val payload = tmdbGet<MovieAppendPayload>(
             endpoint = "/movie/$id",
             params = mapOf(
                 "append_to_response" to "videos,credits,external_ids,images,release_dates,keywords",
@@ -868,7 +1345,10 @@ class TMDBService(
             logoPath = selectBestLogoPath(payload.images?.logos),
             certification = selectMovieCertification(payload.releaseDates?.results),
             keywords = payload.keywords?.names.orEmpty(),
-            contentWarnings = selectMovieContentWarnings(payload.releaseDates?.results)
+            contentWarnings = selectMovieContentWarnings(payload.releaseDates?.results),
+            productionCompanies = payload.productionCompanies.orEmpty(),
+            spokenLanguages = payload.spokenLanguages.orEmpty(),
+            originalLanguage = payload.originalLanguage
         )
         val allVideos = payload.videos?.results.orEmpty()
         val trailer = selectBestTrailer(allVideos)
@@ -884,12 +1364,15 @@ class TMDBService(
         if (detail.formattedRuntime.isNotEmpty()) {
             runtimeLabelCache.put("movie:$id", detail.formattedRuntime)
         }
-        return bundle
+        bundle
+        }
     }
 
     suspend fun fetchTVDetail(id: Int): TVDetailBundle {
         tvDetailCache.get(id)?.let { return it }
-        val payload = tmdbGet<TVAppendPayload>(
+        return coalesceInFlight("tv_detail:$id") {
+            tvDetailCache.get(id)?.let { return@coalesceInFlight it }
+            val payload = tmdbGet<TVAppendPayload>(
             endpoint = "/tv/$id",
             params = mapOf(
                 "append_to_response" to "videos,credits,external_ids,images,content_ratings,keywords",
@@ -916,40 +1399,103 @@ class TMDBService(
             certification = selectTVCertification(payload.contentRatings?.results),
             keywords = payload.keywords?.names.orEmpty(),
             contentWarnings = selectTVContentWarnings(payload.contentRatings?.results),
-            lastEpisodeToAir = payload.lastEpisodeToAir
+            lastEpisodeToAir = payload.lastEpisodeToAir,
+            productionCompanies = payload.productionCompanies.orEmpty(),
+            networks = payload.networks.orEmpty(),
+            spokenLanguages = payload.spokenLanguages.orEmpty(),
+            originalLanguage = payload.originalLanguage
         )
         val allVideos = payload.videos?.results.orEmpty()
         val trailer = selectBestTrailer(allVideos)
+        val creatorsAsCrew = payload.createdBy.orEmpty().map { creator ->
+            CrewMember(
+                id = creator.id,
+                name = creator.name,
+                job = "Creator",
+                department = "Directing",
+                profilePath = creator.profilePath
+            )
+        }
+        val combinedCrew = selectKeyCrew(creatorsAsCrew + payload.credits?.crew.orEmpty())
         val bundle = TVDetailBundle(
             detail = detail,
             cast = payload.credits?.cast.orEmpty(),
             trailer = trailer,
             recommendations = recommendationsCache.get("tv:$id").orEmpty(),
             videos = allVideos,
-            crew = selectKeyCrew(payload.credits?.crew)
+            crew = combinedCrew
         )
         tvDetailCache.put(id, bundle)
         detail.numberOfSeasons?.takeIf { it > 0 }?.let { count ->
             runtimeLabelCache.put("tv:$id", if (count == 1) "1 Season" else "$count Seasons")
         }
-        return bundle
+        bundle
+        }
     }
 
-    suspend fun fetchRecommendations(id: Int, mediaType: MediaType): List<MediaItem> {
-        if (mediaType == MediaType.PERSON || id <= 0 || !hasKey) return emptyList()
+    suspend fun fetchRecommendations(id: Int, mediaType: MediaType): List<MediaItem> =
+        fetchRecommendationsPage(id = id, mediaType = mediaType, page = 1).items
+
+    /**
+     * Paginated "More Like This" recommendations: fetches `/recommendations?page=N` and also
+     * blends `/similar?page=N` when recommendations are sparse or exhausted, enabling deep infinite scroll.
+     */
+    suspend fun fetchRecommendationsPage(
+        id: Int,
+        mediaType: MediaType,
+        page: Int = 1
+    ): PagedMediaResult {
+        if (mediaType == MediaType.PERSON || id <= 0 || !hasKey) {
+            return PagedMediaResult(emptyList(), page, page)
+        }
+        val safePage = page.coerceAtLeast(1)
         val type = if (mediaType == MediaType.TV) "tv" else "movie"
         val cacheKey = "$type:$id"
-        recommendationsCache.get(cacheKey)?.let { return it }
-        val primary = runCatching { tmdbGet<PagedMedia>("/$type/$id/recommendations").results }.getOrDefault(emptyList())
-        val combined = if (primary.size >= 10) {
-            primary
-        } else {
-            val similar = runCatching { tmdbGet<PagedMedia>("/$type/$id/similar").results }.getOrDefault(emptyList())
-            primary + similar
+        if (safePage == 1) {
+            val primary = runCatching {
+                tmdbGet<PagedMedia>("/$type/$id/recommendations", mapOf("page" to "1"))
+            }.getOrNull()
+            val primaryItems = primary?.results.orEmpty()
+            val combined = if (primaryItems.size >= 10) {
+                primaryItems
+            } else {
+                val similar = runCatching {
+                    tmdbGet<PagedMedia>("/$type/$id/similar", mapOf("page" to "1"))
+                }.getOrNull()
+                primaryItems + similar?.results.orEmpty()
+            }
+            val unique = tagMediaType(combined.distinctBy { it.id }.filter { it.id != id }, type)
+            if (unique.isNotEmpty()) {
+                recommendationsCache.put(cacheKey, unique)
+            }
+            val totalPages = maxOf(primary?.totalPages ?: 1, if (unique.isNotEmpty()) 5 else 1).coerceAtMost(20)
+            return PagedMediaResult(items = unique, page = 1, totalPages = totalPages)
         }
-        val unique = tagMediaType(combined.distinctBy { it.id }.filter { it.id != id }.take(16), type)
-        recommendationsCache.put(cacheKey, unique)
-        return unique
+
+        // Pages 2+: try recommendations first, then blend similar titles so infinite scroll stays rich.
+        val recRes = runCatching {
+            tmdbGet<PagedMedia>("/$type/$id/recommendations", mapOf("page" to safePage.toString()))
+        }.getOrNull()
+        val recItems = recRes?.results.orEmpty()
+        val simRes = if (recItems.size < 12) {
+            runCatching {
+                tmdbGet<PagedMedia>("/$type/$id/similar", mapOf("page" to safePage.toString()))
+            }.getOrNull()
+        } else {
+            null
+        }
+        val combined = tagMediaType(
+            (recItems + simRes?.results.orEmpty())
+                .distinctBy { it.id }
+                .filter { it.id != id },
+            type
+        )
+        val totalPages = maxOf(recRes?.totalPages ?: 1, simRes?.totalPages ?: 1).coerceAtMost(20)
+        return PagedMediaResult(
+            items = combined,
+            page = safePage,
+            totalPages = totalPages
+        )
     }
 
     fun cachedReviews(id: Int, mediaType: MediaType): List<TitleReview>? {
@@ -958,19 +1504,29 @@ class TMDBService(
         return reviewsCache.get("$type:$id")
     }
 
-    suspend fun fetchReviews(id: Int, mediaType: MediaType): List<TitleReview> {
-        if (mediaType == MediaType.PERSON || id <= 0 || !hasKey) return emptyList()
+    suspend fun fetchReviews(id: Int, mediaType: MediaType): List<TitleReview> =
+        fetchReviewsPage(id = id, mediaType = mediaType, page = 1).items
+
+    suspend fun fetchReviewsPage(
+        id: Int,
+        mediaType: MediaType,
+        page: Int = 1
+    ): PagedReviewsResult {
+        if (mediaType == MediaType.PERSON || id <= 0 || !hasKey) {
+            return PagedReviewsResult(emptyList(), page, page)
+        }
+        val safePage = page.coerceAtLeast(1)
         val type = if (mediaType == MediaType.TV) "tv" else "movie"
         val cacheKey = "$type:$id"
-        reviewsCache.get(cacheKey)?.let { return it }
 
-        val rawReviews = runCatching {
+        val response = runCatching {
             tmdbGet<ReviewsResponse>(
                 endpoint = "/$type/$id/reviews",
-                params = mapOf("language" to "en-US", "page" to "1")
-            ).results
-        }.getOrDefault(emptyList())
+                params = mapOf("language" to "en-US", "page" to safePage.toString())
+            )
+        }.getOrNull()
 
+        val rawReviews = response?.results.orEmpty()
         val cleaned = rawReviews.mapIndexedNotNull { index, review ->
             val body = cleanReviewText(review.content)
             if (body.isBlank()) return@mapIndexedNotNull null
@@ -980,7 +1536,7 @@ class TMDBService(
                 ?: "TMDB User"
             val rating = review.authorDetails?.rating?.takeIf { it > 0.0 }
             TitleReview(
-                id = review.id.ifBlank { "${cacheKey}_rev_$index" },
+                id = review.id.ifBlank { "${cacheKey}_rev_${safePage}_$index" },
                 author = author,
                 rating = rating,
                 content = body,
@@ -992,10 +1548,15 @@ class TMDBService(
                 compareByDescending<TitleReview> { it.rating != null }
                     .thenByDescending { it.rating ?: 0.0 }
             )
-            .take(10)
 
-        reviewsCache.put(cacheKey, cleaned)
-        return cleaned
+        if (safePage == 1) {
+            reviewsCache.put(cacheKey, cleaned)
+        }
+        return PagedReviewsResult(
+            items = cleaned,
+            page = (response?.page ?: safePage).coerceAtLeast(safePage),
+            totalPages = (response?.totalPages ?: safePage).coerceAtLeast(safePage).coerceAtMost(20)
+        )
     }
 
     fun cachedImdbSummary(imdbId: String?, mediaType: MediaType): ImdbMetaSummary? {
@@ -1081,9 +1642,12 @@ class TMDBService(
         val type = if (mediaType == MediaType.TV) "tv" else "movie"
         val cacheKey = "$type:$tmdbId"
         videosCache.get(cacheKey)?.let { return it }
-        val results = tmdbGet<VideosBlock>("/$type/$tmdbId/videos").results
-        videosCache.put(cacheKey, results)
-        return results
+        return coalesceInFlight("videos:$cacheKey") {
+            videosCache.get(cacheKey)?.let { return@coalesceInFlight it }
+            val results = tmdbGet<VideosBlock>("/$type/$tmdbId/videos").results
+            videosCache.put(cacheKey, results)
+            results
+        }
     }
 
     @Immutable
@@ -1418,9 +1982,12 @@ class TMDBService(
     suspend fun fetchSeasonEpisodes(tvId: Int, season: Int): List<EpisodeItem> {
         val cacheKey = "$tvId:$season"
         seasonEpisodesCache.get(cacheKey)?.let { return it }
-        val episodes = tmdbGet<SeasonResponse>("/tv/$tvId/season/$season").episodes
-        seasonEpisodesCache.put(cacheKey, episodes)
-        return episodes
+        return coalesceInFlight("season_episodes:$cacheKey") {
+            seasonEpisodesCache.get(cacheKey)?.let { return@coalesceInFlight it }
+            val episodes = tmdbGet<SeasonResponse>("/tv/$tvId/season/$season").episodes
+            seasonEpisodesCache.put(cacheKey, episodes)
+            episodes
+        }
     }
 
     suspend fun fetchPersonDetail(id: Int): PersonDetailBundle {
@@ -1503,12 +2070,15 @@ class TMDBService(
             imdbIdCache.put(cacheKey, fromDetail)
             return fromDetail
         }
-        val path = "/$type/$tmdbId/external_ids"
-        val resolved = runCatching { tmdbGet<ExternalIDs>(path).imdbId }.getOrNull()
-        if (!resolved.isNullOrBlank()) {
-            imdbIdCache.put(cacheKey, resolved)
+        return coalesceInFlight("imdb_id:$cacheKey") {
+            imdbIdCache.get(cacheKey)?.let { return@coalesceInFlight it.takeIf { id -> id.isNotEmpty() } }
+            val path = "/$type/$tmdbId/external_ids"
+            val resolved = runCatching { tmdbGet<ExternalIDs>(path).imdbId }.getOrNull()
+            if (!resolved.isNullOrBlank()) {
+                imdbIdCache.put(cacheKey, resolved)
+            }
+            resolved
         }
-        return resolved
     }
 
     suspend fun testKey(candidateKey: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {

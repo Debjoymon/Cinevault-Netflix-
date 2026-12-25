@@ -5,7 +5,6 @@ package com.cinevault.tv.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -13,57 +12,28 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.BringIntoViewSpec
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -88,26 +58,45 @@ import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.theme.CineAccentRed
-import com.cinevault.tv.ui.theme.CineBorder
-import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineTextPrimary
-import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.util.PerfLogger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 internal val detailTrailerKeyCounter = AtomicLong(0L)
 
-private val WHITESPACE_REGEX = Regex("\\s+")
+private val DETAIL_LANGUAGE_PRIORITY = listOf(
+    "Hindi",
+    "English",
+    "Multi",
+    "Dual Audio",
+    "Tamil",
+    "Telugu",
+    "Malayalam",
+    "Kannada",
+    "Bengali",
+    "Punjabi",
+    "Marathi",
+    "Japanese",
+    "Korean",
+    "Spanish",
+    "French",
+    "German",
+    "Italian",
+    "Portuguese",
+    "Russian",
+    "Arabic",
+    "Chinese"
+)
+private val DETAIL_LANGUAGE_PRIORITY_SET = DETAIL_LANGUAGE_PRIORITY.toHashSet()
 
 private data class HeroPlayPlan(
     val label: String,
@@ -117,9 +106,18 @@ private data class HeroPlayPlan(
     val resumeSeconds: Double?
 )
 
+private data class PrefetchedSourceBadges(
+    val matchedCount: Int,
+    val playableCount: Int,
+    val qualityBadge: String?,
+    val audioBadge: String?,
+    val hasDV: Boolean,
+    val hdrBadge: String?,
+    val languages: List<String>
+)
+
 @OptIn(
     ExperimentalComposeUiApi::class,
-    ExperimentalLayoutApi::class,
     ExperimentalSharedTransitionApi::class
 )
 @Composable
@@ -191,6 +189,9 @@ fun DetailScreen(
     var recs by remember(uniqueMediaKey) {
         mutableStateOf(tmdb.cachedRecommendations(item.id, item.resolvedMediaType).orEmpty())
     }
+    var recsPage by remember(uniqueMediaKey) { mutableIntStateOf(1) }
+    var recsHasMore by remember(uniqueMediaKey) { mutableStateOf(true) }
+    var isLoadingMoreRecs by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isRecsLoaded by remember(uniqueMediaKey) { mutableStateOf(recs.isNotEmpty()) }
     var isDetailLoaded by remember(uniqueMediaKey) {
         mutableStateOf(initialMovieBundle != null || initialTVBundle != null)
@@ -206,16 +207,24 @@ fun DetailScreen(
         mutableStateOf(if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS)
     }
     var showMoreLikeThisOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var showCastCrewStudiosOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var showReviewsOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     var reviews by remember(uniqueMediaKey) {
         mutableStateOf(tmdb.cachedReviews(item.id, item.resolvedMediaType).orEmpty())
     }
+    var reviewsPage by remember(uniqueMediaKey) { mutableIntStateOf(1) }
+    var reviewsHasMore by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var isLoadingMoreReviews by remember(uniqueMediaKey) { mutableStateOf(false) }
     var activeReview by remember(uniqueMediaKey) { mutableStateOf<TitleReview?>(null) }
 
     var sourcePreviewState by remember(uniqueMediaKey) { mutableStateOf(SourcePreviewState.HIDDEN) }
     var sourcePreviewText by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
     var prefetchedQualityBadge by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
     var prefetchedAudioBadge by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
+    var prefetchedHasDV by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var prefetchedHdrBadge by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
+    var prefetchedLanguages by remember(uniqueMediaKey) { mutableStateOf<List<String>>(emptyList()) }
 
     var isLifecycleResumed by remember { mutableStateOf(true) }
     var isLaunchingWatch by remember(uniqueMediaKey) { mutableStateOf(false) }
@@ -238,7 +247,6 @@ fun DetailScreen(
     val activeProgress = activeProgressState.value
     val isPartlyWatched = activeProgress != null && activeProgress.progressFraction in 0.02..0.92
 
-    val detailListState = rememberLazyListState()
     val sharedTransitionScope = LocalSharedTransitionScope.current
     val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
 
@@ -460,6 +468,9 @@ fun DetailScreen(
             sourcePreviewText = null
             prefetchedQualityBadge = null
             prefetchedAudioBadge = null
+            prefetchedHasDV = false
+            prefetchedHdrBadge = null
+            prefetchedLanguages = emptyList()
             return@LaunchedEffect
         }
         if (!isDetailLoaded && prefetchImdbId.isNullOrBlank()) return@LaunchedEffect
@@ -491,37 +502,97 @@ fun DetailScreen(
             sourcePreviewText = null
             return@LaunchedEffect
         }
-        val playable = fetched.streams.filter { it.isDirectInAppPlayable }
-        val filtered = SourceFilterEngine.filterAndSort(playable, sourceFilterConfig).matched
-        if (filtered.isEmpty()) {
+        val summary = withContext(Dispatchers.Default) {
+            val playable = fetched.streams.filter { it.isDirectInAppPlayable }
+            val filtered = SourceFilterEngine.filterAndSort(playable, sourceFilterConfig).matched
+            if (filtered.isEmpty()) {
+                PrefetchedSourceBadges(
+                    matchedCount = 0,
+                    playableCount = playable.size,
+                    qualityBadge = null,
+                    audioBadge = null,
+                    hasDV = false,
+                    hdrBadge = null,
+                    languages = emptyList()
+                )
+            } else {
+                var has4K = false
+                var has1080 = false
+                var has720 = false
+                var hasDV = false
+                var hasHdr10Plus = false
+                var hasHdr10 = false
+                var hasHdr = false
+                var bestAudio: String? = null
+                val detectedLangs = HashSet<String>(12)
+
+                for (i in 0 until filtered.size) {
+                    val stream = filtered[i]
+                    when (stream.resolution) {
+                        "4K" -> has4K = true
+                        "1080p" -> has1080 = true
+                        "720p" -> has720 = true
+                    }
+                    val fmtTags = stream.videoFormatTags
+                    for (j in 0 until fmtTags.size) {
+                        when (fmtTags[j]) {
+                            "DV" -> hasDV = true
+                            "HDR10+" -> hasHdr10Plus = true
+                            "HDR10" -> hasHdr10 = true
+                            "HDR" -> hasHdr = true
+                        }
+                    }
+                    val aTags = stream.audioTags
+                    for (j in 0 until aTags.size) {
+                        detectedLangs.add(aTags[j])
+                    }
+                    if (bestAudio == null) {
+                        val meta = "${stream.title} ${stream.subtitle}".uppercase(Locale.US)
+                        bestAudio = detectAudioBadge(meta)
+                    }
+                }
+
+                val bestRes = when {
+                    has4K -> "4K"
+                    has1080 -> "1080p"
+                    has720 -> "720p"
+                    else -> null
+                }
+                val prioritizedLangs = DETAIL_LANGUAGE_PRIORITY.filter { it in detectedLangs } +
+                    detectedLangs.filter { it !in DETAIL_LANGUAGE_PRIORITY_SET }.sorted()
+
+                PrefetchedSourceBadges(
+                    matchedCount = filtered.size,
+                    playableCount = playable.size,
+                    qualityBadge = if (bestRes == "4K") "4K" else null,
+                    audioBadge = bestAudio,
+                    hasDV = hasDV,
+                    hdrBadge = when {
+                        hasHdr10Plus -> "HDR10+"
+                        hasHdr10 -> "HDR10"
+                        hasHdr -> "HDR"
+                        else -> null
+                    },
+                    languages = prioritizedLangs
+                )
+            }
+        }
+        if (summary.matchedCount == 0) {
             sourcePreviewState = SourcePreviewState.NONE
-            sourcePreviewText = if (playable.isNotEmpty()) "All sources excluded by filters" else "No sources found"
+            sourcePreviewText = if (summary.playableCount > 0) "All sources excluded by filters" else "No sources found"
             prefetchedQualityBadge = null
             prefetchedAudioBadge = null
+            prefetchedHasDV = false
+            prefetchedHdrBadge = null
+            prefetchedLanguages = emptyList()
         } else {
-            val bestRes = when {
-                filtered.any {
-                    val text = "${it.resolution.orEmpty()} ${it.title}".uppercase(Locale.US)
-                    text.contains("2160P") || text.contains("4K") || text.contains("UHD")
-                } -> "4K"
-                filtered.any {
-                    val text = "${it.resolution.orEmpty()} ${it.title}".uppercase(Locale.US)
-                    text.contains("1080P")
-                } -> "1080p"
-                filtered.any {
-                    val text = "${it.resolution.orEmpty()} ${it.title}".uppercase(Locale.US)
-                    text.contains("720P")
-                } -> "720p"
-                else -> null
-            }
-            val bestAudio = filtered.firstNotNullOfOrNull { stream ->
-                val meta = "${stream.audioTags.joinToString(" ")} ${stream.title} ${stream.subtitle}".uppercase(Locale.US)
-                detectAudioBadge(meta)
-            }
-            prefetchedQualityBadge = if (bestRes == "4K") "4K" else null
-            prefetchedAudioBadge = bestAudio
+            prefetchedQualityBadge = summary.qualityBadge
+            prefetchedAudioBadge = summary.audioBadge
+            prefetchedHasDV = summary.hasDV
+            prefetchedHdrBadge = summary.hdrBadge
+            prefetchedLanguages = summary.languages
             sourcePreviewState = SourcePreviewState.READY
-            sourcePreviewText = listOfNotNull("Sources ready", bestRes, bestAudio).joinToString(" · ")
+            sourcePreviewText = "${summary.matchedCount} source${if (summary.matchedCount == 1) "" else "s"} ready"
         }
     }
 
@@ -529,29 +600,95 @@ fun DetailScreen(
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
         if (recs.isNotEmpty() && reloadNonce == 0) {
             isRecsLoaded = true
+            recsPage = 1
+            recsHasMore = true
             return@LaunchedEffect
         }
         isRecsLoaded = false
+        recsPage = 1
         withFrameNanos { }
         delay(60L)
         try {
-            val fetched = tmdb.fetchRecommendations(item.id, item.resolvedMediaType)
-            if (fetched.isNotEmpty() || reloadNonce > 0) {
-                recs = fetched
+            val paged = tmdb.fetchRecommendationsPage(item.id, item.resolvedMediaType, page = 1)
+            if (paged.items.isNotEmpty() || reloadNonce > 0) {
+                recs = paged.items
             }
+            recsPage = paged.page
+            recsHasMore = paged.hasMore
         } finally {
             isRecsLoaded = true
         }
     }
 
-    // Lazily load TMDB written reviews (section stays hidden when empty)
+    fun loadMoreRecs() {
+        if (isLoadingMoreRecs || !recsHasMore || !isRecsLoaded) return
+        val nextPage = recsPage + 1
+        val mediaKeySnap = uniqueMediaKey
+        isLoadingMoreRecs = true
+        scope.launch {
+            try {
+                val paged = tmdb.fetchRecommendationsPage(item.id, item.resolvedMediaType, page = nextPage)
+                if (uniqueMediaKey == mediaKeySnap) {
+                    val existingKeys = recs.mapTo(HashSet(recs.size)) { "${it.resolvedMediaType.rawValue}:${it.id}" }
+                    val uniqueMore = paged.items.filter { existingKeys.add("${it.resolvedMediaType.rawValue}:${it.id}") }
+                    if (uniqueMore.isNotEmpty()) {
+                        recs = recs + uniqueMore
+                    }
+                    recsPage = paged.page
+                    recsHasMore = paged.hasMore && uniqueMore.isNotEmpty()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                recsHasMore = false
+            } finally {
+                isLoadingMoreRecs = false
+            }
+        }
+    }
+
+    // Lazily load TMDB written reviews
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
-        if (reviews.isNotEmpty() && reloadNonce == 0) return@LaunchedEffect
+        if (reviews.isNotEmpty() && reloadNonce == 0) {
+            reviewsPage = 1
+            reviewsHasMore = reviews.size >= 18
+            return@LaunchedEffect
+        }
+        reviewsPage = 1
         withFrameNanos { }
         delay(80L)
-        val fetched = tmdb.fetchReviews(item.id, item.resolvedMediaType)
-        if (fetched.isNotEmpty() || reloadNonce > 0) {
-            reviews = fetched
+        val paged = tmdb.fetchReviewsPage(item.id, item.resolvedMediaType, page = 1)
+        if (paged.items.isNotEmpty() || reloadNonce > 0) {
+            reviews = paged.items
+        }
+        reviewsPage = paged.page
+        reviewsHasMore = paged.hasMore
+    }
+
+    fun loadMoreReviews() {
+        if (isLoadingMoreReviews || !reviewsHasMore) return
+        val nextPage = reviewsPage + 1
+        val mediaKeySnap = uniqueMediaKey
+        isLoadingMoreReviews = true
+        scope.launch {
+            try {
+                val paged = tmdb.fetchReviewsPage(item.id, item.resolvedMediaType, page = nextPage)
+                if (uniqueMediaKey == mediaKeySnap) {
+                    val existingIds = reviews.mapTo(HashSet(reviews.size)) { it.id }
+                    val uniqueMore = paged.items.filter { existingIds.add(it.id) }
+                    if (uniqueMore.isNotEmpty()) {
+                        reviews = reviews + uniqueMore
+                    }
+                    reviewsPage = paged.page
+                    reviewsHasMore = paged.hasMore && uniqueMore.isNotEmpty()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                reviewsHasMore = false
+            } finally {
+                isLoadingMoreReviews = false
+            }
         }
     }
 
@@ -686,11 +823,6 @@ fun DetailScreen(
     }
     val resolvedCert = (movieDetail?.certification ?: showDetail?.certification ?: quickMeta.certification)?.trim()?.takeIf { it.isNotEmpty() }
     val contentWarnings = (movieDetail?.contentWarnings ?: showDetail?.contentWarnings).orEmpty()
-    val moodTags = remember(movieDetail, showDetail) {
-        (movieDetail?.keywords ?: showDetail?.keywords).orEmpty()
-            .take(5)
-            .map(::formatMoodTag)
-    }
     val resolvedRating = (movieDetail?.voteAverage ?: showDetail?.voteAverage ?: item.voteAverage)?.takeIf { it > 0.0 }
     val qualityBadge = remember(activeProgress?.streamTitle, prefetchedQualityBadge) {
         if (activeProgress?.streamTitle != null) {
@@ -702,103 +834,95 @@ fun DetailScreen(
     val audioBadge = remember(activeProgress?.streamTitle, prefetchedAudioBadge) {
         detectAudioBadge(activeProgress?.streamTitle) ?: prefetchedAudioBadge
     }
-    val castAndCrewPeople = remember(cast, crew) {
-        buildList {
-            val seenIds = HashSet<Int>()
-            cast.take(14).forEach { member ->
-                if (seenIds.add(member.id)) {
-                    add(
-                        DetailPersonEntry(
-                            id = member.id,
-                            name = member.name,
-                            role = member.character?.takeIf { it.isNotBlank() } ?: "Cast",
-                            photoUrl = member.photoURL,
-                            initials = member.initials
-                        )
-                    )
-                }
-            }
-            crew.forEach { member ->
-                if (seenIds.add(member.id)) {
-                    add(
-                        DetailPersonEntry(
-                            id = member.id,
-                            name = member.name,
-                            role = member.job?.takeIf { it.isNotBlank() } ?: "Crew",
-                            photoUrl = member.photoURL,
-                            initials = member.initials
-                        )
-                    )
+    val activeStreamFormatTags = remember(activeProgress?.streamTitle) {
+        activeProgress?.streamTitle?.let { SourceFilterEngine.extractVideoFormatTags(it.lowercase(Locale.US)) }.orEmpty()
+    }
+    val hasDolbyVision = prefetchedHasDV || "DV" in activeStreamFormatTags
+    val hdrBadge = prefetchedHdrBadge ?: activeStreamFormatTags.firstOrNull { it.startsWith("HDR") }
+    val resolvedLanguageSummary = remember(prefetchedLanguages, movieDetail, showDetail) {
+        val fromStreams = prefetchedLanguages
+        val names = if (fromStreams.isNotEmpty()) {
+            fromStreams
+        } else {
+            val spoken = (movieDetail?.spokenLanguages ?: showDetail?.spokenLanguages).orEmpty()
+                .map { it.displayName.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (spoken.isNotEmpty()) {
+                spoken
+            } else {
+                val origCode = (movieDetail?.originalLanguage ?: showDetail?.originalLanguage)?.trim().orEmpty()
+                if (origCode.isNotEmpty()) {
+                    val display = Locale(origCode).getDisplayLanguage(Locale.ENGLISH)
+                        .takeIf { it.isNotBlank() } ?: origCode.uppercase(Locale.US)
+                    listOf(display)
+                } else {
+                    emptyList()
                 }
             }
         }
+        when {
+            names.isEmpty() -> null
+            names.size <= 2 -> names.joinToString(", ")
+            else -> "${names[0]}, ${names[1]} +${names.size - 2}"
+        }
     }
-    val keyDirectorLine = remember(crew) {
-        crew.filter {
-            val j = it.job?.trim()?.lowercase(Locale.US)
-            j == "director" || j == "creator" || j == "showrunner"
-        }.take(2).joinToString(", ") { it.name }.takeIf { it.isNotEmpty() }
+    val resolvedStudios = remember(movieDetail, showDetail) {
+        (movieDetail?.productionCompanies ?: showDetail?.productionCompanies).orEmpty()
+    }
+    val resolvedNetworks = remember(showDetail) {
+        showDetail?.networks.orEmpty()
     }
 
     val playFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val castCrewStudiosFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val episodesMoreFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val moreLikeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val reviewsFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val addFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val likeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val watchedFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val muteFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
 
-    var isHeroComposed by remember(uniqueMediaKey) { mutableStateOf(false) }
-
     val hasMuteButton = trailerSource != null && !hasPlayerError
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
     val showEpisodesOrTrailersButton = (isTV && showSeasonsSection) || (!isTV && youtubeVideos.isNotEmpty())
-    val hasActiveOverlay = showEpisodesMoreOverlay || showMoreLikeThisOverlay || activeReview != null
-
-    val heroOrDefault = if (isHeroComposed) moreLikeFocusRequester else FocusRequester.Default
-    val firstBelowHero = if (castAndCrewPeople.isNotEmpty() || reviews.isNotEmpty()) {
-        FocusRequester.Default
-    } else {
-        FocusRequester.Cancel
-    }
-    val belowCast = if (reviews.isNotEmpty()) FocusRequester.Default else FocusRequester.Cancel
-    val aboveReviews = if (castAndCrewPeople.isNotEmpty()) FocusRequester.Default else heroOrDefault
+    val hasActiveOverlay = showEpisodesMoreOverlay ||
+        showMoreLikeThisOverlay ||
+        showCastCrewStudiosOverlay ||
+        showReviewsOverlay ||
+        activeReview != null
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
 
-    // Place initial focus on Play whenever this Details page opens or returns to foreground at the top.
-    // Retries across the AnimatedContent enter window until focus actually attaches inside the hero.
-    LaunchedEffect(uniqueMediaKey, isRouteActive, isHeroComposed) {
-        if (!isRouteActive || !isHeroComposed) return@LaunchedEffect
-        if (detailListState.firstVisibleItemIndex > 0) return@LaunchedEffect
+    // Place initial focus on Play whenever this Details page opens or returns to foreground.
+    LaunchedEffect(uniqueMediaKey, isRouteActive, hasActiveOverlay) {
+        if (!isRouteActive || hasActiveOverlay) return@LaunchedEffect
         for (attempt in 0 until 15) {
             withFrameNanos { }
             if (hasHeroFocus) break
-            if (detailListState.firstVisibleItemIndex > 0) break
             runCatching { playFocusRequester.requestFocus() }
             delay(40L)
-        }
-    }
-
-    // Keep the full-screen hero anchored at (0, 0) whenever focus stays inside or returns to it
-    // so Android TV focus navigation can never scroll the top of the hero off-screen.
-    LaunchedEffect(detailListState) {
-        snapshotFlow {
-            Triple(
-                hasHeroFocus,
-                detailListState.firstVisibleItemIndex,
-                detailListState.firstVisibleItemScrollOffset
-            )
-        }.collect { (heroFocused, firstIndex, firstOffset) ->
-            if (heroFocused && (firstIndex > 0 || firstOffset > 0)) {
-                detailListState.animateScrollToItem(0, 0)
-            }
         }
     }
 
     fun handleDetailBack() {
         when {
             activeReview != null -> activeReview = null
+            showReviewsOverlay -> {
+                showReviewsOverlay = false
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { reviewsFocusRequester.requestFocus() }
+                }
+            }
+            showCastCrewStudiosOverlay -> {
+                showCastCrewStudiosOverlay = false
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { castCrewStudiosFocusRequester.requestFocus() }
+                }
+            }
             showEpisodesMoreOverlay -> {
                 showEpisodesMoreOverlay = false
                 scope.launch {
@@ -834,49 +958,11 @@ fun DetailScreen(
         val vPad = viewport.verticalPadding
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val topSafePad = maxOf(vPad, statusBarTop + 12.dp)
-        // Always give the hero the full TV viewport height so eyebrow, title logo, synopsis,
-        // and action stack never get compressed or clipped at the upper edge.
         val heroHeight = maxHeight
-        val heroActionWidth = (maxWidth * 0.30f).coerceIn(210.dp, 360.dp)
-        val density = LocalDensity.current
-        val heroHeightPx = with(density) { heroHeight.toPx() }
-
-        // Override Android TV's default 30% pivot BringIntoViewSpec, which otherwise scrolls
-        // the hero's top ~180dp off-screen the moment Play / More Like This receives focus.
-        val detailBringIntoViewSpec = remember(density, detailListState, vPad) {
-            val edgeMarginPx = with(density) { vPad.toPx() }
-            object : BringIntoViewSpec {
-                override fun calculateScrollDistance(
-                    offset: Float,
-                    size: Float,
-                    containerSize: Float
-                ): Float {
-                    if (hasHeroFocus &&
-                        detailListState.firstVisibleItemIndex == 0 &&
-                        detailListState.firstVisibleItemScrollOffset == 0
-                    ) {
-                        return 0f
-                    }
-                    val leadingEdge = offset
-                    val trailingEdge = offset + size
-                    return when {
-                        leadingEdge < edgeMarginPx -> leadingEdge - edgeMarginPx
-                        trailingEdge > containerSize - edgeMarginPx -> trailingEdge - (containerSize - edgeMarginPx)
-                        else -> 0f
-                    }
-                }
-            }
-        }
-
-        val isScrolledPastHero by remember(heroHeightPx) {
-            derivedStateOf {
-                detailListState.firstVisibleItemIndex > 0 ||
-                    detailListState.firstVisibleItemScrollOffset > heroHeightPx * 0.65f
-            }
-        }
+        val heroActionWidth = (maxWidth * 0.32f).coerceIn(240.dp, 380.dp)
 
         // Start trailer ~1s after backdrop is shown (or immediately when selected from Trailers overlay)
-        LaunchedEffect(detailCardKey, canAutoplayTrailer, isScrolledPastHero, hasActiveOverlay, trailerSource, manualTrailerVideo) {
+        LaunchedEffect(detailCardKey, canAutoplayTrailer, hasActiveOverlay, trailerSource, manualTrailerVideo) {
             val source = trailerSource
             if (!canAutoplayTrailer || source == null) {
                 if (isLaunchingWatch || (!autoplayPreviews && manualTrailerVideo == null) || source == null) {
@@ -886,7 +972,7 @@ fun DetailScreen(
                 }
                 return@LaunchedEffect
             }
-            if (isScrolledPastHero || hasActiveOverlay) {
+            if (hasActiveOverlay) {
                 playerHolder.pause(detailCardKey)
                 return@LaunchedEffect
             }
@@ -894,7 +980,7 @@ fun DetailScreen(
                 playerHolder.resume(detailCardKey, muted = isMuted)
             } else {
                 if (manualTrailerVideo == null) delay(650L)
-                if (!isScrolledPastHero && !hasActiveOverlay && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
+                if (!hasActiveOverlay && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
                     playerHolder.play(cardKey = detailCardKey, source = source, muted = isMuted)
                 }
             }
@@ -913,7 +999,7 @@ fun DetailScreen(
             trailerSource != null &&
             !hasPlayerError &&
             activePlayerKey == detailCardKey
-        val isVideoShowing = shouldAttachVideo && isVideoReady && !isScrolledPastHero && canAutoplayTrailer
+        val isVideoShowing = shouldAttachVideo && isVideoReady && !hasActiveOverlay && canAutoplayTrailer
 
         val videoAlphaState = animateFloatAsState(
             targetValue = if (isVideoShowing) 1f else 0f,
@@ -973,244 +1059,132 @@ fun DetailScreen(
             }
         }
 
-        fun scrollHeroIntoViewIfNeeded() {
-            if (detailListState.firstVisibleItemIndex > 0 || detailListState.firstVisibleItemScrollOffset > 0) {
-                scope.launch { detailListState.animateScrollToItem(0) }
+        val primaryGenre = resolvedGenres.firstOrNull()?.takeIf { it.isNotBlank() }
+        val resumeProgressFraction = if (isPartlyWatched && activeProgress != null) {
+            activeProgress.progressFraction.toFloat().coerceIn(0.02f, 0.98f)
+        } else {
+            null
+        }
+        val remainingTimeText = remember(isPartlyWatched, activeProgress) {
+            if (!isPartlyWatched || activeProgress == null) return@remember null
+            val remainingSec = (activeProgress.durationSeconds - activeProgress.positionSeconds).coerceAtLeast(0.0)
+            val remainingMin = (remainingSec / 60.0).toInt()
+            when {
+                remainingMin <= 0 -> null
+                remainingMin >= 60 -> "${remainingMin / 60}h ${remainingMin % 60}m left"
+                else -> "${remainingMin}m left"
             }
         }
 
-        CompositionLocalProvider(LocalBringIntoViewSpec provides detailBringIntoViewSpec) {
-        LazyColumn(
-            state = detailListState,
-            contentPadding = PaddingValues(bottom = vPad + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+        DetailHeroSection(
+            heroHeight = heroHeight,
+            heroActionWidth = heroActionWidth,
+            hPad = hPad,
+            vPad = vPad,
+            topSafePad = topSafePad,
+            sharedPosterModifier = sharedPosterModifier,
+            previewBackdropRequest = previewBackdropRequest,
+            backdropRequest = backdropRequest,
+            logoRequest = logoRequest,
+            stillZoomProvider = { stillZoom.value },
+            shouldAttachVideo = shouldAttachVideo,
+            trailerSource = trailerSource,
+            playerHolder = playerHolder,
+            videoAlphaProvider = { videoAlphaState.value },
+            isTV = isTV,
+            resolvedTitle = resolvedTitle,
+            resolvedYear = resolvedYear,
+            primaryGenre = primaryGenre,
+            resolvedRuntime = resolvedRuntime,
+            qualityBadge = qualityBadge,
+            hasDolbyVision = hasDolbyVision,
+            hdrBadge = hdrBadge,
+            audioBadge = audioBadge,
+            languageSummary = resolvedLanguageSummary,
+            resolvedRating = resolvedRating,
+            resolvedCert = resolvedCert,
+            contentWarnings = contentWarnings,
+            resolvedOverview = resolvedOverview,
+            isDetailLoaded = isDetailLoaded,
+            loadError = if (movieDetail == null && showDetail == null) loadError else null,
+            inWatchlist = currentEntry?.isWatchlist == true,
+            isLiked = currentEntry?.isFavorite == true,
+            isWatched = isTitleWatched,
+            hasMuteButton = hasMuteButton,
+            isMuted = isMuted,
+            ctaText = heroPlayPlan.label,
+            resumeProgressFraction = resumeProgressFraction,
+            remainingTimeText = remainingTimeText,
+            sourcePreviewText = sourcePreviewText,
+            sourcePreviewState = sourcePreviewState,
+            showEpisodesOrTrailersButton = showEpisodesOrTrailersButton,
+            addFocusRequester = addFocusRequester,
+            likeFocusRequester = likeFocusRequester,
+            watchedFocusRequester = watchedFocusRequester,
+            muteFocusRequester = muteFocusRequester,
+            playFocusRequester = playFocusRequester,
+            castCrewStudiosFocusRequester = castCrewStudiosFocusRequester,
+            episodesMoreFocusRequester = episodesMoreFocusRequester,
+            moreLikeFocusRequester = moreLikeFocusRequester,
+            reviewsFocusRequester = reviewsFocusRequester,
+            onHeroFocusChanged = { focused -> hasHeroFocus = focused },
+            onToggleWatchlist = { store.toggleWatchlist(item) },
+            onToggleFavorite = { store.toggleFavorite(item) },
+            onToggleWatched = { store.toggleWatched(item) },
+            onToggleMute = { layoutStore.setTrailerMuted(!isMuted) },
+            onPlayClick = {
+                launchWatch(
+                    season = heroPlayPlan.season,
+                    episode = heroPlayPlan.episode,
+                    episodeTitle = heroPlayPlan.episodeTitle,
+                    resumeSeconds = heroPlayPlan.resumeSeconds
+                )
+            },
+            onCastCrewStudiosClick = {
+                showCastCrewStudiosOverlay = true
+            },
+            onEpisodesOrTrailersClick = {
+                episodesMoreInitialPane = if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS
+                showEpisodesMoreOverlay = true
+            },
+            onMoreLikeThisClick = {
+                showMoreLikeThisOverlay = true
+            },
+            onReviewsClick = {
+                showReviewsOverlay = true
+            },
+            onRetryLoad = if (loadError != null && movieDetail == null && showDetail == null) {
+                { reloadNonce++ }
+            } else {
+                null
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties { canFocus = !hasActiveOverlay }
+        )
+
+        AnimatedVisibility(
+            visible = showCastCrewStudiosOverlay,
+            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
         ) {
-            // 1. Hero
-            item(key = "hero", contentType = "hero") {
-                DisposableEffect(Unit) {
-                    isHeroComposed = true
-                    onDispose { isHeroComposed = false }
+            CastCrewStudiosOverlay(
+                title = resolvedTitle,
+                isTV = isTV,
+                year = resolvedYear,
+                runtimeOrSeasons = resolvedRuntime,
+                certification = resolvedCert,
+                backdropUrl = resolvedArt,
+                logoUrl = resolvedLogo,
+                cast = cast,
+                crew = crew,
+                studios = resolvedStudios,
+                networks = resolvedNetworks,
+                onSelectPerson = { personId ->
+                    onOpenPerson(personId)
                 }
-                val primaryGenre = resolvedGenres.firstOrNull()?.takeIf { it.isNotBlank() }
-                val resumeProgressFraction = if (isPartlyWatched && activeProgress != null) {
-                    activeProgress.progressFraction.toFloat().coerceIn(0.02f, 0.98f)
-                } else {
-                    null
-                }
-                val remainingTimeText = remember(isPartlyWatched, activeProgress) {
-                    if (!isPartlyWatched || activeProgress == null) return@remember null
-                    val remainingSec = (activeProgress.durationSeconds - activeProgress.positionSeconds).coerceAtLeast(0.0)
-                    val remainingMin = (remainingSec / 60.0).toInt()
-                    when {
-                        remainingMin <= 0 -> null
-                        remainingMin >= 60 -> "${remainingMin / 60}h ${remainingMin % 60}m left"
-                        else -> "${remainingMin}m left"
-                    }
-                }
-                DetailHeroSection(
-                    heroHeight = heroHeight,
-                    heroActionWidth = heroActionWidth,
-                    hPad = hPad,
-                    vPad = vPad,
-                    topSafePad = topSafePad,
-                    sharedPosterModifier = sharedPosterModifier,
-                    previewBackdropRequest = previewBackdropRequest,
-                    backdropRequest = backdropRequest,
-                    logoRequest = logoRequest,
-                    stillZoomProvider = { stillZoom.value },
-                    shouldAttachVideo = shouldAttachVideo,
-                    trailerSource = trailerSource,
-                    playerHolder = playerHolder,
-                    videoAlphaProvider = { videoAlphaState.value },
-                    isTV = isTV,
-                    resolvedTitle = resolvedTitle,
-                    resolvedYear = resolvedYear,
-                    primaryGenre = primaryGenre,
-                    resolvedRuntime = resolvedRuntime,
-                    qualityBadge = qualityBadge,
-                    resolvedRating = resolvedRating,
-                    resolvedCert = resolvedCert,
-                    contentWarnings = contentWarnings,
-                    resolvedOverview = resolvedOverview,
-                    isDetailLoaded = isDetailLoaded,
-                    loadError = loadError,
-                    cast = cast,
-                    inWatchlist = currentEntry?.isWatchlist == true,
-                    isLiked = currentEntry?.isFavorite == true,
-                    isWatched = isTitleWatched,
-                    hasMuteButton = hasMuteButton,
-                    isMuted = isMuted,
-                    ctaText = heroPlayPlan.label,
-                    resumeProgressFraction = resumeProgressFraction,
-                    remainingTimeText = remainingTimeText,
-                    sourcePreviewText = sourcePreviewText,
-                    sourcePreviewState = sourcePreviewState,
-                    showEpisodesOrTrailersButton = showEpisodesOrTrailersButton,
-                    addFocusRequester = addFocusRequester,
-                    likeFocusRequester = likeFocusRequester,
-                    watchedFocusRequester = watchedFocusRequester,
-                    muteFocusRequester = muteFocusRequester,
-                    playFocusRequester = playFocusRequester,
-                    episodesMoreFocusRequester = episodesMoreFocusRequester,
-                    moreLikeFocusRequester = moreLikeFocusRequester,
-                    firstBelowHero = firstBelowHero,
-                    onHeroFocusChanged = { focused ->
-                        hasHeroFocus = focused
-                        if (focused) scrollHeroIntoViewIfNeeded()
-                    },
-                    onToggleWatchlist = { store.toggleWatchlist(item) },
-                    onToggleFavorite = { store.toggleFavorite(item) },
-                    onToggleWatched = { store.toggleWatched(item) },
-                    onToggleMute = { layoutStore.setTrailerMuted(!isMuted) },
-                    onPlayClick = {
-                        launchWatch(
-                            season = heroPlayPlan.season,
-                            episode = heroPlayPlan.episode,
-                            episodeTitle = heroPlayPlan.episodeTitle,
-                            resumeSeconds = heroPlayPlan.resumeSeconds
-                        )
-                    },
-                    onEpisodesOrTrailersClick = {
-                        episodesMoreInitialPane = if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS
-                        showEpisodesMoreOverlay = true
-                    },
-                    onMoreLikeThisClick = {
-                        showMoreLikeThisOverlay = true
-                    }
-                )
-            }
-
-            // 2. Compact metadata strip directly below hero (Genres, Moods, Content Warnings, Cast expansion, Error/Retry)
-            item(key = "info", contentType = "info") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = hPad, end = hPad, top = 6.dp)
-                        .animateContentSize(
-                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                        )
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (resolvedGenres.isNotEmpty()) {
-                            DetailLabeledLine(
-                                label = "Genres: ",
-                                value = resolvedGenres.joinToString(", ")
-                            )
-                        }
-                        if (moodTags.isNotEmpty()) {
-                            DetailLabeledLine(
-                                label = if (isTV) "This show is: " else "This film is: ",
-                                value = moodTags.joinToString(", ")
-                            )
-                        }
-                        if (keyDirectorLine != null) {
-                            DetailLabeledLine(
-                                label = if (isTV) "Created by: " else "Director: ",
-                                value = keyDirectorLine
-                            )
-                        }
-                        if (contentWarnings.isNotEmpty()) {
-                            DetailLabeledLine(
-                                label = "Advisories: ",
-                                value = contentWarnings.joinToString(", ")
-                            )
-                        }
-                        DetailSpecBadge(
-                            text = qualityBadge,
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        )
-                        if (audioBadge != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = null,
-                                    tint = CineTextPrimary.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = audioBadge,
-                                    color = CineTextPrimary.copy(alpha = 0.88f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-
-                    // Inline error/retry if network failed with no cached metadata
-                    if (loadError != null && movieDetail == null && showDetail == null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CineCard)
-                                .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = CineAccentRed,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = loadError ?: "Unable to load details.",
-                                color = CineTextSecondary,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            CineTVButton(
-                                text = "Retry",
-                                isPrimary = false,
-                                onClick = { reloadNonce++ }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. Cast & Crew Rail
-            if (castAndCrewPeople.isNotEmpty()) {
-                item(key = "cast_crew_rail", contentType = "cast_crew_rail") {
-                    DetailCastCrewSection(
-                        people = castAndCrewPeople,
-                        upRequester = heroOrDefault,
-                        downRequester = belowCast,
-                        hPad = hPad,
-                        onSelectPerson = onOpenPerson,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-            }
-
-            // 4. Reviews (hidden when empty)
-            if (reviews.isNotEmpty()) {
-                item(key = "ratings_reviews", contentType = "ratings_reviews") {
-                    DetailReviewsSection(
-                        reviews = reviews,
-                        upRequester = aboveReviews,
-                        hPad = hPad,
-                        onSelectReview = { activeReview = it }
-                    )
-                }
-            }
-        }
+            )
         }
 
         AnimatedVisibility(
@@ -1230,10 +1204,36 @@ fun DetailScreen(
                 logoUrl = resolvedLogo,
                 recs = recs,
                 isRecsLoaded = isRecsLoaded,
+                canLoadMore = recsHasMore,
+                isLoadingMore = isLoadingMoreRecs,
+                onLoadMore = ::loadMoreRecs,
                 onOpenDetail = { rec ->
                     showMoreLikeThisOverlay = false
                     onOpenDetail(rec)
                 }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showReviewsOverlay,
+            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            ReviewsOverlay(
+                title = resolvedTitle,
+                isTV = isTV,
+                year = resolvedYear,
+                runtimeOrSeasons = resolvedRuntime,
+                certification = resolvedCert,
+                rating = resolvedRating,
+                backdropUrl = resolvedArt,
+                logoUrl = resolvedLogo,
+                reviews = reviews,
+                canLoadMore = reviewsHasMore,
+                isLoadingMore = isLoadingMoreReviews,
+                onLoadMore = ::loadMoreReviews,
+                onSelectReview = { activeReview = it }
             )
         }
 
@@ -1306,7 +1306,6 @@ fun DetailScreen(
                     manualTrailerVideo = video
                     layoutStore.setTrailerMuted(false)
                     scope.launch {
-                        detailListState.animateScrollToItem(0)
                         withFrameNanos { }
                         runCatching { playFocusRequester.requestFocus() }
                     }
@@ -1315,15 +1314,6 @@ fun DetailScreen(
         }
     }
 }
-internal fun formatMoodTag(raw: String): String =
-    raw.trim()
-        .split(WHITESPACE_REGEX)
-        .filter { it.isNotEmpty() }
-        .joinToString(" ") { word ->
-            word.replaceFirstChar { ch ->
-                if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
-            }
-        }
 
 internal fun detectQualityBadge(streamTitle: String?): String {
     val upper = streamTitle?.uppercase(Locale.US) ?: return "HD"

@@ -771,6 +771,32 @@ val TVStartBringIntoViewSpec = object : BringIntoViewSpec {
     }
 }
 
+fun prefetchPosterCards(
+    context: android.content.Context,
+    items: List<MediaItem>,
+    startIndex: Int,
+    count: Int = 8
+) {
+    if (items.isEmpty() || count <= 0) return
+    val from = startIndex.coerceAtLeast(0)
+    val to = (from + count).coerceAtMost(items.size)
+    if (from >= to) return
+    val loader = context.imageLoader
+    for (idx in from until to) {
+        val item = items[idx]
+        val url = item.cardPosterURL ?: item.posterURL ?: continue
+        val req = ImageRequest.Builder(context)
+            .data(url)
+            .crossfade(false)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .size(342, 513)
+            .scale(Scale.FILL)
+            .build()
+        loader.enqueue(req)
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MoviePosterCardTV(
@@ -804,7 +830,7 @@ fun MoviePosterCardTV(
         posterUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
-                .crossfade(true)
+                .crossfade(false)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(342, 513)

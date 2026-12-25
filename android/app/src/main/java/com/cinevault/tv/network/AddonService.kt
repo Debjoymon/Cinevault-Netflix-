@@ -7,6 +7,7 @@ import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.StremioManifest
 import com.cinevault.tv.model.SubtitleTrackItem
+import com.cinevault.tv.player.SourceFilterEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -683,6 +684,8 @@ object AddonService {
         }
 
         val sizeLabel = SIZE_REGEX.find(combined)?.value
+        val sizeBytes = SourceFilterEngine.parseSizeString(sizeLabel ?: combined)
+        val videoFormatTags = SourceFilterEngine.extractVideoFormatTags(lower)
         val blockedHeaders = setOf("host", "content-length", "range", "connection", "accept-encoding")
         val safeHeaders = raw.behaviorHints?.proxyHeaders?.request
             ?.entries
@@ -707,8 +710,10 @@ object AddonService {
             fileIdx = raw.fileIdx,
             resolution = resolution,
             codec = codec,
+            videoFormatTags = videoFormatTags,
             audioTags = audioTags,
             sizeLabel = sizeLabel,
+            sizeBytes = sizeBytes,
             isHLS = isHLS,
             isTorrent = isTorrent,
             incompatibilityReason = reason,

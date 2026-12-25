@@ -7,7 +7,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,10 +47,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -433,6 +437,11 @@ private val SOURCE_AUDIO_PRIORITY_ORDER = listOf(
     "Chinese"
 )
 
+private val SOURCE_ROW_SHAPE = RoundedCornerShape(8.dp)
+private val SOURCE_BADGE_SHAPE = RoundedCornerShape(4.dp)
+private val SOURCE_AUDIO_PRIORITY_SET = SOURCE_AUDIO_PRIORITY_ORDER.toHashSet()
+private val SOURCE_RES_ORDER = listOf("4K", "1080p", "720p", "480p")
+
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourcesDrawerDialog(
@@ -452,83 +461,79 @@ internal fun SourcesDrawerDialog(
     var selectedAudio by remember { mutableStateOf("All") }
     var selectedSort by remember { mutableStateOf(SourceDrawerSort.DEFAULT) }
 
-    val streamAudioMap = remember(sources) {
-        sources.associate { stream -> stream.id to SourceFilterEngine.extractAudioLanguages(stream) }
-    }
-
-    val availableResolutions = remember(sources) {
-        val present = sources.mapNotNull { it.resolution }.toSet()
-        listOf("4K", "1080p", "720p", "480p").filter { it in present }
-    }
-    val resOptions = remember(availableResolutions) {
-        listOf("All") + if (availableResolutions.isNotEmpty()) availableResolutions else listOf("4K", "1080p", "720p", "480p")
-    }
-
-    val availableLanguages = remember(sources, streamAudioMap) {
-        val detected = linkedSetOf<String>()
-        sources.forEach { stream ->
-            streamAudioMap[stream.id].orEmpty().forEach { detected.add(it) }
+    // Single O(N) pass over pre-parsed metadata (zero regexes on UI thread)
+    val (resOptions, audioOptions) = remember(sources) {
+        val presentRes = HashSet<String>(8)
+        val presentAudio = HashSet<String>(16)
+        for (i in 0 until sources.size) {
+            val stream = sources[i]
+            stream.resolution?.let { presentRes.add(it) }
+            val tags = stream.audioTags
+            for (j in 0 until tags.size) {
+                presentAudio.add(tags[j])
+            }
         }
-        val prioritized = SOURCE_AUDIO_PRIORITY_ORDER.filter { it in detected }
-        val extras = detected.filter { it !in SOURCE_AUDIO_PRIORITY_ORDER }.sorted()
-        prioritized + extras
-    }
-    val audioOptions = remember(availableLanguages) {
-        listOf("All") + if (availableLanguages.isNotEmpty()) availableLanguages else listOf("Hindi", "Multi", "Dual Audio", "English")
+        val availRes = SOURCE_RES_ORDER.filter { it in presentRes }
+        val rOpts = listOf("All") + if (availRes.isNotEmpty()) availRes else SOURCE_RES_ORDER
+        val prioritized = SOURCE_AUDIO_PRIORITY_ORDER.filter { it in presentAudio }
+        val extras = presentAudio.filter { it !in SOURCE_AUDIO_PRIORITY_SET }.sorted()
+        val availLang = prioritized + extras
+        val aOpts = listOf("All") + if (availLang.isNotEmpty()) availLang else listOf("Hindi", "Multi", "Dual Audio", "English")
+        rOpts to aOpts
     }
     val sortOptions = remember { SourceDrawerSort.entries.map { it.label } }
 
-    val resCountMap = remember(sources, streamAudioMap, selectedAudio) {
-        val base = if (selectedAudio == "All") {
-            sources
-        } else {
-            sources.filter { stream ->
-                streamAudioMap[stream.id].orEmpty().any { it.equals(selectedAudio, ignoreCase = true) }
-            }
-        }
-        buildMap {
-            put("All", base.size)
-            listOf("4K", "1080p", "720p", "480p").forEach { res ->
-                put(res, base.count { it.resolution == res })
-            }
-        }
-    }
-
-    val audioCountMap = remember(sources, streamAudioMap, selectedRes, audioOptions) {
-        val base = if (selectedRes == "All") {
-            sources
-        } else {
-            sources.filter { it.resolution == selectedRes }
-        }
-        buildMap {
-            put("All", base.size)
-            audioOptions.forEach { lang ->
-                if (lang != "All") {
-                    put(
-                        lang,
-                        base.count { stream ->
-                            streamAudioMap[stream.id].orEmpty().any { it.equals(lang, ignoreCase = true) }
-                        }
-                    )
+    // Single O(N) pass computes cross-filter counts and matching streams together
+    val (resCountMap, audioCountMap, matchedSources) = remember(sources, selectedRes, selectedAudio) {
+        val rCounts = HashMap<String, Int>(8)
+        val aCounts = HashMap<String, Int>(24)
+        val matched = ArrayList<ParsedStream>(sources.size)
+        var rTotal = 0
+        var aTotal = 0
+        val allRes = selectedRes == "All"
+        val allAudio = selectedAudio == "All"
+        for (i in 0 until sources.size) {
+            val stream = sources[i]
+            val resMatch = allRes || stream.resolution == selectedRes
+            val tags = stream.audioTags
+            var audioMatch = allAudio
+            if (!allAudio) {
+                for (j in 0 until tags.size) {
+                    if (tags[j].equals(selectedAudio, ignoreCase = true)) {
+                        audioMatch = true
+                        break
+                    }
                 }
             }
+            if (audioMatch) {
+                rTotal++
+                stream.resolution?.let { r -> rCounts[r] = (rCounts[r] ?: 0) + 1 }
+            }
+            if (resMatch) {
+                aTotal++
+                for (j in 0 until tags.size) {
+                    val tag = tags[j]
+                    aCounts[tag] = (aCounts[tag] ?: 0) + 1
+                }
+            }
+            if (resMatch && audioMatch) {
+                matched.add(stream)
+            }
         }
+        rCounts["All"] = rTotal
+        aCounts["All"] = aTotal
+        Triple(rCounts, aCounts, matched)
     }
 
-    val filteredSources = remember(sources, streamAudioMap, selectedRes, selectedAudio, selectedSort) {
-        val matched = sources.filter { stream ->
-            val resMatch = selectedRes == "All" || stream.resolution == selectedRes
-            val audioMatch = selectedAudio == "All" ||
-                streamAudioMap[stream.id].orEmpty().any { it.equals(selectedAudio, ignoreCase = true) }
-            resMatch && audioMatch
-        }
+    // Pure integer/long sorting using pre-parsed sizeBytes (zero regexes)
+    val filteredSources = remember(matchedSources, selectedSort) {
         when (selectedSort) {
-            SourceDrawerSort.DEFAULT -> matched
-            SourceDrawerSort.QUALITY_HIGH_TO_LOW -> matched.sortedWith(
+            SourceDrawerSort.DEFAULT -> matchedSources
+            SourceDrawerSort.QUALITY_HIGH_TO_LOW -> matchedSources.sortedWith(
                 compareBy<ParsedStream> { SourceFilterEngine.resolutionRank(it) }
-                    .thenByDescending { SourceFilterEngine.parseSizeBytes(it) }
+                    .thenByDescending { it.sizeBytes }
             )
-            SourceDrawerSort.QUALITY_LOW_TO_HIGH -> matched.sortedWith(
+            SourceDrawerSort.QUALITY_LOW_TO_HIGH -> matchedSources.sortedWith(
                 compareBy<ParsedStream> {
                     when (it.resolution) {
                         "480p" -> 0
@@ -538,17 +543,16 @@ internal fun SourcesDrawerDialog(
                         else -> 4
                     }
                 }.thenBy {
-                    val bytes = SourceFilterEngine.parseSizeBytes(it)
-                    if (bytes > 0L) bytes else Long.MAX_VALUE
+                    if (it.sizeBytes > 0L) it.sizeBytes else Long.MAX_VALUE
                 }
             )
-            SourceDrawerSort.SIZE_LARGEST -> matched.sortedWith(
-                compareByDescending<ParsedStream> { SourceFilterEngine.parseSizeBytes(it) }
+            SourceDrawerSort.SIZE_LARGEST -> matchedSources.sortedWith(
+                compareByDescending<ParsedStream> { it.sizeBytes }
                     .thenBy { SourceFilterEngine.resolutionRank(it) }
             )
-            SourceDrawerSort.SIZE_SMALLEST -> matched.sortedWith(
-                compareBy<ParsedStream> { if (SourceFilterEngine.parseSizeBytes(it) > 0L) 0 else 1 }
-                    .thenBy { SourceFilterEngine.parseSizeBytes(it) }
+            SourceDrawerSort.SIZE_SMALLEST -> matchedSources.sortedWith(
+                compareBy<ParsedStream> { if (it.sizeBytes > 0L) 0 else 1 }
+                    .thenBy { it.sizeBytes }
                     .thenBy { SourceFilterEngine.resolutionRank(it) }
             )
         }
@@ -670,7 +674,7 @@ internal fun SourcesDrawerDialog(
                         options = audioOptions,
                         onSelectOption = { selectedAudio = it },
                         isFiltered = selectedAudio != "All",
-                        optionBadge = { option -> audioCountMap[option]?.toString() }
+                        optionBadge = { option -> (audioCountMap[option] ?: 0).toString() }
                     )
                     CineFilterDropdown(
                         label = "Quality",
@@ -678,7 +682,7 @@ internal fun SourcesDrawerDialog(
                         options = resOptions,
                         onSelectOption = { selectedRes = it },
                         isFiltered = selectedRes != "All",
-                        optionBadge = { option -> resCountMap[option]?.toString() }
+                        optionBadge = { option -> (resCountMap[option] ?: 0).toString() }
                     )
                     CineFilterDropdown(
                         label = "Sort",
@@ -741,22 +745,21 @@ internal fun SourcesDrawerDialog(
                 else -> {
                     LazyColumn(
                         state = listState,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
                         itemsIndexed(
                             items = filteredSources,
-                            key = { idx, stream -> "drawer_src_${idx}_${stream.id}" },
+                            key = { _, stream -> stream.id },
                             contentType = { _, _ -> "drawer_source" }
                         ) { idx, stream ->
                             val isActive = stream.url == activeSourceUrl
                             SourceDrawerRowItem(
                                 stream = stream,
-                                audioLanguages = streamAudioMap[stream.id].orEmpty(),
                                 isPlayingNow = isActive,
-                                onClick = { onSelectSource(stream) },
+                                onSelect = onSelectSource,
                                 modifier = if (idx == activeIndex) Modifier.focusRequester(activeFocus) else Modifier
                             )
                         }
@@ -767,56 +770,81 @@ internal fun SourcesDrawerDialog(
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceDrawerRowItem(
     stream: ParsedStream,
-    audioLanguages: List<String>,
     isPlayingNow: Boolean,
-    onClick: () -> Unit,
+    onSelect: (ParsedStream) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val rowShape = RoundedCornerShape(8.dp)
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
-            else -> CineBorder
-        },
-        animationSpec = tween(durationMillis = 160),
-        label = "sourceRowBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp,
-        animationSpec = tween(durationMillis = 160),
-        label = "sourceRowBorderWidth"
-    )
+    val interactionSource = remember { MutableInteractionSource() }
 
-    CineInteractiveSurface(
-        onClick = onClick,
-        shape = rowShape,
-        containerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.14f) else CineCard,
-        focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.22f) else CineSurface,
-        borderWidth = borderWidth,
-        borderColor = borderColor,
-        glowColor = Color.White,
-        focusedScale = 1.02f,
-        focusedElevation = 0.dp,
-        cornerRadius = 8.dp,
-        pulseGlow = false,
-        onFocusStateChange = { isFocused = it },
-        modifier = modifier.fillMaxWidth()
+    val specLine = remember(stream.id) {
+        buildString {
+            stream.codec?.let { append(it) }
+            val tags = stream.audioTags
+            val maxTags = minOf(tags.size, 4)
+            for (i in 0 until maxTags) {
+                if (isNotEmpty()) append(" · ")
+                append(tags[i])
+            }
+            if (tags.size > maxTags) {
+                append(" +").append(tags.size - maxTags)
+            }
+            stream.sizeLabel?.let {
+                if (isNotEmpty()) append(" · ")
+                append(it)
+            }
+        }
+    }
+
+    val metaLine = remember(stream.id) {
+        val hasAddon = stream.addonName.isNotBlank()
+        val hasSub = stream.subtitle.isNotBlank() &&
+            stream.subtitle != stream.title &&
+            stream.subtitle != stream.addonName
+        when {
+            hasAddon && hasSub -> "${stream.addonName} · ${stream.subtitle}"
+            hasAddon -> stream.addonName
+            hasSub -> stream.subtitle
+            else -> ""
+        }
+    }
+
+    val containerColor = when {
+        isFocused && isPlayingNow -> CineAccentRed.copy(alpha = 0.24f)
+        isFocused -> CineSurface
+        isPlayingNow -> CineAccentRed.copy(alpha = 0.14f)
+        else -> CineCard
+    }
+    val borderColor = when {
+        isFocused -> Color.White
+        isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
+        else -> CineBorder
+    }
+    val borderWidth = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(SOURCE_ROW_SHAPE)
+            .background(containerColor)
+            .border(borderWidth, borderColor, SOURCE_ROW_SHAPE)
+            .onFocusChanged { isFocused = it.hasFocus }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = { onSelect(stream) }
+            )
+            .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-        ) {
-            FlowRow(
+        if (isPlayingNow || stream.resolution != null || stream.videoFormatTags.isNotEmpty() || specLine.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (isPlayingNow) {
@@ -825,10 +853,11 @@ internal fun SourceDrawerRowItem(
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(SOURCE_BADGE_SHAPE)
                             .background(CineAccentRed)
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
                 stream.resolution?.let { res ->
@@ -837,74 +866,61 @@ internal fun SourceDrawerRowItem(
                         color = CineObsidian,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(SOURCE_BADGE_SHAPE)
                             .background(Color.White)
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
-                stream.codec?.let { codec ->
+                for (i in 0 until stream.videoFormatTags.size) {
+                    val fmtTag = stream.videoFormatTags[i]
+                    val isDv = fmtTag == "DV"
+                    val badgeAccent = if (isDv) Color(0xFFF5C518) else Color(0xFF9BE7FF)
                     Text(
-                        text = codec,
-                        color = Color.White,
+                        text = fmtTag,
+                        color = badgeAccent,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(CineObsidian)
-                            .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .clip(SOURCE_BADGE_SHAPE)
+                            .background(badgeAccent.copy(alpha = 0.16f))
+                            .border(0.75.dp, badgeAccent.copy(alpha = 0.65f), SOURCE_BADGE_SHAPE)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
-                audioLanguages.take(3).forEach { lang ->
+                if (specLine.isNotEmpty()) {
                     Text(
-                        text = lang,
-                        color = Color.White,
+                        text = specLine,
+                        color = if (isFocused) Color.White else CineTextSecondary,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    )
-                }
-                stream.sizeLabel?.let { size ->
-                    Text(
-                        text = size,
-                        color = CineTextSecondary,
-                        fontSize = 12.sp
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
+        }
 
+        Text(
+            text = stream.title,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = if (isPlayingNow || isFocused) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        if (metaLine.isNotEmpty()) {
             Text(
-                text = stream.title,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = if (isPlayingNow) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 2,
+                text = metaLine,
+                color = CineTextSecondary,
+                fontSize = 12.sp,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-
-            val metaParts = buildList {
-                if (stream.addonName.isNotBlank()) add(stream.addonName)
-                if (stream.subtitle.isNotBlank() && stream.subtitle != stream.title && stream.subtitle != stream.addonName) {
-                    add(stream.subtitle)
-                }
-                if (audioLanguages.size > 3) {
-                    add(audioLanguages.drop(3).joinToString(" · "))
-                }
-            }
-            if (metaParts.isNotEmpty()) {
-                Text(
-                    text = metaParts.joinToString(" · "),
-                    color = CineTextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }

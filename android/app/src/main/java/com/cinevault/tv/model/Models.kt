@@ -60,6 +60,39 @@ data class LastEpisodeInfo(
     @SerialName("episode_number") val episodeNumber: Int? = null
 )
 
+@Immutable
+@Serializable
+data class ProductionCompany(
+    val id: Int,
+    val name: String,
+    @SerialName("logo_path") val logoPath: String? = null,
+    @SerialName("origin_country") val originCountry: String? = null
+) {
+    val logoURL: String?
+        get() = logoPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w300$it" }
+}
+
+@Immutable
+@Serializable
+data class SpokenLanguage(
+    @SerialName("iso_639_1") val iso6391: String? = null,
+    @SerialName("english_name") val englishName: String? = null,
+    val name: String? = null
+) {
+    val displayName: String
+        get() = englishName?.takeIf { it.isNotBlank() }
+            ?: name?.takeIf { it.isNotBlank() }
+            ?: iso6391.orEmpty().uppercase(Locale.US)
+}
+
+@Immutable
+@Serializable
+data class CreatorInfo(
+    val id: Int,
+    val name: String,
+    @SerialName("profile_path") val profilePath: String? = null
+)
+
 enum class ChipType {
     NEW,
     RANK,
@@ -173,7 +206,10 @@ data class MovieDetail(
     val certification: String? = null,
     @SerialName("textless_poster_path") val textlessPosterPath: String? = null,
     val keywords: List<String> = emptyList(),
-    val contentWarnings: List<String> = emptyList()
+    val contentWarnings: List<String> = emptyList(),
+    @SerialName("production_companies") val productionCompanies: List<ProductionCompany> = emptyList(),
+    @SerialName("spoken_languages") val spokenLanguages: List<SpokenLanguage> = emptyList(),
+    @SerialName("original_language") val originalLanguage: String? = null
 ) {
     val resolvedImdbId: String?
         get() = imdbId?.takeIf { it.isNotBlank() } ?: externalIds?.imdbId?.takeIf { it.isNotBlank() }
@@ -231,7 +267,11 @@ data class ShowDetail(
     val certification: String? = null,
     val keywords: List<String> = emptyList(),
     val contentWarnings: List<String> = emptyList(),
-    @SerialName("last_episode_to_air") val lastEpisodeToAir: LastEpisodeInfo? = null
+    @SerialName("last_episode_to_air") val lastEpisodeToAir: LastEpisodeInfo? = null,
+    @SerialName("production_companies") val productionCompanies: List<ProductionCompany> = emptyList(),
+    val networks: List<ProductionCompany> = emptyList(),
+    @SerialName("spoken_languages") val spokenLanguages: List<SpokenLanguage> = emptyList(),
+    @SerialName("original_language") val originalLanguage: String? = null
 ) {
     val resolvedImdbId: String?
         get() = externalIds?.imdbId?.takeIf { it.isNotBlank() }
@@ -562,8 +602,10 @@ data class ParsedStream(
     val fileIdx: Int?,
     val resolution: String?,
     val codec: String?,
+    val videoFormatTags: List<String> = emptyList(),
     val audioTags: List<String>,
     val sizeLabel: String?,
+    val sizeBytes: Long = 0L,
     val isHLS: Boolean,
     val isTorrent: Boolean,
     val incompatibilityReason: String?,

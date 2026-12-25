@@ -11,6 +11,8 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
+import com.cinevault.tv.model.StreamingPlatform
+import com.cinevault.tv.model.StreamingPlatformCatalog
 import com.cinevault.tv.network.HomeFeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -39,10 +41,16 @@ enum class HomeCategory(val label: String) {
 data class HomeRow(
     val id: String,
     val title: String,
-    val items: List<MediaItem>,
+    val items: List<MediaItem> = emptyList(),
+    val platforms: List<StreamingPlatform> = emptyList(),
     val isContinueWatching: Boolean = false,
-    val isRanked: Boolean = false
-)
+    val isRanked: Boolean = false,
+    val slotSlug: String? = null,
+    val canLoadMore: Boolean = false
+) {
+    val isPlatformRow: Boolean get() = platforms.isNotEmpty()
+    val itemCount: Int get() = if (isPlatformRow) platforms.size else items.size
+}
 
 @Immutable
 data class HomeUiState(
@@ -53,6 +61,7 @@ data class HomeUiState(
     val category: HomeCategory = HomeCategory.HOME,
     val rows: List<HomeRow> = emptyList(),
     val progressByKey: Map<String, PlaybackProgressItem> = emptyMap(),
+    val providerLogos: Map<Int, String> = emptyMap(),
     val isKeyMissing: Boolean = false
 )
 
@@ -67,6 +76,9 @@ class HomeViewModel : ViewModel() {
     private val _errorMessage = MutableStateFlow<String?>(null)
     private val _category = MutableStateFlow(HomeCategory.HOME)
     private val _personalizedRecs = MutableStateFlow<Map<String, List<MediaItem>>>(emptyMap())
+    private val _extraSlotItems = MutableStateFlow<Map<String, List<MediaItem>>>(emptyMap())
+    private val _exhaustedSlots = MutableStateFlow<Set<String>>(emptySet())
+    private val _providerLogos = MutableStateFlow<Map<Int, String>>(emptyMap())
 
     private val _pendingFocusRestoreKey = MutableStateFlow<String?>(null)
     val pendingFocusRestoreKey: StateFlow<String?> = _pendingFocusRestoreKey.asStateFlow()
@@ -80,6 +92,8 @@ class HomeViewModel : ViewModel() {
     private var remainingPriority = "home"
     private var remainingBypassHttpCache = false
     private var hasNetworkRefreshCompleted = false
+    private val slotPages = HashMap<String, Int>()
+    private val loadingSlots = HashSet<String>()
 
     private data class FeedDataState(
         val feed: HomeFeed?,
@@ -180,15 +194,37 @@ class HomeViewModel : ViewModel() {
             replay = 1
         )
 
+    private data class ExtraRowState(
+        val extraSlotItems: Map<String, List<MediaItem>>,
+        val exhaustedSlots: Set<String>,
+        val providerLogos: Map<Int, String>
+    )
+
+    private val extraRowStateFlow = combine(
+        _extraSlotItems,
+        _exhaustedSlots,
+        _providerLogos
+    ) { extra, exhausted, logos ->
+        ExtraRowState(extra, exhausted, logos)
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         feedDataFlow,
         librarySignalsFlow,
-        _personalizedRecs
-    ) { feedState, signals, personalizedRecs ->
+        _personalizedRecs,
+        extraRowStateFlow
+    ) { feedState, signals, personalizedRecs, extraState ->
         val feed = feedState.feed
         val category = feedState.category
         val rows = if (feed != null) {
-            buildCategoryRows(category, feed, signals, personalizedRecs)
+            buildCategoryRows(
+                category = category,
+                feed = feed,
+                signals = signals,
+                personalizedRecs = personalizedRecs,
+                extraSlotItems = extraState.extraSlotItems,
+                exhaustedSlots = extraState.exhaustedSlots
+            )
         } else {
             emptyList()
         }
@@ -201,6 +237,7 @@ class HomeViewModel : ViewModel() {
             category = category,
             rows = rows,
             progressByKey = signals.progressByKey,
+            providerLogos = extraState.providerLogos,
             isKeyMissing = !tmdb.hasKey || err.orEmpty().contains("401") || err.orEmpty().contains("API key")
         )
     }
@@ -225,14 +262,66 @@ class HomeViewModel : ViewModel() {
                         hasNetworkRefreshCompleted = false
                         lastFetchedRecSeedKeys = emptyList()
                         _personalizedRecs.value = emptyMap()
+                        _extraSlotItems.value = emptyMap()
+                        _exhaustedSlots.value = emptySet()
+                        slotPages.clear()
+                        loadingSlots.clear()
                     }
                     loadFeed(forceRefresh = keyChanged)
+                    if (tmdb.hasKey) {
+                        launch(Dispatchers.IO) {
+                            val logos = tmdb.fetchWatchProviderLogos()
+                            if (logos.isNotEmpty()) {
+                                _providerLogos.value = logos
+                            }
+                        }
+                    }
                 }
             }
         }
         viewModelScope.launch {
             librarySignalsFlow.collect { signals ->
                 refreshPersonalizedRecommendations(signals.recSeeds)
+            }
+        }
+    }
+
+    /**
+     * Loads the next TMDB page for a horizontal Home showcase row when the viewer scrolls
+     * near its right edge, enabling smooth infinite horizontal browsing.
+     */
+    fun loadMoreForRow(slotSlug: String) {
+        if (!tmdb.hasKey) return
+        if (_exhaustedSlots.value.contains(slotSlug)) return
+        if (!loadingSlots.add(slotSlug)) return
+        val nextPage = (slotPages[slotSlug] ?: 1) + 1
+        viewModelScope.launch {
+            try {
+                val paged = tmdb.fetchHomeSlotPage(slotSlug, nextPage)
+                if (paged.items.isNotEmpty()) {
+                    val currentExtra = _extraSlotItems.value[slotSlug].orEmpty()
+                    val existingKeys = currentExtra.mapTo(HashSet(currentExtra.size + paged.items.size)) {
+                        "${it.resolvedMediaType.rawValue}:${it.id}"
+                    }
+                    val unique = paged.items.filter { existingKeys.add("${it.resolvedMediaType.rawValue}:${it.id}") }
+                    if (unique.isNotEmpty()) {
+                        val updatedMap = LinkedHashMap<String, List<MediaItem>>(_extraSlotItems.value)
+                        updatedMap[slotSlug] = currentExtra + unique
+                        _extraSlotItems.value = updatedMap
+                        slotPages[slotSlug] = paged.page
+                    }
+                    if (!paged.hasMore || unique.isEmpty()) {
+                        _exhaustedSlots.value = _exhaustedSlots.value + slotSlug
+                    }
+                } else {
+                    _exhaustedSlots.value = _exhaustedSlots.value + slotSlug
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep existing items intact if a background page load fails.
+            } finally {
+                loadingSlots.remove(slotSlug)
             }
         }
     }
@@ -438,7 +527,9 @@ class HomeViewModel : ViewModel() {
         category: HomeCategory,
         feed: HomeFeed,
         signals: LibrarySignals,
-        personalizedRecs: Map<String, List<MediaItem>>
+        personalizedRecs: Map<String, List<MediaItem>>,
+        extraSlotItems: Map<String, List<MediaItem>>,
+        exhaustedSlots: Set<String>
     ): List<HomeRow> = buildList {
         val prefix = category.name.lowercase()
         val dismissed = signals.dismissedIds
@@ -449,6 +540,21 @@ class HomeViewModel : ViewModel() {
             HomeCategory.MOVIES -> type == MediaType.MOVIE
         }
 
+        fun addPlatformCatalogRow() {
+            val title = when (category) {
+                HomeCategory.SHOWS -> "Streaming Platforms · TV Shows"
+                HomeCategory.MOVIES -> "Streaming Platforms · Movies"
+                HomeCategory.HOME -> "Streaming Platforms"
+            }
+            add(
+                HomeRow(
+                    id = "${prefix}_streaming_platforms",
+                    title = title,
+                    platforms = StreamingPlatformCatalog.platforms
+                )
+            )
+        }
+
         fun addRow(
             slug: String,
             title: String,
@@ -456,9 +562,12 @@ class HomeViewModel : ViewModel() {
             isContinueWatching: Boolean = false,
             isRanked: Boolean = false,
             maxItems: Int? = null,
-            skipDismissed: Boolean = false
+            skipDismissed: Boolean = false,
+            paginateSlot: String? = null
         ) {
-            var seq = source
+            val extra = if (paginateSlot != null) extraSlotItems[paginateSlot].orEmpty() else emptyList()
+            val combinedSource = if (extra.isNotEmpty()) source + extra else source
+            var seq = combinedSource
                 .asSequence()
                 .filter { matchesCategory(it.resolvedMediaType) }
                 .filter { skipDismissed || !dismissed.contains(store.keyFor(it)) }
@@ -474,7 +583,9 @@ class HomeViewModel : ViewModel() {
                         title = title,
                         items = cleaned,
                         isContinueWatching = isContinueWatching,
-                        isRanked = isRanked
+                        isRanked = isRanked,
+                        slotSlug = paginateSlot,
+                        canLoadMore = paginateSlot != null && !exhaustedSlots.contains(paginateSlot)
                     )
                 )
             }
@@ -533,20 +644,21 @@ class HomeViewModel : ViewModel() {
         when (category) {
             HomeCategory.HOME -> {
                 addRow("top10_today", "Today", feed.trending, isRanked = true, maxItems = 10)
+                addPlatformCatalogRow()
                 addPersonalizedRows(maxRows = 2)
-                addRow("trending", "Trending Now", remainingAfterTop10(feed.trending))
-                addRow("popular_movies", "Popular Movies", feed.popularMovies)
-                addRow("popular_tv", "Popular TV Shows", feed.popularTV)
-                addRow("comedy_movies", "Comedy Movies", feed.comedyMovies)
-                addRow("action_movies", "Action & Adrenaline", feed.actionMovies)
-                addRow("tv_dramas", "TV Dramas", feed.dramaTV)
-                addRow("thriller_movies", "Crime & Thrillers", feed.thrillerMovies)
-                addRow("scifi_movies", "Sci-Fi & Cyberpunk", feed.sciFiMovies)
-                addRow("animation_movies", "Animation & Anime", feed.animationMovies)
-                addRow("horror_movies", "Horror & Suspense", feed.horrorMovies)
-                addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying)
-                addRow("top_rated_movies", "Top Rated Movies", feed.topRated)
-                addRow("top_rated_tv", "Top Rated TV Shows", feed.topTV)
+                addRow("trending", "Trending Now", remainingAfterTop10(feed.trending), paginateSlot = "trending")
+                addRow("popular_movies", "Popular Movies", feed.popularMovies, paginateSlot = "popularMovies")
+                addRow("popular_tv", "Popular TV Shows", feed.popularTV, paginateSlot = "popularTV")
+                addRow("comedy_movies", "Comedy Movies", feed.comedyMovies, paginateSlot = "comedyMovies")
+                addRow("action_movies", "Action & Adrenaline", feed.actionMovies, paginateSlot = "actionMovies")
+                addRow("tv_dramas", "TV Dramas", feed.dramaTV, paginateSlot = "dramaTV")
+                addRow("thriller_movies", "Crime & Thrillers", feed.thrillerMovies, paginateSlot = "thrillerMovies")
+                addRow("scifi_movies", "Sci-Fi & Cyberpunk", feed.sciFiMovies, paginateSlot = "sciFiMovies")
+                addRow("animation_movies", "Animation & Anime", feed.animationMovies, paginateSlot = "animationMovies")
+                addRow("horror_movies", "Horror & Suspense", feed.horrorMovies, paginateSlot = "horrorMovies")
+                addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying, paginateSlot = "nowPlaying")
+                addRow("top_rated_movies", "Top Rated Movies", feed.topRated, paginateSlot = "topRated")
+                addRow("top_rated_tv", "Top Rated TV Shows", feed.topTV, paginateSlot = "topTV")
                 addRow("recent_browsing", "Continue Browsing", signals.recentItems)
             }
             HomeCategory.SHOWS -> {
@@ -554,29 +666,31 @@ class HomeViewModel : ViewModel() {
                     feed.trending.filter { it.resolvedMediaType == MediaType.TV }
                 }
                 addRow("top10_shows", "Shows Today", trendingShows, isRanked = true, maxItems = 10)
+                addPlatformCatalogRow()
                 addPersonalizedRows(maxRows = 2)
-                addRow("trending_tv", "Trending TV Shows", remainingAfterTop10(trendingShows))
-                addRow("popular_tv", "Popular TV Shows", feed.popularTV)
-                addRow("tv_dramas", "TV Dramas", feed.dramaTV)
-                addRow("tv_comedies", "TV Comedies", feed.comedyTV)
-                addRow("tv_scifi", "Sci-Fi & Fantasy TV", feed.sciFiTV)
-                addRow("tv_crime", "Crime & Mystery TV", feed.crimeTV)
-                addRow("top_rated_tv", "Top Rated TV Shows", feed.topTV)
+                addRow("trending_tv", "Trending TV Shows", remainingAfterTop10(trendingShows), paginateSlot = "trendingTV")
+                addRow("popular_tv", "Popular TV Shows", feed.popularTV, paginateSlot = "popularTV")
+                addRow("tv_dramas", "TV Dramas", feed.dramaTV, paginateSlot = "dramaTV")
+                addRow("tv_comedies", "TV Comedies", feed.comedyTV, paginateSlot = "comedyTV")
+                addRow("tv_scifi", "Sci-Fi & Fantasy TV", feed.sciFiTV, paginateSlot = "sciFiTV")
+                addRow("tv_crime", "Crime & Mystery TV", feed.crimeTV, paginateSlot = "crimeTV")
+                addRow("top_rated_tv", "Top Rated TV Shows", feed.topTV, paginateSlot = "topTV")
             }
             HomeCategory.MOVIES -> {
                 val trendingMovies = feed.trending.filter { it.resolvedMediaType == MediaType.MOVIE }
                 addRow("top10_movies", "Movies Today", trendingMovies, isRanked = true, maxItems = 10)
+                addPlatformCatalogRow()
                 addPersonalizedRows(maxRows = 2)
-                addRow("trending_movies", "Trending Movies", remainingAfterTop10(trendingMovies))
-                addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying)
-                addRow("popular_movies", "Popular Movies", feed.popularMovies)
-                addRow("action_movies", "Action & Adrenaline", feed.actionMovies)
-                addRow("comedy_movies", "Comedy Movies", feed.comedyMovies)
-                addRow("thriller_movies", "Crime & Thrillers", feed.thrillerMovies)
-                addRow("scifi_movies", "Sci-Fi & Cyberpunk", feed.sciFiMovies)
-                addRow("animation_movies", "Animation & Anime", feed.animationMovies)
-                addRow("horror_movies", "Horror & Suspense", feed.horrorMovies)
-                addRow("top_rated_movies", "Top Rated Movies", feed.topRated)
+                addRow("trending_movies", "Trending Movies", remainingAfterTop10(trendingMovies), paginateSlot = "trending")
+                addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying, paginateSlot = "nowPlaying")
+                addRow("popular_movies", "Popular Movies", feed.popularMovies, paginateSlot = "popularMovies")
+                addRow("action_movies", "Action & Adrenaline", feed.actionMovies, paginateSlot = "actionMovies")
+                addRow("comedy_movies", "Comedy Movies", feed.comedyMovies, paginateSlot = "comedyMovies")
+                addRow("thriller_movies", "Crime & Thrillers", feed.thrillerMovies, paginateSlot = "thrillerMovies")
+                addRow("scifi_movies", "Sci-Fi & Cyberpunk", feed.sciFiMovies, paginateSlot = "sciFiMovies")
+                addRow("animation_movies", "Animation & Anime", feed.animationMovies, paginateSlot = "animationMovies")
+                addRow("horror_movies", "Horror & Suspense", feed.horrorMovies, paginateSlot = "horrorMovies")
+                addRow("top_rated_movies", "Top Rated Movies", feed.topRated, paginateSlot = "topRated")
             }
         }
     }

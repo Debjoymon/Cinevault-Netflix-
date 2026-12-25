@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,10 +34,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HdrOn
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RateReview
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -44,7 +52,6 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,11 +65,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,7 +76,6 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.cinevault.tv.R
 import com.cinevault.tv.data.TrailerSource
-import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -130,6 +133,7 @@ internal enum class SourcePreviewState {
     NONE
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailHeroSection(
     heroHeight: Dp,
@@ -152,13 +156,16 @@ internal fun DetailHeroSection(
     primaryGenre: String?,
     resolvedRuntime: String,
     qualityBadge: String,
+    hasDolbyVision: Boolean = false,
+    hdrBadge: String? = null,
+    audioBadge: String? = null,
+    languageSummary: String? = null,
     resolvedRating: Double?,
     resolvedCert: String?,
     contentWarnings: List<String>,
     resolvedOverview: String?,
     isDetailLoaded: Boolean,
     loadError: String?,
-    cast: List<CastMember>,
     inWatchlist: Boolean,
     isLiked: Boolean,
     isWatched: Boolean,
@@ -175,17 +182,21 @@ internal fun DetailHeroSection(
     watchedFocusRequester: FocusRequester,
     muteFocusRequester: FocusRequester,
     playFocusRequester: FocusRequester,
+    castCrewStudiosFocusRequester: FocusRequester,
     episodesMoreFocusRequester: FocusRequester,
     moreLikeFocusRequester: FocusRequester,
-    firstBelowHero: FocusRequester,
+    reviewsFocusRequester: FocusRequester,
     onHeroFocusChanged: (Boolean) -> Unit,
     onToggleWatchlist: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleWatched: () -> Unit,
     onToggleMute: () -> Unit,
     onPlayClick: () -> Unit,
+    onCastCrewStudiosClick: () -> Unit,
     onEpisodesOrTrailersClick: () -> Unit,
     onMoreLikeThisClick: () -> Unit,
+    onReviewsClick: () -> Unit,
+    onRetryLoad: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -309,24 +320,24 @@ internal fun DetailHeroSection(
         val isUltraCompactHero = heroHeight <= 500.dp
         val isShortHero = heroHeight <= 580.dp
         val heroActionBtnHeight = when {
-            isUltraCompactHero -> 34.dp
-            isShortHero -> 37.dp
-            else -> 44.dp
+            isUltraCompactHero -> 32.dp
+            isShortHero -> 35.dp
+            else -> 42.dp
         }
         val heroCircleBtnSize = if (isShortHero) 34.dp else 38.dp
-        val heroBottomPad = if (isUltraCompactHero) 18.dp else vPad
+        val heroBottomPad = if (isUltraCompactHero) 16.dp else vPad
         val sectionGap = when {
             isUltraCompactHero -> 4.dp
-            isShortHero -> 6.dp
-            else -> 10.dp
+            isShortHero -> 5.dp
+            else -> 9.dp
         }
 
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxHeight()
-                .fillMaxWidth(0.52f)
-                .widthIn(max = 500.dp)
+                .fillMaxWidth(0.54f)
+                .widthIn(max = 530.dp)
                 .padding(
                     start = hPad,
                     end = 20.dp,
@@ -365,9 +376,9 @@ internal fun DetailHeroSection(
 
             // Title logo with crisp fallback
             val logoMaxH = when {
-                isUltraCompactHero -> 48.dp
-                isShortHero -> 62.dp
-                else -> 92.dp
+                isUltraCompactHero -> 42.dp
+                isShortHero -> 54.dp
+                else -> 82.dp
             }
             Box(
                 contentAlignment = Alignment.CenterStart,
@@ -403,8 +414,8 @@ internal fun DetailHeroSection(
                 }
             }
 
-            // Metadata Block (Line 1: Year • Genre • Runtime/Episodes • [HD] • ★; Line 2: [16+] Advisories)
-            Column(verticalArrangement = Arrangement.spacedBy(if (isShortHero) 3.dp else 5.dp)) {
+            // Metadata Block (Line 1: Year • Genre • Runtime • ★; Line 2: Cert, 4K/HD, DV, HDR, Audio & Languages badges)
+            Column(verticalArrangement = Arrangement.spacedBy(if (isShortHero) 4.dp else 6.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -458,7 +469,6 @@ internal fun DetailHeroSection(
                             maxLines = 1
                         )
                     }
-                    DetailSpecBadge(text = qualityBadge)
                     if (resolvedRating != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -481,30 +491,59 @@ internal fun DetailHeroSection(
                     }
                 }
 
-                if (resolvedCert != null || contentWarnings.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (resolvedCert != null) {
-                            DetailSpecBadge(
-                                text = resolvedCert.uppercase(Locale.US),
-                                filled = true
-                            )
-                        }
-                        if (contentWarnings.isNotEmpty()) {
-                            Text(
-                                text = contentWarnings.joinToString(", "),
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
+                // Spec badges row: Certification, Quality, DV, HDR, Audio, and Languages icons
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (resolvedCert != null) {
+                        DetailSpecBadge(
+                            text = resolvedCert.uppercase(Locale.US),
+                            filled = true
+                        )
                     }
+                    DetailSpecBadge(
+                        text = qualityBadge,
+                        highlighted = qualityBadge == "4K"
+                    )
+                    if (hasDolbyVision) {
+                        DetailSpecIconBadge(
+                            text = "DV",
+                            icon = Icons.Default.AutoAwesome,
+                            accentColor = Color(0xFFF5C518)
+                        )
+                    }
+                    if (!hdrBadge.isNullOrBlank()) {
+                        DetailSpecIconBadge(
+                            text = hdrBadge,
+                            icon = Icons.Default.HdrOn,
+                            accentColor = Color(0xFF9BE7FF)
+                        )
+                    }
+                    if (!audioBadge.isNullOrBlank()) {
+                        DetailSpecIconBadge(
+                            text = audioBadge,
+                            icon = Icons.AutoMirrored.Filled.VolumeUp
+                        )
+                    }
+                    if (!languageSummary.isNullOrBlank()) {
+                        DetailSpecIconBadge(
+                            text = languageSummary,
+                            icon = Icons.Default.Language
+                        )
+                    }
+                }
+
+                if (contentWarnings.isNotEmpty() && !isUltraCompactHero) {
+                    Text(
+                        text = contentWarnings.joinToString(", "),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (sourcePreviewState != SourcePreviewState.HIDDEN && !sourcePreviewText.isNullOrBlank()) {
@@ -543,7 +582,7 @@ internal fun DetailHeroSection(
                 }
             }
 
-            // Synopsis preview (2 lines on compact 1080p TV height so entire hero fits without scrolling)
+            // Synopsis preview
             if (resolvedOverview != null) {
                 Text(
                     text = resolvedOverview,
@@ -570,23 +609,12 @@ internal fun DetailHeroSection(
                             .background(CineCard)
                     )
                 }
-            }
-
-            // One-line cast preview
-            if (cast.isNotEmpty()) {
-                val topCastText = remember(cast) { cast.take(3).joinToString(", ") { it.name } }
+            } else if (loadError != null && onRetryLoad != null) {
                 Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.56f), fontWeight = FontWeight.Medium)) {
-                            append("Cast: ")
-                        }
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.84f))) {
-                            append(topCastText)
-                        }
-                    },
+                    text = loadError,
+                    color = Color(0xFFFFB74D),
                     fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -704,9 +732,9 @@ internal fun DetailHeroSection(
                 }
             }
 
-            // Vertical ghost action menu (only the focused item shows the solid white pill bar)
+            // Vertical ghost action menu (only the focused item shows the solid white bar)
             Column(
-                verticalArrangement = Arrangement.spacedBy(if (isShortHero) 3.dp else 4.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isShortHero) 2.5.dp else 4.dp),
                 modifier = Modifier.padding(top = 2.dp)
             ) {
                 DetailActionButton(
@@ -719,6 +747,22 @@ internal fun DetailHeroSection(
                         .focusRequester(playFocusRequester)
                         .focusProperties {
                             up = addFocusRequester
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down = castCrewStudiosFocusRequester
+                        }
+                )
+
+                DetailActionButton(
+                    text = "Cast, Director & Studios",
+                    icon = Icons.Default.Groups,
+                    buttonHeight = heroActionBtnHeight,
+                    onClick = onCastCrewStudiosClick,
+                    modifier = Modifier
+                        .width(heroActionWidth)
+                        .focusRequester(castCrewStudiosFocusRequester)
+                        .focusProperties {
+                            up = playFocusRequester
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
                             down = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else moreLikeFocusRequester
@@ -735,7 +779,7 @@ internal fun DetailHeroSection(
                             .width(heroActionWidth)
                             .focusRequester(episodesMoreFocusRequester)
                             .focusProperties {
-                                up = playFocusRequester
+                                up = castCrewStudiosFocusRequester
                                 left = FocusRequester.Cancel
                                 right = FocusRequester.Cancel
                                 down = moreLikeFocusRequester
@@ -752,12 +796,45 @@ internal fun DetailHeroSection(
                         .width(heroActionWidth)
                         .focusRequester(moreLikeFocusRequester)
                         .focusProperties {
-                            up = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else playFocusRequester
+                            up = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else castCrewStudiosFocusRequester
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
-                            down = firstBelowHero
+                            down = reviewsFocusRequester
                         }
                 )
+
+                DetailActionButton(
+                    text = "Reviews",
+                    icon = Icons.Default.RateReview,
+                    buttonHeight = heroActionBtnHeight,
+                    onClick = onReviewsClick,
+                    modifier = Modifier
+                        .width(heroActionWidth)
+                        .focusRequester(reviewsFocusRequester)
+                        .focusProperties {
+                            up = moreLikeFocusRequester
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down = if (loadError != null && onRetryLoad != null) FocusRequester.Default else FocusRequester.Cancel
+                        }
+                )
+
+                if (loadError != null && onRetryLoad != null) {
+                    DetailActionButton(
+                        text = "Retry Loading Details",
+                        icon = Icons.Default.Refresh,
+                        buttonHeight = heroActionBtnHeight,
+                        onClick = onRetryLoad,
+                        modifier = Modifier
+                            .width(heroActionWidth)
+                            .focusProperties {
+                                up = reviewsFocusRequester
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            }
+                    )
+                }
             }
             }
 

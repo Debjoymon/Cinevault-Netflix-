@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -40,9 +42,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,11 +78,15 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.components.prefetchPosterCards
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 private val searchGenreShortcuts = listOf(
     Triple("35", "Comedies", "movie"),
@@ -113,11 +122,14 @@ fun SearchScreen(
     onOpenPerson: (Int) -> Unit,
     onOpenBrowse: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
     val store = app.libraryStore
 
     val recentSearches by store.recentSearches.collectAsState()
+    val scope = rememberCoroutineScope()
+    val gridState = rememberLazyGridState()
 
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("all") }
@@ -125,43 +137,59 @@ fun SearchScreen(
     var selectedGenreLabel by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendations by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var recommendationsPage by remember { mutableIntStateOf(1) }
+    var recommendationsHasMore by remember { mutableStateOf(true) }
+    var currentPage by remember { mutableIntStateOf(1) }
+    var canLoadMore by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
     val initialKeyRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        if (recommendations.isEmpty()) {
-            runCatching { tmdb.search("", "movie", null) }
-                .onSuccess { recommendations = it }
-        }
         runCatching { initialKeyRequester.requestFocus() }
     }
 
     LaunchedEffect(query, category, selectedGenre) {
         val trimmed = query.trim()
         val isDefault = trimmed.isEmpty() && category == "all" && selectedGenre == null
+        isLoadingMore = false
         if (isDefault) {
             searchError = null
             if (recommendations.isNotEmpty()) {
                 results = recommendations
+                currentPage = recommendationsPage
+                canLoadMore = recommendationsHasMore
                 isSearching = false
             } else {
                 isSearching = true
                 try {
-                    val loaded = tmdb.search("", "movie", null)
-                    recommendations = loaded
-                    results = loaded
+                    val paged = tmdb.searchPaged("", "all", null, page = 1)
+                    recommendations = paged.items
+                    recommendationsPage = paged.page
+                    recommendationsHasMore = paged.hasMore
+                    results = paged.items
+                    currentPage = paged.page
+                    canLoadMore = paged.hasMore
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     results = emptyList()
+                    canLoadMore = false
                     searchError = e.localizedMessage ?: "Unable to load recommendations."
                 }
                 isSearching = false
+            }
+            if (gridState.firstVisibleItemIndex > 0) {
+                gridState.scrollToItem(0)
             }
             return@LaunchedEffect
         }
         isSearching = true
         searchError = null
+        currentPage = 1
+        canLoadMore = false
         if (trimmed.isNotEmpty()) {
             delay(160L)
         }
@@ -171,12 +199,79 @@ fun SearchScreen(
             } else {
                 category
             }
-            results = tmdb.search(trimmed, effectiveCategory, selectedGenre)
+            val paged = tmdb.searchPaged(trimmed, effectiveCategory, selectedGenre, page = 1)
+            results = paged.items
+            currentPage = paged.page
+            canLoadMore = paged.hasMore
+            if (gridState.firstVisibleItemIndex > 0) {
+                gridState.scrollToItem(0)
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             results = emptyList()
+            canLoadMore = false
             searchError = e.localizedMessage ?: "Search failed."
         }
         isSearching = false
+    }
+
+    fun loadNextPage() {
+        if (isSearching || isLoadingMore || !canLoadMore) return
+        val nextPage = currentPage + 1
+        val querySnap = query
+        val trimmed = querySnap.trim()
+        val categorySnap = category
+        val genreSnap = selectedGenre
+        val isDefault = trimmed.isEmpty() && categorySnap == "all" && genreSnap == null
+        isLoadingMore = true
+        scope.launch {
+            try {
+                val effectiveCategory = if (trimmed.isEmpty() && categorySnap == "all" && genreSnap != null) {
+                    "movie"
+                } else {
+                    categorySnap
+                }
+                val paged = tmdb.searchPaged(trimmed, effectiveCategory, genreSnap, page = nextPage)
+                if (query == querySnap && category == categorySnap && selectedGenre == genreSnap) {
+                    val existingKeys = results.mapTo(HashSet(results.size)) { "${it.mediaType ?: "m"}-${it.id}" }
+                    val uniqueMore = paged.items.filter { existingKeys.add("${it.mediaType ?: "m"}-${it.id}") }
+                    val updated = if (uniqueMore.isNotEmpty()) results + uniqueMore else results
+                    results = updated
+                    currentPage = paged.page
+                    canLoadMore = paged.hasMore && uniqueMore.isNotEmpty()
+                    if (isDefault) {
+                        recommendations = updated
+                        recommendationsPage = paged.page
+                        recommendationsHasMore = canLoadMore
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                canLoadMore = false
+            } finally {
+                isLoadingMore = false
+            }
+        }
+    }
+
+    LaunchedEffect(gridState, results, canLoadMore, isSearching, isLoadingMore) {
+        if (isSearching || results.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val layout = gridState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to layout.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, totalCount) ->
+                if (lastVisible >= 0) {
+                    prefetchPosterCards(context, results, lastVisible + 1, count = 8)
+                }
+                if (canLoadMore && !isLoadingMore && totalCount > 0 && lastVisible >= (totalCount - 8).coerceAtLeast(0)) {
+                    loadNextPage()
+                }
+            }
     }
 
     val rightPaneTitle = when {
@@ -478,6 +573,7 @@ fun SearchScreen(
                 }
                 else -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(viewport.searchColumns),
                         contentPadding = PaddingValues(top = 2.dp, bottom = viewport.verticalPadding),
                         horizontalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
@@ -502,6 +598,26 @@ fun SearchScreen(
                                     }
                                 }
                             )
+                        }
+                        if (isLoadingMore) {
+                            item(
+                                key = "search_loading_more",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "search_footer"
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 14.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = CineAccentRed,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

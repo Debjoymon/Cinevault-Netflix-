@@ -3,11 +3,9 @@ package com.cinevault.tv.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -17,6 +15,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,12 +54,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -67,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,9 +87,9 @@ import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.StreamItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
+import com.cinevault.tv.player.FilteredSourcesResult
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.ui.components.CineChip
-import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
@@ -98,8 +101,38 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class WatchSourceIndex(
+    val filterResult: FilteredSourcesResult = FilteredSourcesResult(emptyList(), 0),
+    val availableResolutions: List<String> = emptyList(),
+    val availableLanguages: List<String> = emptyList()
+)
+
+private fun buildWatchSourceIndex(filterResult: FilteredSourcesResult): WatchSourceIndex {
+    val matched = filterResult.matched
+    if (matched.isEmpty()) return WatchSourceIndex(filterResult = filterResult)
+    val presentRes = HashSet<String>(8)
+    val presentLangs = HashSet<String>(16)
+    for (i in 0 until matched.size) {
+        val s = matched[i]
+        s.resolution?.let { presentRes.add(it) }
+        val tags = s.audioTags
+        for (j in 0 until tags.size) {
+            presentLangs.add(tags[j])
+        }
+    }
+    val resList = listOf("4K", "1080p", "720p", "480p").filter { it in presentRes }
+    val langList = presentLangs.sorted()
+    return WatchSourceIndex(
+        filterResult = filterResult,
+        availableResolutions = resList,
+        availableLanguages = langList
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -151,14 +184,16 @@ fun WatchScreen(
             null
         }
     }
-    val initialCachedPlayable = remember(target.id) {
+    val initialFilterConfig = remember(target.id) { sourceFilterConfig }
+    val initialCachedFilterResult = remember(target.id) {
         val direct = initialCachedResult?.streams.orEmpty().filter { it.isDirectInAppPlayable }
         if (direct.isEmpty()) {
             null
         } else {
-            SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched.firstOrNull()
+            SourceFilterEngine.filterAndSort(direct, initialFilterConfig)
         }
     }
+    val initialCachedPlayable = initialCachedFilterResult?.matched?.firstOrNull()
     val initialResumeStream = remember(target.id) {
         target.initialStreamURL?.takeIf { it.isNotBlank() }?.let { url ->
             StreamItem(
@@ -229,32 +264,52 @@ fun WatchScreen(
     var switchingEpisodeLabel by remember(target.id) { mutableStateOf<String?>(null) }
     var drawerLoadJob by remember(target.id) { mutableStateOf<Job?>(null) }
 
-    val directPlayableRaw = remember(streams) {
-        streams.filter { it.isDirectInAppPlayable }
+    val initialSourceIndex = remember(target.id) {
+        initialCachedFilterResult?.let { buildWatchSourceIndex(it) } ?: WatchSourceIndex()
     }
-    val sourceFilterResult = remember(directPlayableRaw, sourceFilterConfig, bypassSourceFilters) {
-        if (bypassSourceFilters) {
-            SourceFilterEngine.filterAndSort(
-                directPlayableRaw,
-                sourceFilterConfig.copy(excludedTags = emptySet())
-            )
-        } else {
-            SourceFilterEngine.filterAndSort(directPlayableRaw, sourceFilterConfig)
+    val sourceIndex by produceState(
+        initialValue = initialSourceIndex,
+        key1 = streams,
+        key2 = sourceFilterConfig,
+        key3 = bypassSourceFilters
+    ) {
+        if (streams === initialCachedResult?.streams &&
+            !bypassSourceFilters &&
+            initialCachedFilterResult != null &&
+            sourceFilterConfig == initialFilterConfig
+        ) {
+            value = initialSourceIndex
+            return@produceState
+        }
+        if (streams.isEmpty()) {
+            value = WatchSourceIndex()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            val direct = streams.filter { it.isDirectInAppPlayable }
+            val result = if (bypassSourceFilters) {
+                SourceFilterEngine.filterAndSort(
+                    direct,
+                    sourceFilterConfig.copy(excludedTags = emptySet())
+                )
+            } else {
+                SourceFilterEngine.filterAndSort(direct, sourceFilterConfig)
+            }
+            buildWatchSourceIndex(result)
         }
     }
-    val playableStreams = sourceFilterResult.matched
-    val excludedSourceCount = sourceFilterResult.excludedCount
-    val availableResolutions = remember(playableStreams) {
-        val present = playableStreams.mapNotNull { it.resolution }.toSet()
-        listOf("4K", "1080p", "720p", "480p").filter { it in present }
-    }
-    val availableLanguages = remember(playableStreams) {
-        playableStreams.flatMap { it.audioTags }.distinct().sorted()
-    }
+    val playableStreams = sourceIndex.filterResult.matched
+    val excludedSourceCount = sourceIndex.filterResult.excludedCount
+    val availableResolutions = sourceIndex.availableResolutions
+    val availableLanguages = sourceIndex.availableLanguages
     val filteredStreams = remember(playableStreams, selectedResolution, selectedLanguage) {
-        playableStreams.filter { s ->
-            (selectedResolution == "All" || s.resolution == selectedResolution) &&
-                (selectedLanguage == "All" || selectedLanguage in s.audioTags)
+        if (selectedResolution == "All" && selectedLanguage == "All") {
+            playableStreams
+        } else {
+            playableStreams.filter { s ->
+                (selectedResolution == "All" || s.resolution == selectedResolution) &&
+                    (selectedLanguage == "All" || selectedLanguage in s.audioTags)
+            }
         }
     }
     val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
@@ -323,8 +378,10 @@ fun WatchScreen(
             streams = res.streams
             subtitles = res.subtitles
             addonErrors = res.errors
-            val direct = res.streams.filter { it.isDirectInAppPlayable }
-            SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
+            withContext(Dispatchers.Default) {
+                val direct = res.streams.filter { it.isDirectInAppPlayable }
+                SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
+            }
         } finally {
             isLoadingStreams = false
         }
@@ -1005,168 +1062,222 @@ fun WatchScreen(
 
                     items(filteredStreams, key = { it.id }, contentType = { "stream_card" }) { stream ->
                         val url = stream.url ?: return@items
-                        val dlKey = downloadManager.downloadKey(
-                            tmdbId = target.tmdbId,
-                            mediaType = target.mediaType,
-                            season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                            episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-                            sourceUrl = url
-                        )
+                        val dlKey = remember(target.tmdbId, target.mediaType, selectedSeason, selectedEpisode, url) {
+                            downloadManager.downloadKey(
+                                tmdbId = target.tmdbId,
+                                mediaType = target.mediaType,
+                                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
+                                sourceUrl = url
+                            )
+                        }
                         val existingDl = downloadsById[dlKey]
+                        val isCompleted = existingDl?.state == OfflineDownloadState.COMPLETED
+                        val canDownload = existingDl == null || existingDl.state == OfflineDownloadState.FAILED
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            var streamFocused by remember { mutableStateOf(false) }
-                            val streamShape = RoundedCornerShape(8.dp)
-                            val streamBorderColor by animateColorAsState(
-                                targetValue = if (streamFocused) Color.White else CineBorder,
-                                animationSpec = tween(durationMillis = 160),
-                                label = "streamBorderColor"
-                            )
-                            val streamBorderWidth by animateDpAsState(
-                                targetValue = if (streamFocused) 2.dp else 1.dp,
-                                animationSpec = tween(durationMillis = 160),
-                                label = "streamBorderWidth"
-                            )
-
-                            CineInteractiveSurface(
-                                onClick = {
-                                    playbackError = null
-                                    val saved = store.savedProgress(
+                        WatchStreamRow(
+                            stream = stream,
+                            isDownloaded = isCompleted,
+                            onPlay = {
+                                playbackError = null
+                                val saved = store.savedProgress(
+                                    tmdbId = target.tmdbId,
+                                    mediaType = target.mediaType,
+                                    season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+                                    episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
+                                )
+                                resumeSecondsForPlayer = saved?.positionSeconds
+                                activeStreamSeason = selectedSeason
+                                activeStreamEpisode = selectedEpisode
+                                activeStreamEpisodeTitle = currentEpisodeName
+                                activeStream = StreamItem(
+                                    title = target.title,
+                                    providerName = stream.addonName,
+                                    url = url,
+                                    quality = stream.resolution ?: "Auto",
+                                    isHLS = stream.isHLS,
+                                    requestHeaders = stream.requestHeaders
+                                )
+                                didCompleteInitialReveal = false
+                                showPlayer = true
+                            },
+                            onDownload = {
+                                if (canDownload) {
+                                    downloadManager.startDownload(
+                                        id = dlKey,
                                         tmdbId = target.tmdbId,
                                         mediaType = target.mediaType,
-                                        season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                                        episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
-                                    )
-                                    resumeSecondsForPlayer = saved?.positionSeconds
-                                    activeStreamSeason = selectedSeason
-                                    activeStreamEpisode = selectedEpisode
-                                    activeStreamEpisodeTitle = currentEpisodeName
-                                    activeStream = StreamItem(
                                         title = target.title,
-                                        providerName = stream.addonName,
-                                        url = url,
-                                        quality = stream.resolution ?: "Auto",
-                                        isHLS = stream.isHLS,
-                                        requestHeaders = stream.requestHeaders
-                                    )
-                                    didCompleteInitialReveal = false
-                                    showPlayer = true
-                                },
-                                shape = streamShape,
-                                containerColor = CineCard,
-                                focusedContainerColor = CineSurface,
-                                borderWidth = streamBorderWidth,
-                                borderColor = streamBorderColor,
-                                glowColor = Color.White,
-                                focusedScale = 1.025f,
-                                focusedElevation = 0.dp,
-                                cornerRadius = 8.dp,
-                                onFocusStateChange = { streamFocused = it },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(18.dp)
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f)) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            stream.resolution?.let { res ->
-                                                Text(
-                                                    text = res,
-                                                    color = Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(CineAccentRed)
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                            stream.codec?.let { codec ->
-                                                Text(
-                                                    text = codec,
-                                                    color = Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .background(CineObsidian)
-                                                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = stream.title,
-                                                color = CineTextPrimary,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            stream.sizeLabel?.let { size ->
-                                                Text(size, color = CineTextSecondary, fontSize = 12.sp)
-                                            }
-                                        }
-
-                                        if (stream.subtitle.isNotBlank() && stream.subtitle != stream.title && stream.subtitle != stream.addonName) {
-                                            Text(
-                                                text = stream.subtitle,
-                                                color = CineTextSecondary,
-                                                fontSize = 13.sp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        if (stream.audioTags.isNotEmpty()) {
-                                            Text(stream.audioTags.joinToString(" · "), color = CineTextSecondary, fontSize = 12.sp)
-                                        }
-                                    }
-
-                                    Icon(
-                                        imageVector = Icons.Default.PlayCircle,
-                                        contentDescription = "Play in ExoPlayer",
-                                        tint = if (streamFocused) Color.White else CineAccentRed,
-                                        modifier = Modifier.size(34.dp)
+                                        subtitle = playerSubtitleLabel,
+                                        posterPath = target.posterPath,
+                                        sourceUrl = url
                                     )
                                 }
                             }
-
-                            // Offline Download Action via Media3 DownloadManager
-                            CineTVIconButton(
-                                icon = if (existingDl?.state == OfflineDownloadState.COMPLETED) Icons.Default.CheckCircle else Icons.Default.Download,
-                                contentDescription = "Save Offline",
-                                isActive = existingDl?.state == OfflineDownloadState.COMPLETED,
-                                size = 54.dp,
-                                onClick = {
-                                    if (existingDl == null || existingDl.state == OfflineDownloadState.FAILED) {
-                                        downloadManager.startDownload(
-                                            id = dlKey,
-                                            tmdbId = target.tmdbId,
-                                            mediaType = target.mediaType,
-                                            title = target.title,
-                                            subtitle = playerSubtitleLabel,
-                                            posterPath = target.posterPath,
-                                            sourceUrl = url
-                                        )
-                                    }
-                                }
-                            )
-                        }
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+private val WATCH_STREAM_CARD_SHAPE = RoundedCornerShape(8.dp)
+private val WATCH_STREAM_BADGE_SHAPE = RoundedCornerShape(4.dp)
+
+@Composable
+private fun WatchStreamRow(
+    stream: ParsedStream,
+    isDownloaded: Boolean,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit
+) {
+    var streamFocused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val audioTagsText = remember(stream.id) {
+        if (stream.audioTags.isEmpty()) "" else stream.audioTags.joinToString(" · ")
+    }
+    val hasSubtitle = remember(stream.id) {
+        stream.subtitle.isNotBlank() &&
+            stream.subtitle != stream.title &&
+            stream.subtitle != stream.addonName
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .weight(1f)
+                .clip(WATCH_STREAM_CARD_SHAPE)
+                .background(if (streamFocused) CineSurface else CineCard)
+                .border(
+                    width = if (streamFocused) 2.dp else 1.dp,
+                    color = if (streamFocused) Color.White else CineBorder,
+                    shape = WATCH_STREAM_CARD_SHAPE
+                )
+                .onFocusChanged { streamFocused = it.hasFocus }
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onPlay
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    stream.resolution?.let { res ->
+                        Text(
+                            text = res,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(WATCH_STREAM_BADGE_SHAPE)
+                                .background(CineAccentRed)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    for (i in 0 until stream.videoFormatTags.size) {
+                        val fmtTag = stream.videoFormatTags[i]
+                        val isDv = fmtTag == "DV"
+                        val badgeAccent = if (isDv) Color(0xFFF5C518) else Color(0xFF9BE7FF)
+                        Text(
+                            text = fmtTag,
+                            color = badgeAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(WATCH_STREAM_BADGE_SHAPE)
+                                .background(badgeAccent.copy(alpha = 0.16f))
+                                .border(0.75.dp, badgeAccent.copy(alpha = 0.65f), WATCH_STREAM_BADGE_SHAPE)
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                    stream.codec?.let { codec ->
+                        Text(
+                            text = codec,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(WATCH_STREAM_BADGE_SHAPE)
+                                .background(CineObsidian)
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), WATCH_STREAM_BADGE_SHAPE)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = stream.title,
+                        color = CineTextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    stream.sizeLabel?.let { size ->
+                        Text(
+                            text = size,
+                            color = CineTextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (hasSubtitle) {
+                    Text(
+                        text = stream.subtitle,
+                        color = CineTextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (audioTagsText.isNotEmpty()) {
+                    Text(
+                        text = audioTagsText,
+                        color = CineTextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = Icons.Default.PlayCircle,
+                contentDescription = "Play in ExoPlayer",
+                tint = if (streamFocused) Color.White else CineAccentRed,
+                modifier = Modifier.size(34.dp)
+            )
+        }
+
+        // Offline Download Action via Media3 DownloadManager
+        CineTVIconButton(
+            icon = if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download,
+            contentDescription = "Save Offline",
+            isActive = isDownloaded,
+            size = 54.dp,
+            onClick = onDownload
+        )
     }
 }
 

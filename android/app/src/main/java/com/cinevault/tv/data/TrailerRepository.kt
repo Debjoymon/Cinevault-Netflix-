@@ -10,9 +10,14 @@ import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.network.NetworkMonitor
 import com.cinevault.tv.network.TMDBService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 @Immutable
 sealed interface TrailerSource {
@@ -37,6 +42,8 @@ class TrailerRepository(
     private val tmdbService: TMDBService
 ) {
     private val cache = LruCache<String, TrailerMetadata>(120)
+    private val inFlightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight = ConcurrentHashMap<String, Deferred<TrailerMetadata>>()
     private var cachedApiKey: String = tmdbService.effectiveKey
 
     fun quickFallbackMetadata(item: MediaItem): TrailerMetadata {
@@ -72,6 +79,8 @@ class TrailerRepository(
         val activeKey = tmdbService.effectiveKey
         if (cachedApiKey != activeKey) {
             cache.evictAll()
+            inFlight.values.forEach { it.cancel() }
+            inFlight.clear()
             cachedApiKey = activeKey
         }
 
@@ -145,43 +154,59 @@ class TrailerRepository(
             )
         }
 
-        // 2. Trailer absent in existing metadata -> fetch from TMDB /movie/{id}/videos or /tv/{id}/videos
-        //    plus light metadata enrichment if needed, and cache per title.
-        return coroutineScope {
-            val videosDeferred = async {
-                runCatching { tmdbService.fetchVideos(item.id, mediaType) }.getOrNull().orEmpty()
-            }
-            val enrichmentDeferred = async {
-                if (heroDetail != null) null
-                else runCatching { tmdbService.fetchQuickCardEnrichment(item.id, mediaType) }.getOrNull()
-            }
-
-            val videos = videosDeferred.await()
-            val enrichment = enrichmentDeferred.await()
-            val bestVideo = tmdbService.selectBestTrailer(
-                videos = videos,
-                preferredLang = Locale.getDefault().language.ifBlank { "en" }
-            )
-
-            val meta = TrailerMetadata(
-                cacheKey = cacheKey,
-                source = bestVideo?.toTrailerSource(),
-                logoUrl = heroDetail?.logoURL ?: enrichment?.logoUrl,
-                backdropUrl = enrichment?.backdropUrl ?: heroDetail?.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL,
-                certification = heroDetail?.certification ?: enrichment?.certification,
-                runtimeOrSeasons = heroDetail?.formattedRuntime?.takeIf { it.isNotBlank() }
-                    ?: enrichment?.runtimeOrSeasons,
-                genres = (enrichment?.genres?.takeIf { it.isNotEmpty() }
-                    ?: heroDetail?.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }
-                    ).ifEmpty { genreNamesFor(item.genreIds) }.take(3),
-                qualityBadge = "HD",
-                overview = enrichment?.overview
-                    ?: heroDetail?.overview?.takeIf { it.isNotBlank() }
-                    ?: item.overview?.takeIf { it.isNotBlank() }
-            )
-            cache.put(cacheKey, meta)
-            meta
+        // 2. Trailer absent in existing metadata -> coalesce concurrent fetches per title
+        //    so Hero, Showcase, and neighbor pre-warms share a single TMDB round trip.
+        val existing = inFlight[cacheKey]
+        if (existing != null && !existing.isCancelled) {
+            return existing.await()
         }
+        val created = inFlightScope.async {
+            coroutineScope {
+                val videosDeferred = async {
+                    runCatching { tmdbService.fetchVideos(item.id, mediaType) }.getOrNull().orEmpty()
+                }
+                val enrichmentDeferred = async {
+                    if (heroDetail != null) null
+                    else runCatching { tmdbService.fetchQuickCardEnrichment(item.id, mediaType) }.getOrNull()
+                }
+
+                val videos = videosDeferred.await()
+                val enrichment = enrichmentDeferred.await()
+                val bestVideo = tmdbService.selectBestTrailer(
+                    videos = videos,
+                    preferredLang = Locale.getDefault().language.ifBlank { "en" }
+                )
+
+                val meta = TrailerMetadata(
+                    cacheKey = cacheKey,
+                    source = bestVideo?.toTrailerSource(),
+                    logoUrl = heroDetail?.logoURL ?: enrichment?.logoUrl,
+                    backdropUrl = enrichment?.backdropUrl ?: heroDetail?.cardBackdropURL ?: item.cardBackdropURL ?: item.cardPosterURL,
+                    certification = heroDetail?.certification ?: enrichment?.certification,
+                    runtimeOrSeasons = heroDetail?.formattedRuntime?.takeIf { it.isNotBlank() }
+                        ?: enrichment?.runtimeOrSeasons,
+                    genres = (enrichment?.genres?.takeIf { it.isNotEmpty() }
+                        ?: heroDetail?.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }
+                        ).ifEmpty { genreNamesFor(item.genreIds) }.take(3),
+                    qualityBadge = "HD",
+                    overview = enrichment?.overview
+                        ?: heroDetail?.overview?.takeIf { it.isNotBlank() }
+                        ?: item.overview?.takeIf { it.isNotBlank() }
+                )
+                cache.put(cacheKey, meta)
+                meta
+            }
+        }
+        val prior = inFlight.putIfAbsent(cacheKey, created)
+        val active = if (prior != null && !prior.isCancelled) {
+            created.cancel()
+            prior
+        } else {
+            if (prior != null) inFlight[cacheKey] = created
+            created.invokeOnCompletion { inFlight.remove(cacheKey, created) }
+            created
+        }
+        return active.await()
     }
 
     private fun VideoItem.toTrailerSource(): TrailerSource? =

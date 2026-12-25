@@ -93,6 +93,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineInteractiveSurface
@@ -104,6 +105,7 @@ import com.cinevault.tv.ui.screens.PersonScreen
 import com.cinevault.tv.ui.screens.SearchScreen
 import com.cinevault.tv.ui.screens.SeeAllScreen
 import com.cinevault.tv.ui.screens.SettingsScreen
+import com.cinevault.tv.ui.screens.StreamingPlatformScreen
 import com.cinevault.tv.ui.screens.WatchScreen
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -143,6 +145,10 @@ sealed interface TVRoute {
     data class Watch(val target: WatchTarget) : TVRoute
     data class Person(val personId: Int) : TVRoute
     data class SeeAll(val title: String, val items: List<MediaItem>) : TVRoute
+    data class PlatformHub(
+        val platform: StreamingPlatform,
+        val initialMediaType: String = "all"
+    ) : TVRoute
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -305,6 +311,7 @@ fun CineVaultTVRoot(
         is TVRoute.Watch -> "watch_${route.target.id}"
         is TVRoute.Person -> "person_${route.personId}"
         is TVRoute.SeeAll -> "seeall_${route.title}"
+        is TVRoute.PlatformHub -> "platform_${route.platform.id}_${route.initialMediaType}"
     }
 
     val lastNavigateUptimeMs = remember { AtomicLong(0L) }
@@ -321,6 +328,8 @@ fun CineVaultTVRoot(
                 a.target.episode == b.target.episode
         a is TVRoute.Person && b is TVRoute.Person -> a.personId == b.personId
         a is TVRoute.SeeAll && b is TVRoute.SeeAll -> a.title == b.title
+        a is TVRoute.PlatformHub && b is TVRoute.PlatformHub ->
+            a.platform.id == b.platform.id && a.initialMediaType == b.initialMediaType
         else -> false
     }
 
@@ -488,6 +497,10 @@ fun CineVaultTVRoot(
                                             suppressHomeInitialFocus = false
                                             navigate(TVRoute.Watch(it))
                                         },
+                                        onOpenPlatform = { platform, initialType ->
+                                            suppressHomeInitialFocus = false
+                                            navigate(TVRoute.PlatformHub(platform, initialType))
+                                        },
                                         onOpenSettings = {
                                             suppressHomeInitialFocus = false
                                             activeTab = TopTab.SETTINGS
@@ -630,6 +643,15 @@ fun CineVaultTVRoot(
                         items = route.items,
                         onBack = ::popBack,
                         onOpenDetail = ::openDetail,
+                        isRouteActive = isRouteActive
+                    )
+
+                    is TVRoute.PlatformHub -> StreamingPlatformScreen(
+                        platform = route.platform,
+                        initialMediaType = route.initialMediaType,
+                        onBack = ::popBack,
+                        onOpenDetail = ::openDetail,
+                        onOpenWatch = { navigate(TVRoute.Watch(it)) },
                         isRouteActive = isRouteActive
                     )
                 }
@@ -811,15 +833,18 @@ private fun CineTopNavBarTV(
                             right = searchRequester
                         }
                 ) {
+                    val avatarDefaultBrush = remember {
+                        Brush.linearGradient(listOf(Color(0xFF7B2FF7), Color(0xFF3A7BD5)))
+                    }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
+                            .then(
                                 if (settingsSelected) {
-                                    Brush.linearGradient(listOf(Color.White, Color.White))
+                                    Modifier.background(Color.White)
                                 } else {
-                                    Brush.linearGradient(listOf(Color(0xFF7B2FF7), Color(0xFF3A7BD5)))
+                                    Modifier.background(avatarDefaultBrush)
                                 }
                             )
                     ) {

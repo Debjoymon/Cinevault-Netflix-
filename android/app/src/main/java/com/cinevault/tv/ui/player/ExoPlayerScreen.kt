@@ -515,8 +515,6 @@ fun ExoPlayerScreen(
     val isPlaying by engine.isPlaying.collectAsState()
     val isBuffering by engine.isBuffering.collectAsState()
     val hasRenderedFirstFrame by engine.hasRenderedFirstFrame.collectAsState()
-    val currentTime by engine.currentTimeSeconds.collectAsState()
-    val duration by engine.durationSeconds.collectAsState()
     val showControls by engine.showControls.collectAsState()
     val isZoomedFill by engine.isZoomedFill.collectAsState()
     val playbackSpeed by engine.playbackSpeed.collectAsState()
@@ -1335,18 +1333,11 @@ fun ExoPlayerScreen(
                         }
                     }
 
-                    TVSeekBarSection(
-                        currentTime = currentTime,
-                        duration = duration,
+                    PlayerSeekBarHost(
+                        engine = engine,
                         isPlaying = isPlaying,
                         playbackSpeed = playbackSpeed,
                         isCompact = isCompact,
-                        onSeekDelta = { delta -> engine.skipBy(delta, showFlash = false) },
-                        onSeekToSeconds = { sec -> engine.seekToSeconds(sec, revealControls = true) },
-                        onUserInteraction = {
-                            engine.notifyUserInput()
-                            engine.resetAutoHideTimerIfNeeded()
-                        },
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -1537,9 +1528,10 @@ fun ExoPlayerScreen(
         // Audio Playback Error Recovery Overlay
         audioPlaybackError?.let { audioErr ->
             if (!showTrackPicker && !showEpisodePicker && !showSourcePicker) {
+                val errorCurrentTime by engine.currentTimeSeconds.collectAsState()
                 AudioPlaybackErrorOverlay(
                     error = audioErr,
-                    currentTimeSeconds = currentTime,
+                    currentTimeSeconds = errorCurrentTime,
                     currentDecoderMode = audioDecoderMode,
                     passthroughEnabled = audioPassthroughEnabled,
                     canDismiss = engine.canDismissAudioError(),
@@ -1626,12 +1618,8 @@ fun ExoPlayerScreen(
 
         // In-player Video Sources Drawer
         if (showSourcePicker && canOpenSourcePicker) {
-            SourcesDrawerDialog(
-                title = title,
-                sources = availableSources,
-                activeSourceUrl = streamUrl,
-                isLoading = isLoadingSources,
-                onSelectSource = { selected ->
+            val handleSelectDrawerSource = remember(engine, streamUrl, onSelectSource) {
+                { selected: ParsedStream ->
                     showSourcePicker = false
                     val posSeconds = engine.currentPositionMs() / 1000.0
                     if (selected.url != null && selected.url != streamUrl) {
@@ -1640,13 +1628,49 @@ fun ExoPlayerScreen(
                         engine.showControlsTemporarily()
                         runCatching { sourcesFocusRequester.requestFocus() }
                     }
-                },
-                onDismiss = {
+                }
+            }
+            val handleDismissSourceDrawer = remember(engine) {
+                {
                     showSourcePicker = false
                     engine.showControlsTemporarily()
                     runCatching { sourcesFocusRequester.requestFocus() }
                 }
+            }
+            SourcesDrawerDialog(
+                title = title,
+                sources = availableSources,
+                activeSourceUrl = streamUrl,
+                isLoading = isLoadingSources,
+                onSelectSource = handleSelectDrawerSource,
+                onDismiss = handleDismissSourceDrawer
             )
         }
     }
+}
+
+@Composable
+private fun PlayerSeekBarHost(
+    engine: CineVaultExoEngine,
+    isPlaying: Boolean,
+    playbackSpeed: Float,
+    isCompact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val currentTime by engine.currentTimeSeconds.collectAsState()
+    val duration by engine.durationSeconds.collectAsState()
+    TVSeekBarSection(
+        currentTime = currentTime,
+        duration = duration,
+        isPlaying = isPlaying,
+        playbackSpeed = playbackSpeed,
+        isCompact = isCompact,
+        onSeekDelta = { delta -> engine.skipBy(delta, showFlash = false) },
+        onSeekToSeconds = { sec -> engine.seekToSeconds(sec, revealControls = true) },
+        onUserInteraction = {
+            engine.notifyUserInput()
+            engine.resetAutoHideTimerIfNeeded()
+        },
+        modifier = modifier
+    )
 }

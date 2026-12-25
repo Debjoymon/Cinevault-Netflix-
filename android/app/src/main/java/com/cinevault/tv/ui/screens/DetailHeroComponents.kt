@@ -31,22 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,8 +45,6 @@ import androidx.compose.ui.zIndex
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
-import com.cinevault.tv.ui.theme.CineSurface
-import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
 @Composable
@@ -228,82 +217,46 @@ internal fun DetailSpecBadge(
 }
 
 @Composable
-internal fun DetailLabeledLine(
-    label: String,
-    value: String
-) {
-    Text(
-        text = buildAnnotatedString {
-            withStyle(SpanStyle(color = CineTextSecondary)) {
-                append(label)
-            }
-            withStyle(SpanStyle(color = CineTextPrimary)) {
-                append(value)
-            }
-        },
-        fontSize = 13.sp,
-        lineHeight = 19.sp
-    )
-}
-
-@Composable
-internal fun DetailInlineItalicToggle(
+internal fun DetailSpecIconBadge(
     text: String,
-    onClick: () -> Unit,
+    icon: ImageVector? = null,
+    accentColor: Color? = null,
+    filled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (isFocused) 1.05f else 1.0f,
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-        label = "detailInlineToggleScale"
-    )
-    val shape = RoundedCornerShape(4.dp)
-
-    Box(
-        contentAlignment = Alignment.Center,
+    val badgeShape = RoundedCornerShape(3.dp)
+    val borderColor = accentColor?.copy(alpha = 0.72f) ?: Color.White.copy(alpha = 0.36f)
+    val bgColor = when {
+        filled && accentColor != null -> accentColor.copy(alpha = 0.22f)
+        filled -> Color.White.copy(alpha = 0.22f)
+        accentColor != null -> accentColor.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    val fgColor = accentColor ?: Color.White.copy(alpha = 0.94f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
-            .zIndex(if (isFocused) 8f else 0f)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .drawBehind {
-                if (isFocused) {
-                    val pad = 3.dp.toPx()
-                    drawRoundRect(
-                        color = CineSurface,
-                        topLeft = Offset(-pad, -pad / 2f),
-                        size = Size(size.width + pad * 2f, size.height + pad),
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                    )
-                    drawRoundRect(
-                        color = Color.White,
-                        topLeft = Offset(-pad, -pad / 2f),
-                        size = Size(size.width + pad * 2f, size.height + pad),
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        style = Stroke(width = 2.5.dp.toPx())
-                    )
-                }
-            }
-            .clip(shape)
-            .onFocusChanged { isFocused = it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            )
+            .clip(badgeShape)
+            .background(bgColor, badgeShape)
+            .border(width = 1.dp, color = borderColor, shape = badgeShape)
+            .padding(horizontal = 6.dp, vertical = 1.5.dp)
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(13.dp)
+            )
+        }
         Text(
             text = text,
-            color = Color.White,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
-            fontStyle = FontStyle.Italic,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
+            color = fgColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

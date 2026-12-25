@@ -33,6 +33,7 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
+import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
@@ -52,6 +53,7 @@ fun HomeScreen(
     onSelectCategory: (HomeCategory) -> Unit = {},
     onOpenDetail: (MediaItem) -> Unit,
     onOpenWatch: (WatchTarget) -> Unit,
+    onOpenPlatform: (StreamingPlatform, String) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit = {},
     onOpenMyList: () -> Unit = {},
@@ -172,6 +174,7 @@ fun HomeScreen(
                     isCategorySynced = uiState.category == category,
                     rows = uiState.rows,
                     progressByKey = uiState.progressByKey,
+                    providerLogos = uiState.providerLogos,
                     pendingFocusRestoreKey = pendingFocusRestoreKey,
                     autoplayPreviews = autoplayPreviews,
                     networkConnected = networkConnected,
@@ -189,7 +192,18 @@ fun HomeScreen(
                         stopHomePreviews()
                         onOpenWatch(target)
                     },
+                    onOpenPlatform = { platform, cardKey ->
+                        stopHomePreviews()
+                        homeViewModel.recordCardSelection(cardKey)
+                        val initialType = when (uiState.category) {
+                            HomeCategory.SHOWS -> "tv"
+                            HomeCategory.MOVIES -> "movie"
+                            HomeCategory.HOME -> "all"
+                        }
+                        onOpenPlatform(platform, initialType)
+                    },
                     onRequestMoreRows = { homeViewModel.requestRemainingRows() },
+                    onLoadMoreRow = { slug -> homeViewModel.loadMoreForRow(slug) },
                     onRequestRemoveContinue = { item ->
                         val key = "${item.resolvedMediaType.rawValue}:${item.id}"
                         pendingRemoveContinue = uiState.progressByKey[key]
@@ -228,8 +242,13 @@ internal fun findCardPosition(rows: List<HomeRow>, cardKey: String?): Pair<Int, 
     if (cardKey == null) return null
     for (rIdx in rows.indices) {
         val row = rows[rIdx]
-        val cIdx = row.items.indexOfFirst { showcaseCardKeyFor(row.id, it) == cardKey }
-        if (cIdx >= 0) return rIdx to cIdx
+        if (row.isPlatformRow) {
+            val cIdx = row.platforms.indexOfFirst { "${row.id}_platform_${it.id}" == cardKey }
+            if (cIdx >= 0) return rIdx to cIdx
+        } else {
+            val cIdx = row.items.indexOfFirst { showcaseCardKeyFor(row.id, it) == cardKey }
+            if (cIdx >= 0) return rIdx to cIdx
+        }
     }
     return null
 }

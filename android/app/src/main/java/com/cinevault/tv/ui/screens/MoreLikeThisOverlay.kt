@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +36,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +61,11 @@ import coil.size.Scale
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.R
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val MoreLikeLeftScrim = Brush.horizontalGradient(
     colorStops = arrayOf(
@@ -93,6 +98,9 @@ internal fun MoreLikeThisOverlay(
     recs: List<MediaItem>,
     isRecsLoaded: Boolean,
     onOpenDetail: (MediaItem) -> Unit,
+    canLoadMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -103,6 +111,18 @@ internal fun MoreLikeThisOverlay(
 
     val columns = 2
     val recRows = remember(recs) { recs.chunked(columns) }
+    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+
+    LaunchedEffect(listState, recRows.size, canLoadMore, isLoadingMore) {
+        if (!canLoadMore || isLoadingMore || recRows.isEmpty()) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                if (lastVisible >= (recRows.lastIndex - 2).coerceAtLeast(0)) {
+                    latestOnLoadMore()
+                }
+            }
+    }
 
     LaunchedEffect(isRecsLoaded, recs.isNotEmpty()) {
         if (hasRequestedInitialFocus || recs.isEmpty()) return@LaunchedEffect
@@ -424,7 +444,7 @@ internal fun MoreLikeThisOverlay(
                                     val recCardKey = "detail_$stableKey"
                                     val isFirstCard = rowIndex == 0 && colIndex == 0
                                     val isFirstRow = rowIndex == 0
-                                    val isLastRow = rowIndex == recRows.lastIndex
+                                    val isLastRow = rowIndex == recRows.lastIndex && !canLoadMore && !isLoadingMore
                                     val isFirstCol = colIndex == 0
                                     val isLastCol = colIndex == row.lastIndex
 
@@ -449,6 +469,22 @@ internal fun MoreLikeThisOverlay(
                                 repeat(columns - row.size) {
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
+                            }
+                        }
+                    }
+                    if (isLoadingMore) {
+                        item(key = "more_like_loading_more", contentType = "loading_footer") {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = CineAccentRed,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
                         }
                     }

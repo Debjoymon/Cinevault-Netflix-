@@ -92,6 +92,7 @@ import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
+import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.model.CardChip
@@ -102,6 +103,7 @@ import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
 import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
+import com.cinevault.tv.ui.components.StreamingPlatformRowTV
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.components.showcaseRowOffsetPx
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -128,6 +130,7 @@ internal fun TVShowcaseHomeContent(
     isCategorySynced: Boolean,
     rows: List<HomeRow>,
     progressByKey: Map<String, PlaybackProgressItem>,
+    providerLogos: Map<Int, String> = emptyMap(),
     pendingFocusRestoreKey: String?,
     autoplayPreviews: Boolean,
     networkConnected: Boolean,
@@ -141,7 +144,9 @@ internal fun TVShowcaseHomeContent(
     onOpenDetail: (MediaItem, String) -> Unit,
     onResumeContinueWatching: (MediaItem, String) -> Unit,
     onOpenWatch: (WatchTarget) -> Unit = {},
+    onOpenPlatform: (StreamingPlatform, String) -> Unit = { _, _ -> },
     onRequestMoreRows: () -> Unit,
+    onLoadMoreRow: (String) -> Unit = {},
     onRequestRemoveContinue: (MediaItem) -> Unit,
     suppressInitialFocus: Boolean = false
 ) {
@@ -174,7 +179,8 @@ internal fun TVShowcaseHomeContent(
     var lastCategory by remember { mutableStateOf(category) }
 
     val heroSourceRow = remember(rows) {
-        rows.firstOrNull { !it.isContinueWatching && it.items.isNotEmpty() } ?: rows.firstOrNull { it.items.isNotEmpty() }
+        rows.firstOrNull { !it.isContinueWatching && !it.isPlatformRow && it.items.isNotEmpty() }
+            ?: rows.firstOrNull { !it.isPlatformRow && it.items.isNotEmpty() }
     }
     val heroItems = remember(heroSourceRow) {
         heroSourceRow?.items
@@ -198,6 +204,9 @@ internal fun TVShowcaseHomeContent(
     var heroButtonsExplicitlyFocused by remember { mutableStateOf(false) }
     var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Play, 1 = More Info
     val heroExpandAnim = remember { Animatable(if (isHeroActive) 1f else 0f) }
+    val showHeroBanner by remember {
+        derivedStateOf { heroExpandAnim.value > 0.01f }
+    }
 
     val safeActiveRow = if (rows.isEmpty()) 0 else (activeRowByCategory[category] ?: 0).coerceIn(0, rows.lastIndex)
 
@@ -329,6 +338,8 @@ internal fun TVShowcaseHomeContent(
     val latestOnOpenDetail by rememberUpdatedState(onOpenDetail)
     val latestOnResume by rememberUpdatedState(onResumeContinueWatching)
     val latestOnOpenWatch by rememberUpdatedState(onOpenWatch)
+    val latestOnOpenPlatform by rememberUpdatedState(onOpenPlatform)
+    val latestOnLoadMoreRow by rememberUpdatedState(onLoadMoreRow)
     val latestOnStopHomePreviews by rememberUpdatedState(onStopHomePreviews)
     val latestProgressByKey by rememberUpdatedState(progressByKey)
     val latestOnRemove by rememberUpdatedState(onRequestRemoveContinue)
@@ -339,6 +350,7 @@ internal fun TVShowcaseHomeContent(
     var longPressTriggered by remember { mutableStateOf(false) }
     var pendingSelectRow by remember { mutableStateOf<HomeRow?>(null) }
     var pendingSelectItem by remember { mutableStateOf<MediaItem?>(null) }
+    var pendingSelectPlatform by remember { mutableStateOf<StreamingPlatform?>(null) }
     var longPressJob by remember { mutableStateOf<Job?>(null) }
 
     fun activateCard(row: HomeRow, item: MediaItem) {
@@ -348,6 +360,11 @@ internal fun TVShowcaseHomeContent(
         } else {
             latestOnOpenDetail(item, cardKey)
         }
+    }
+
+    fun activatePlatform(row: HomeRow, platform: StreamingPlatform) {
+        val cardKey = "${row.id}_platform_${platform.id}"
+        latestOnOpenPlatform(platform, cardKey)
     }
 
     if (rows.isEmpty()) {
@@ -483,21 +500,27 @@ internal fun TVShowcaseHomeContent(
                     if (isSelectKey) {
                         when (event.type) {
                             KeyEventType.KeyDown -> {
-                                if (event.nativeKeyEvent.repeatCount == 0 && curRow.items.isNotEmpty()) {
-                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.items.lastIndex)
-                                    val item = curRow.items[cIdx]
+                                if (event.nativeKeyEvent.repeatCount == 0 && curRow.itemCount > 0) {
+                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.itemCount - 1)
                                     selectPressed = true
                                     longPressTriggered = false
                                     pendingSelectRow = curRow
-                                    pendingSelectItem = item
                                     longPressJob?.cancel()
-                                    if (curRow.isContinueWatching) {
-                                        longPressJob = scope.launch {
-                                            delay(550L)
-                                            if (selectPressed) {
-                                                longPressTriggered = true
-                                                selectPressed = false
-                                                latestOnRemove(item)
+                                    if (curRow.isPlatformRow) {
+                                        pendingSelectItem = null
+                                        pendingSelectPlatform = curRow.platforms[cIdx]
+                                    } else {
+                                        val item = curRow.items[cIdx]
+                                        pendingSelectItem = item
+                                        pendingSelectPlatform = null
+                                        if (curRow.isContinueWatching) {
+                                            longPressJob = scope.launch {
+                                                delay(550L)
+                                                if (selectPressed) {
+                                                    longPressTriggered = true
+                                                    selectPressed = false
+                                                    latestOnRemove(item)
+                                                }
                                             }
                                         }
                                     }
@@ -510,10 +533,15 @@ internal fun TVShowcaseHomeContent(
                                 val wasLong = longPressTriggered
                                 val rowToOpen = pendingSelectRow
                                 val itemToOpen = pendingSelectItem
+                                val platformToOpen = pendingSelectPlatform
                                 selectPressed = false
                                 longPressTriggered = false
-                                if (wasPressed && !wasLong && rowToOpen != null && itemToOpen != null) {
-                                    activateCard(rowToOpen, itemToOpen)
+                                if (wasPressed && !wasLong && rowToOpen != null) {
+                                    if (platformToOpen != null) {
+                                        activatePlatform(rowToOpen, platformToOpen)
+                                    } else if (itemToOpen != null) {
+                                        activateCard(rowToOpen, itemToOpen)
+                                    }
                                 }
                                 true
                             }
@@ -522,8 +550,8 @@ internal fun TVShowcaseHomeContent(
                     } else if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
                             Key.DirectionLeft -> {
-                                if (curRow.items.isNotEmpty()) {
-                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.items.lastIndex)
+                                if (curRow.itemCount > 0) {
+                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.itemCount - 1)
                                     if (cIdx > 0) {
                                         selectedColByRowId[curRow.id] = cIdx - 1
                                     }
@@ -531,10 +559,19 @@ internal fun TVShowcaseHomeContent(
                                 true
                             }
                             Key.DirectionRight -> {
-                                if (curRow.items.isNotEmpty()) {
-                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.items.lastIndex)
-                                    if (cIdx < curRow.items.lastIndex) {
-                                        selectedColByRowId[curRow.id] = cIdx + 1
+                                if (curRow.itemCount > 0) {
+                                    val maxIdx = curRow.itemCount - 1
+                                    val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, maxIdx)
+                                    val nextIdx = (cIdx + 1).coerceAtMost(maxIdx)
+                                    if (cIdx < maxIdx) {
+                                        selectedColByRowId[curRow.id] = nextIdx
+                                    }
+                                    if (!curRow.isPlatformRow &&
+                                        curRow.slotSlug != null &&
+                                        curRow.canLoadMore &&
+                                        nextIdx >= (maxIdx - 4).coerceAtLeast(0)
+                                    ) {
+                                        latestOnLoadMoreRow(curRow.slotSlug)
                                     }
                                 }
                                 true
@@ -567,7 +604,7 @@ internal fun TVShowcaseHomeContent(
                 }
                 .focusable()
         ) {
-            if (heroItem != null && heroExpandAnim.value > 0.01f) {
+            if (heroItem != null && showHeroBanner) {
                 // Full-bleed edge-to-edge hero backdrop rendered behind the peeking Row 0.
                 SpotlightHeroBanner(
                     item = heroItem,
@@ -614,7 +651,7 @@ internal fun TVShowcaseHomeContent(
                         val row = rows[rowIndex]
                         val isRowActive = !isHeroActive && rowIndex == safeActiveRow
                         val isAdjacentRow = abs(rowIndex - safeActiveRow) == 1
-                        val selectedCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
+                        val selectedCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.itemCount - 1).coerceAtLeast(0))
 
                         key(row.id) {
                             val rowExpandProvider = remember(rowIndex, vPosAnim, heroExpandAnim) {
@@ -623,44 +660,83 @@ internal fun TVShowcaseHomeContent(
                                     rowFactor * (1f - heroExpandAnim.value.coerceIn(0f, 1f))
                                 }
                             }
-                            ShowcaseRowTV(
-                                row = row,
-                                isRowActive = isRowActive,
-                                isAdjacentRow = isAdjacentRow,
-                                rowExpandProvider = rowExpandProvider,
-                                isContentFocusedProvider = isContentFocusedProvider,
-                                isContentFocused = isContentFocused,
-                                isRouteActive = isRouteActive,
-                                selectedColIndex = selectedCol,
-                                snapToken = snapToken,
-                                horizontalPadding = horizontalPadding,
-                                expandedWidth = expandedWidth,
-                                posterWidth = posterWidth,
-                                cardHeight = cardHeight,
-                                progressByKey = progressByKey,
-                                autoplayAllowed = autoplayAllowed,
-                                trailerRepository = trailerRepository,
-                                trailerPlayerHolder = trailerPlayerHolder,
-                                onTapCard = { col ->
-                                    runCatching { stageFocusRequester.requestFocus() }
-                                    isHeroActive = false
-                                    val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
-                                    if (rowIndex == latestActiveRow && col == curCol) {
-                                        row.items.getOrNull(col)?.let { activateCard(row, it) }
-                                    } else {
-                                        activeRowByCategory[latestCategory] = rowIndex
-                                        selectedColByRowId[row.id] = col
-                                    }
-                                },
-                                onLongPressCard = if (row.isContinueWatching) {
-                                    { col: Int ->
-                                        val target = row.items.getOrNull(col)
-                                        if (target != null) latestOnRemove(target)
-                                    }
-                                } else {
-                                    null
+                            if (row.isPlatformRow) {
+                                val platformMediaType = when (category) {
+                                    HomeCategory.SHOWS -> "tv"
+                                    HomeCategory.MOVIES -> "movie"
+                                    HomeCategory.HOME -> "all"
                                 }
-                            )
+                                StreamingPlatformRowTV(
+                                    row = row,
+                                    providerLogos = providerLogos,
+                                    mediaType = platformMediaType,
+                                    isRowActive = isRowActive,
+                                    rowExpandProvider = rowExpandProvider,
+                                    isContentFocusedProvider = isContentFocusedProvider,
+                                    isContentFocused = isContentFocused,
+                                    isRouteActive = isRouteActive,
+                                    selectedColIndex = selectedCol,
+                                    snapToken = snapToken,
+                                    horizontalPadding = horizontalPadding,
+                                    cardHeight = cardHeight,
+                                    onTapPlatform = { col ->
+                                        runCatching { stageFocusRequester.requestFocus() }
+                                        isHeroActive = false
+                                        val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.platforms.lastIndex).coerceAtLeast(0))
+                                        if (rowIndex == latestActiveRow && col == curCol) {
+                                            row.platforms.getOrNull(col)?.let { activatePlatform(row, it) }
+                                        } else {
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[row.id] = col
+                                        }
+                                    }
+                                )
+                            } else {
+                                ShowcaseRowTV(
+                                    row = row,
+                                    isRowActive = isRowActive,
+                                    isAdjacentRow = isAdjacentRow,
+                                    rowExpandProvider = rowExpandProvider,
+                                    isContentFocusedProvider = isContentFocusedProvider,
+                                    isContentFocused = isContentFocused,
+                                    isRouteActive = isRouteActive,
+                                    selectedColIndex = selectedCol,
+                                    snapToken = snapToken,
+                                    horizontalPadding = horizontalPadding,
+                                    expandedWidth = expandedWidth,
+                                    posterWidth = posterWidth,
+                                    cardHeight = cardHeight,
+                                    progressByKey = progressByKey,
+                                    autoplayAllowed = autoplayAllowed,
+                                    trailerRepository = trailerRepository,
+                                    trailerPlayerHolder = trailerPlayerHolder,
+                                    onTapCard = { col ->
+                                        runCatching { stageFocusRequester.requestFocus() }
+                                        isHeroActive = false
+                                        val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
+                                        if (rowIndex == latestActiveRow && col == curCol) {
+                                            row.items.getOrNull(col)?.let { activateCard(row, it) }
+                                        } else {
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[row.id] = col
+                                            if (row.slotSlug != null &&
+                                                row.canLoadMore &&
+                                                col >= (row.items.lastIndex - 4).coerceAtLeast(0)
+                                            ) {
+                                                latestOnLoadMoreRow(row.slotSlug)
+                                            }
+                                        }
+                                    },
+                                    onLongPressCard = if (row.isContinueWatching) {
+                                        { col: Int ->
+                                            val target = row.items.getOrNull(col)
+                                            if (target != null) latestOnRemove(target)
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                )
+                            }
                         }
                     }
                 },
@@ -693,18 +769,18 @@ internal fun TVShowcaseHomeContent(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(56.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                1.0f to CineObsidian
-                            )
-                        )
-                    )
+                    .background(StageBottomFadeBrush)
             )
         }
     }
 }
+
+private val StageBottomFadeBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        1.0f to CineObsidian
+    )
+)
 
 private val HeroLeftScrim = Brush.horizontalGradient(
     colorStops = arrayOf(
@@ -775,11 +851,10 @@ private fun SpotlightHeroBanner(
             modifier = Modifier.fillMaxSize()
         ) { currentItem ->
             val currentKey = "${currentItem.resolvedMediaType.rawValue}:${currentItem.id}"
-            var meta by remember(currentKey) { mutableStateOf(trailerRepository.quickFallbackMetadata(currentItem)) }
-
-            LaunchedEffect(currentKey) {
-                meta = trailerRepository.quickFallbackMetadata(currentItem)
-                meta = trailerRepository.resolvePreviewMetadata(currentItem, allowNetwork = true)
+            val meta = if (currentKey == activeItemKey) {
+                activeMeta
+            } else {
+                remember(currentKey) { trailerRepository.quickFallbackMetadata(currentItem) }
             }
 
             val backdropUrl = (currentItem.backdropURL ?: meta.backdropUrl)

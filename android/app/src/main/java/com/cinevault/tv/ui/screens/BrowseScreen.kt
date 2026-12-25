@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +66,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +78,7 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.prefetchPosterCards
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -85,6 +88,7 @@ import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Immutable
@@ -153,6 +157,7 @@ fun BrowseScreen(
     onMoveToTopNav: () -> Boolean = { false },
     focusContentTrigger: Int = 0
 ) {
+    val context = LocalContext.current
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
     val store = app.libraryStore
@@ -190,10 +195,11 @@ fun BrowseScreen(
 
     LaunchedEffect(selectedType, selectedSort, selectedLang, selectedHubId, retryToken) {
         isLoading = true
+        isLoadingMore = false
         errorMessage = null
         currentPage = 1
         try {
-            val fetched = tmdb.discover(
+            val fetched = tmdb.discoverPaged(
                 mediaType = selectedType,
                 languageCode = selectedLang,
                 movieGenreIds = selectedHub?.movieGenres,
@@ -201,8 +207,9 @@ fun BrowseScreen(
                 sortMode = selectedSort,
                 page = 1
             )
-            results = fetched
-            canLoadMore = fetched.size >= 16
+            results = fetched.items
+            currentPage = fetched.page
+            canLoadMore = fetched.hasMore
             if (gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
@@ -226,7 +233,7 @@ fun BrowseScreen(
         isLoadingMore = true
         scope.launch {
             try {
-                val more = tmdb.discover(
+                val more = tmdb.discoverPaged(
                     mediaType = typeSnap,
                     languageCode = langSnap,
                     movieGenreIds = hubSnap?.movieGenres,
@@ -236,10 +243,10 @@ fun BrowseScreen(
                 )
                 if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == hubSnap?.id) {
                     val existingKeys = results.mapTo(HashSet(results.size)) { "${it.mediaType ?: "m"}:${it.id}" }
-                    val uniqueMore = more.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
+                    val uniqueMore = more.items.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
                     results = results + uniqueMore
-                    currentPage = nextPage
-                    canLoadMore = more.size >= 16 && uniqueMore.isNotEmpty()
+                    currentPage = more.page
+                    canLoadMore = more.hasMore && uniqueMore.isNotEmpty()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -248,6 +255,25 @@ fun BrowseScreen(
             }
             isLoadingMore = false
         }
+    }
+
+    // Automatic infinite scroll + lookahead poster prefetching
+    LaunchedEffect(gridState, results, canLoadMore, isLoading, isLoadingMore) {
+        if (isLoading || results.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            val layout = gridState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to layout.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, totalCount) ->
+                if (lastVisible >= 1) {
+                    prefetchPosterCards(context, results, lastVisible, count = 8)
+                }
+                if (canLoadMore && !isLoadingMore && totalCount > 1 && lastVisible >= (totalCount - 8).coerceAtLeast(1)) {
+                    loadNextPage()
+                }
+            }
     }
 
     fun resetFilters() {
@@ -531,26 +557,19 @@ fun BrowseScreen(
                     )
                 }
 
-                if (canLoadMore) {
-                    item(key = "browse_load_more", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_footer") {
+                if (isLoadingMore) {
+                    item(key = "browse_loading_more", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_footer") {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 12.dp, bottom = 8.dp)
                         ) {
-                            if (isLoadingMore) {
-                                CircularProgressIndicator(
-                                    color = CineAccentRed,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            } else {
-                                CineTVButton(
-                                    text = "Load More",
-                                    onClick = ::loadNextPage
-                                )
-                            }
+                            CircularProgressIndicator(
+                                color = CineAccentRed,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                     }
                 }

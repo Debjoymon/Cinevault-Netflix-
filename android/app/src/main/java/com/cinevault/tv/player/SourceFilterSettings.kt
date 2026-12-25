@@ -280,12 +280,25 @@ object SourceFilterEngine {
         return result.toList()
     }
 
+    fun extractVideoFormatTags(lowerText: String): List<String> {
+        val tags = ArrayList<String>(2)
+        if (DV_REGEX.containsMatchIn(lowerText)) {
+            tags.add("DV")
+        }
+        when {
+            HDR10_PLUS_REGEX.containsMatchIn(lowerText) -> tags.add("HDR10+")
+            HDR10_REGEX.containsMatchIn(lowerText) -> tags.add("HDR10")
+            HDR_ANY_REGEX.containsMatchIn(lowerText) -> tags.add("HDR")
+        }
+        return tags
+    }
+
     fun matchesTag(stream: ParsedStream, tag: SourceExcludeTag, metaText: String = extractMetaText(stream)): Boolean =
         when (tag) {
-            SourceExcludeTag.DV -> DV_REGEX.containsMatchIn(metaText)
-            SourceExcludeTag.HDR10_PLUS -> HDR10_PLUS_REGEX.containsMatchIn(metaText)
-            SourceExcludeTag.HDR10 -> HDR10_REGEX.containsMatchIn(metaText) || HDR10_PLUS_REGEX.containsMatchIn(metaText)
-            SourceExcludeTag.HDR -> HDR_ANY_REGEX.containsMatchIn(metaText)
+            SourceExcludeTag.DV -> "DV" in stream.videoFormatTags || DV_REGEX.containsMatchIn(metaText)
+            SourceExcludeTag.HDR10_PLUS -> "HDR10+" in stream.videoFormatTags || HDR10_PLUS_REGEX.containsMatchIn(metaText)
+            SourceExcludeTag.HDR10 -> "HDR10" in stream.videoFormatTags || "HDR10+" in stream.videoFormatTags || HDR10_REGEX.containsMatchIn(metaText) || HDR10_PLUS_REGEX.containsMatchIn(metaText)
+            SourceExcludeTag.HDR -> stream.videoFormatTags.any { it.startsWith("HDR") } || HDR_ANY_REGEX.containsMatchIn(metaText)
             SourceExcludeTag.RES_4K -> stream.resolution == "4K" || RES_4K_REGEX.containsMatchIn(metaText)
             SourceExcludeTag.RES_1080P -> stream.resolution == "1080p" || RES_1080P_REGEX.containsMatchIn(metaText)
             SourceExcludeTag.RES_720P -> stream.resolution == "720p" || RES_720P_REGEX.containsMatchIn(metaText)
@@ -296,13 +309,14 @@ object SourceFilterEngine {
             SourceExcludeTag.CAM -> CAM_REGEX.containsMatchIn(metaText)
         }
 
-    fun parseSizeBytes(stream: ParsedStream, metaText: String = extractMetaText(stream)): Long {
+    fun parseSizeBytes(stream: ParsedStream, metaText: String? = null): Long {
+        if (stream.sizeBytes > 0L) return stream.sizeBytes
         val primary = stream.sizeLabel?.let { parseSizeString(it) } ?: 0L
         if (primary > 0L) return primary
-        return parseSizeString(metaText)
+        return parseSizeString(metaText ?: extractMetaText(stream))
     }
 
-    private fun parseSizeString(text: String): Long {
+    fun parseSizeString(text: String): Long {
         val match = SIZE_PARSE_REGEX.find(text) ?: return 0L
         val num = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return 0L
         if (num <= 0.0) return 0L
@@ -328,16 +342,17 @@ object SourceFilterEngine {
         else -> 4
     }
 
-    private fun languageRank(stream: ParsedStream, preferredLanguages: List<String>, metaText: String): Int {
+    private fun languageRank(stream: ParsedStream, preferredLanguages: List<String>, metaText: String?): Int {
         if (preferredLanguages.isEmpty()) return 0
-        val detected = extractAudioLanguages(stream)
         for ((index, lang) in preferredLanguages.withIndex()) {
-            if (detected.any { it.equals(lang, ignoreCase = true) }) {
+            if (stream.audioTags.any { it.equals(lang, ignoreCase = true) }) {
                 return index
             }
-            val regex = LANG_REGEX_MAP[lang]
-            if (regex != null && regex.containsMatchIn(metaText)) {
-                return index
+            if (metaText != null) {
+                val regex = LANG_REGEX_MAP[lang]
+                if (regex != null && regex.containsMatchIn(metaText)) {
+                    return index
+                }
             }
         }
         return preferredLanguages.size
@@ -352,12 +367,16 @@ object SourceFilterEngine {
         }
 
         val excluded = config.excludedTags
+        val hasExclusions = excluded.isNotEmpty()
+        val hasPreferredLangs = config.preferredLanguages.isNotEmpty()
         val scored = ArrayList<ScoredStream>(playableStreams.size)
         var excludedCount = 0
 
         playableStreams.forEachIndexed { originalIndex, stream ->
-            val metaText = extractMetaText(stream)
-            if (excluded.isNotEmpty() && excluded.any { tag -> matchesTag(stream, tag, metaText) }) {
+            val needMetaText = hasExclusions || (hasPreferredLangs && stream.audioTags.isEmpty()) ||
+                (stream.sizeBytes <= 0L && stream.sizeLabel == null)
+            val metaText = if (needMetaText) extractMetaText(stream) else null
+            if (hasExclusions && excluded.any { tag -> matchesTag(stream, tag, metaText!!) }) {
                 excludedCount += 1
                 return@forEachIndexed
             }

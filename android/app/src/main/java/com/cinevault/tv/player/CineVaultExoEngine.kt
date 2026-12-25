@@ -117,7 +117,7 @@ data class ExoBufferConfig(
                 ExoBufferConfig(
                     minBufferMs = 25_000,
                     maxBufferMs = 60_000,
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_800,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_150,
                     bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 8_000 else 5_000,
                     backBufferMs = 10_000,
                     prioritizeTimeOverSizeThresholds = false
@@ -126,7 +126,7 @@ data class ExoBufferConfig(
                 ExoBufferConfig(
                     minBufferMs = 45_000,
                     maxBufferMs = 120_000,
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 2_000,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 1_250,
                     bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 10_000 else 6_000,
                     backBufferMs = 20_000,
                     prioritizeTimeOverSizeThresholds = false
@@ -507,6 +507,8 @@ class CineVaultExoEngine(
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
             .setReleaseTimeoutMs(4_000L)
             .setDetachSurfaceTimeoutMs(5_000L)
             .build()

@@ -1,9 +1,11 @@
 package com.cinevault.tv
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.imageLoader
 import coil.memory.MemoryCache
 import com.cinevault.tv.data.LibraryStore
 import com.cinevault.tv.data.TrailerRepository
@@ -21,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.Cache
+import okhttp3.CacheControl
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -28,6 +32,8 @@ import java.util.concurrent.TimeUnit
 class CineVaultApplication : Application(), ImageLoaderFactory {
     val baseOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
             .dispatcher(Dispatcher().apply {
                 maxRequests = 64
                 maxRequestsPerHost = 16
@@ -38,8 +44,28 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     }
 
     val tmdbOkHttpClient: OkHttpClient by lazy {
+        val defaultGetCacheControl = CacheControl.Builder()
+            .maxAge(5, TimeUnit.MINUTES)
+            .build()
+            .toString()
         baseOkHttpClient.newBuilder()
-            .cache(Cache(cacheDir.resolve("tmdb_http_cache"), 16L * 1024L * 1024L))
+            .cache(Cache(cacheDir.resolve("tmdb_http_cache"), 24L * 1024L * 1024L))
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val response = chain.proceed(request)
+                if (request.method.equals("GET", ignoreCase = true) &&
+                    response.isSuccessful &&
+                    !request.cacheControl.noCache &&
+                    !request.cacheControl.noStore
+                ) {
+                    response.newBuilder()
+                        .removeHeader("Pragma")
+                        .header("Cache-Control", defaultGetCacheControl)
+                        .build()
+                } else {
+                    response
+                }
+            }
             .callTimeout(15, TimeUnit.SECONDS)
             .build()
     }
@@ -68,28 +94,43 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
         }
     }
 
-    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient {
-            // Reuse OkHttp connection pool/dispatcher while keeping Coil's DiskCache as the single image cache.
-            baseOkHttpClient.newBuilder().cache(null).build()
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { imageLoader.memoryCache?.clear() }
         }
-        .memoryCache {
-            MemoryCache.Builder(this)
-                .maxSizePercent(0.25)
-                .build()
-        }
-        .diskCache {
-            DiskCache.Builder()
-                .directory(cacheDir.resolve("coil_image_cache"))
-                .maxSizeBytes(200L * 1024L * 1024L)
-                .build()
-        }
-        .allowHardware(true)
-        .allowRgb565(true)
-        .bitmapFactoryMaxParallelism(2)
-        .respectCacheHeaders(false)
-        .crossfade(false)
-        .build()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching { imageLoader.memoryCache?.clear() }
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        val decodeParallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        return ImageLoader.Builder(this)
+            .okHttpClient {
+                // Reuse OkHttp connection pool/dispatcher while keeping Coil's DiskCache as the single image cache.
+                baseOkHttpClient.newBuilder().cache(null).build()
+            }
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("coil_image_cache"))
+                    .maxSizeBytes(200L * 1024L * 1024L)
+                    .build()
+            }
+            .allowHardware(true)
+            .allowRgb565(true)
+            .bitmapFactoryMaxParallelism(decodeParallelism)
+            .respectCacheHeaders(false)
+            .crossfade(false)
+            .build()
+    }
 
     companion object {
         lateinit var instance: CineVaultApplication
