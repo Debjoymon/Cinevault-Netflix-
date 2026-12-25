@@ -982,7 +982,9 @@ class TMDBService(
         watchProviderIds: String? = null,
         watchRegion: String? = null,
         monetizationTypes: String? = null,
-        minVoteAverage: Double? = null
+        minVoteAverage: Double? = null,
+        companyId: Int? = null,
+        networkId: Int? = null
     ): PagedMediaResult {
         val normalizedType = when (mediaType) {
             "movie", "tv" -> mediaType
@@ -998,11 +1000,12 @@ class TMDBService(
             ?: if (providers != null) "flatrate" else null
         val minVoteKey = minVoteAverage?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
         val safePage = page.coerceAtLeast(1)
-        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage|${providers.orEmpty()}|${region.orEmpty()}|${monetization.orEmpty()}|$minVoteKey"
+        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage|${providers.orEmpty()}|${region.orEmpty()}|${monetization.orEmpty()}|$minVoteKey|c=${companyId ?: ""}|n=${networkId ?: ""}"
         discoverCache.get(cacheKey)?.let { return it }
 
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val minVotes = when {
+            (companyId != null || networkId != null) && sortMode == "top_rated" -> "25"
             providers != null && sortMode == "top_rated" -> "50"
             lang != null && lang != "en" -> "30"
             else -> "100"
@@ -1022,6 +1025,7 @@ class TMDBService(
                     params["sort_by"] = if (isTv) "first_air_date.desc" else "primary_release_date.desc"
                     params[if (isTv) "first_air_date.lte" else "primary_release_date.lte"] = today
                     params["vote_count.gte"] = when {
+                        companyId != null || networkId != null -> "3"
                         providers != null -> "5"
                         lang != null && lang != "en" -> "5"
                         else -> "15"
@@ -1043,6 +1047,11 @@ class TMDBService(
             val genreParam = if (isTv) tGenres else mGenres
             if (genreParam != null) {
                 params["with_genres"] = genreParam
+            }
+            if (isTv && networkId != null) {
+                params["with_networks"] = networkId.toString()
+            } else if (companyId != null) {
+                params["with_companies"] = companyId.toString()
             }
             if (providers != null && effectiveRegion != null) {
                 params["with_watch_providers"] = providers

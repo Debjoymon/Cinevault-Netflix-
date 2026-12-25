@@ -116,7 +116,8 @@ private data class StudioEntry(
     val name: String,
     val logoUrl: String?,
     val originCountry: String?,
-    val isNetwork: Boolean
+    val isNetwork: Boolean,
+    val company: ProductionCompany
 )
 
 @Composable
@@ -133,6 +134,7 @@ internal fun CastCrewStudiosOverlay(
     studios: List<ProductionCompany>,
     networks: List<ProductionCompany>,
     onSelectPerson: (Int) -> Unit,
+    onSelectStudio: (ProductionCompany, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -172,7 +174,8 @@ internal fun CastCrewStudiosOverlay(
                             name = net.name,
                             logoUrl = net.logoURL,
                             originCountry = net.originCountry?.takeIf { it.isNotBlank() },
-                            isNetwork = true
+                            isNetwork = true,
+                            company = net
                         )
                     )
                 }
@@ -185,7 +188,8 @@ internal fun CastCrewStudiosOverlay(
                             name = company.name,
                             logoUrl = company.logoURL,
                             originCountry = company.originCountry?.takeIf { it.isNotBlank() },
-                            isNetwork = false
+                            isNetwork = false,
+                            company = company
                         )
                     )
                 }
@@ -513,6 +517,7 @@ internal fun CastCrewStudiosOverlay(
                         vPad = vPad,
                         firstFocusRequester = firstContentFocus,
                         leftRailRequester = studiosTabFocus,
+                        onSelectStudio = onSelectStudio,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -772,6 +777,7 @@ private fun CreditsStudiosGridPane(
     vPad: androidx.compose.ui.unit.Dp,
     firstFocusRequester: FocusRequester,
     leftRailRequester: FocusRequester,
+    onSelectStudio: (ProductionCompany, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (studios.isEmpty()) {
@@ -811,6 +817,7 @@ private fun CreditsStudiosGridPane(
                     val isFirst = rowIndex == 0 && colIndex == 0
                     CreditsStudioCard(
                         studio = studio,
+                        onClick = { onSelectStudio(studio.company, studio.isNetwork) },
                         modifier = Modifier
                             .weight(1f)
                             .then(if (isFirst) Modifier.focusRequester(firstFocusRequester) else Modifier)
@@ -833,6 +840,7 @@ private fun CreditsStudiosGridPane(
 @Composable
 private fun CreditsStudioCard(
     studio: StudioEntry,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -866,7 +874,7 @@ private fun CreditsStudioCard(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
-                onClick = {}
+                onClick = onClick
             )
             .padding(14.dp)
     ) {
@@ -922,18 +930,22 @@ private fun CreditsStudioCard(
                     .weight(1f)
                     .padding(end = 8.dp)
             )
-            val tagText = buildString {
-                append(if (studio.isNetwork) "Network" else "Studio")
-                if (!studio.originCountry.isNullOrBlank()) {
-                    append(" · ")
-                    append(studio.originCountry)
+            val tagText = if (isFocused) {
+                "Browse →"
+            } else {
+                buildString {
+                    append(if (studio.isNetwork) "Network" else "Studio")
+                    if (!studio.originCountry.isNullOrBlank()) {
+                        append(" · ")
+                        append(studio.originCountry)
+                    }
                 }
             }
             Text(
                 text = tagText,
-                color = CineTextSecondary,
+                color = if (isFocused) Color.White else CineTextSecondary,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1
             )
         }

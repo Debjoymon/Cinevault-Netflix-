@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,9 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -81,11 +77,14 @@ import com.cinevault.tv.model.StreamingPlatformCatalog
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.StreamingPlatformFeed
 import com.cinevault.tv.network.StreamingPlatformRow
+import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
+import com.cinevault.tv.ui.components.CinematicHeroBanner
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.prefetchPosterCards
+import com.cinevault.tv.ui.components.rememberHeroRotationProgress
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -97,6 +96,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.random.Random
 
 private val platformMediaTypeFilters = listOf(
     "all" to "All",
@@ -109,23 +109,6 @@ private val platformBrowseModes = listOf(
     "popular" to "Popular",
     "newest" to "New",
     "top_rated" to "Top Rated"
-)
-
-private val HubHeroLeftScrim = Brush.horizontalGradient(
-    colorStops = arrayOf(
-        0.0f to Color.Black.copy(alpha = 0.94f),
-        0.48f to Color.Black.copy(alpha = 0.72f),
-        0.78f to Color.Black.copy(alpha = 0.28f),
-        1.0f to Color.Transparent
-    )
-)
-
-private val HubHeroBottomScrim = Brush.verticalGradient(
-    colorStops = arrayOf(
-        0.0f to Color.Transparent,
-        0.65f to Color.Black.copy(alpha = 0.35f),
-        1.0f to CineObsidian
-    )
 )
 
 @Composable
@@ -389,9 +372,42 @@ fun StreamingPlatformScreen(
     val accentColor = Color(platform.accentHex)
     val darkTint = Color(platform.darkSurfaceHex)
     val hasActiveFilter = selectedMediaType != "all" || selectedGenreId != null || browseMode != "hub"
-    val spotlightItem = remember(hubRows) {
-        hubRows.firstOrNull()?.items?.firstOrNull()
+    val heroTrailerRepo = remember(tmdb) { TrailerRepository(tmdb) }
+    val heroItems = remember(hubRows) {
+        hubRows
+            .flatMap { it.items }
+            .distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
+            .filter { !it.backdropURL.isNullOrBlank() || !it.posterURL.isNullOrBlank() }
+            .take(6)
     }
+    var platformHeroIndex by remember(platform.id, selectedMediaType) { mutableIntStateOf(0) }
+    var isPlatformHeroAutoPlaying by remember(platform.id) { mutableStateOf(true) }
+    var isPlatformHeroRandom by remember(platform.id) { mutableStateOf(true) }
+    var platformHeroResetNonce by remember(platform.id) { mutableIntStateOf(0) }
+    val safePlatformHeroIndex = if (heroItems.isEmpty()) 0 else platformHeroIndex.coerceIn(0, heroItems.lastIndex)
+    val spotlightItem = heroItems.getOrNull(safePlatformHeroIndex)
+
+    fun advancePlatformHero(direction: Int = 1) {
+        val count = heroItems.size
+        if (count <= 1) return
+        platformHeroResetNonce++
+        platformHeroIndex = when {
+            direction > 0 && isPlatformHeroRandom && count > 2 -> {
+                var next = Random.nextInt(count)
+                if (next == safePlatformHeroIndex) next = (next + 1) % count
+                next
+            }
+            direction < 0 -> (safePlatformHeroIndex - 1 + count) % count
+            else -> (safePlatformHeroIndex + 1) % count
+        }
+    }
+
+    val platformHeroProgress = rememberHeroRotationProgress(
+        isRunning = isRouteActive && !isGridMode && isPlatformHeroAutoPlaying && heroItems.size > 1,
+        durationMs = 6000L,
+        resetKey = Triple(safePlatformHeroIndex, platformHeroResetNonce, selectedMediaType),
+        onElapsed = { advancePlatformHero(1) }
+    )
 
     val headerGradient = remember(platform.id) {
         Brush.verticalGradient(
@@ -485,19 +501,56 @@ fun StreamingPlatformScreen(
 
                     else -> {
                         if (spotlightItem != null) {
-                            item(key = "platform_spotlight_${spotlightItem.id}", contentType = "spotlight") {
-                                PlatformSpotlightCard(
-                                    platform = platform,
-                                    item = spotlightItem,
-                                    accentColor = accentColor,
-                                    progressItem = progressByKey["${spotlightItem.resolvedMediaType.rawValue}:${spotlightItem.id}"],
-                                    hPad = hPad,
-                                    onPlay = {
-                                        val prog = progressByKey["${spotlightItem.resolvedMediaType.rawValue}:${spotlightItem.id}"]
-                                        onOpenWatch(spotlightItem.toWatchTarget(prog))
-                                    },
-                                    onMoreInfo = { onOpenDetail(spotlightItem) }
-                                )
+                            item(key = "platform_hero_banner_${platform.id}_$selectedMediaType", contentType = "spotlight") {
+                                val heroKey = "${spotlightItem.resolvedMediaType.rawValue}:${spotlightItem.id}"
+                                val heroFrameShape = RoundedCornerShape(16.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = hPad)
+                                        .fillMaxWidth()
+                                        .height(if (viewport.isCompactHeight) 356.dp else 420.dp)
+                                        .clip(heroFrameShape)
+                                        .border(1.dp, Color(0x4400F0FF), heroFrameShape)
+                                ) {
+                                    CinematicHeroBanner(
+                                        heroItems = heroItems,
+                                        heroIndex = safePlatformHeroIndex,
+                                        eyebrowPrefix = platform.name.uppercase(Locale.US),
+                                        progressItem = progressByKey[heroKey],
+                                        inWatchlist = entries[heroKey]?.isWatchlist == true,
+                                        trailerRepository = heroTrailerRepo,
+                                        rotationProgress = platformHeroProgress,
+                                        rotationDurationMs = 6000L,
+                                        isAutoPlaying = isPlatformHeroAutoPlaying,
+                                        isRandomRotation = isPlatformHeroRandom,
+                                        focusedButtonIndex = 0,
+                                        isHeroFocused = false,
+                                        horizontalPadding = 26.dp,
+                                        topClearance = 18.dp,
+                                        contentBottomInset = 22.dp,
+                                        isCompactHeight = viewport.isCompactHeight,
+                                        showRightRail = true,
+                                        allowNativeFocus = true,
+                                        onSelectSlide = { idx ->
+                                            platformHeroIndex = idx.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
+                                            platformHeroResetNonce++
+                                        },
+                                        onPrevSlide = { advancePlatformHero(-1) },
+                                        onNextSlide = { advancePlatformHero(1) },
+                                        onToggleAutoPlay = { isPlatformHeroAutoPlaying = !isPlatformHeroAutoPlaying },
+                                        onToggleRandom = { isPlatformHeroRandom = !isPlatformHeroRandom },
+                                        onClickPlay = {
+                                            onOpenWatch(spotlightItem.toWatchTarget(progressByKey[heroKey]))
+                                        },
+                                        onClickToggleWatchlist = {
+                                            store.toggleWatchlist(spotlightItem)
+                                        },
+                                        onClickDetails = {
+                                            onOpenDetail(spotlightItem)
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
 
@@ -870,154 +923,7 @@ private fun PlatformHeaderAndFilters(
     }
 }
 
-@Composable
-private fun PlatformSpotlightCard(
-    platform: StreamingPlatform,
-    item: MediaItem,
-    accentColor: Color,
-    progressItem: PlaybackProgressItem?,
-    hPad: Dp,
-    onPlay: () -> Unit,
-    onMoreInfo: () -> Unit
-) {
-    val context = LocalContext.current
-    val backdropUrl = item.backdropURL?.replace("/t/p/w780/", "/t/p/w1280/") ?: item.posterURL
-    val backdropRequest = remember(backdropUrl) {
-        backdropUrl?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .crossfade(false)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(1280, 720)
-                .scale(Scale.FILL)
-                .build()
-        }
-    }
-    val hasResume = progressItem != null && progressItem.progressFraction in 0.02..0.92
-    val ratingText = item.voteAverage?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
-    val shape = RoundedCornerShape(12.dp)
 
-    Box(
-        modifier = Modifier
-            .padding(horizontal = hPad)
-            .fillMaxWidth()
-            .height(228.dp)
-            .clip(shape)
-            .background(CineCard)
-            .border(1.dp, accentColor.copy(alpha = 0.34f), shape)
-    ) {
-        if (backdropRequest != null) {
-            val painter = rememberAsyncImagePainter(model = backdropRequest)
-            if (painter.state !is AsyncImagePainter.State.Error) {
-                Image(
-                    painter = painter,
-                    contentDescription = item.displayTitle,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        Box(modifier = Modifier.fillMaxSize().background(HubHeroLeftScrim))
-        Box(modifier = Modifier.fillMaxSize().background(HubHeroBottomScrim))
-
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth(0.62f)
-                .padding(horizontal = 24.dp, vertical = 18.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(14.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accentColor)
-                )
-                Text(
-                    text = "#1 ON ${platform.name.uppercase(Locale.US)}",
-                    color = accentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.4.sp,
-                    maxLines = 1
-                )
-                if (item.year.isNotBlank()) {
-                    Text(
-                        text = "•  ${item.year}",
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-                if (ratingText != null) {
-                    Icon(
-                        imageVector = Icons.Default.Star,
-                        contentDescription = null,
-                        tint = Color(0xFFF5C518),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = ratingText,
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            Text(
-                text = item.displayTitle,
-                color = Color.White,
-                fontSize = 28.sp,
-                lineHeight = 32.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-0.4).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            val overview = item.overview.orEmpty().trim()
-            if (overview.isNotEmpty()) {
-                Text(
-                    text = overview,
-                    color = Color.White.copy(alpha = 0.80f),
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CineTVButton(
-                    text = if (hasResume) "Resume" else "Play",
-                    icon = Icons.Default.PlayArrow,
-                    isPrimary = true,
-                    accentColor = accentColor,
-                    onClick = onPlay
-                )
-                CineTVButton(
-                    text = "More Info",
-                    icon = Icons.Default.Info,
-                    isPrimary = false,
-                    onClick = onMoreInfo
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun PlatformHorizontalRow(

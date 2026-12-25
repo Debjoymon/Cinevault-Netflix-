@@ -93,6 +93,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.model.ProductionCompany
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
@@ -106,6 +107,7 @@ import com.cinevault.tv.ui.screens.SearchScreen
 import com.cinevault.tv.ui.screens.SeeAllScreen
 import com.cinevault.tv.ui.screens.SettingsScreen
 import com.cinevault.tv.ui.screens.StreamingPlatformScreen
+import com.cinevault.tv.ui.screens.StudioScreen
 import com.cinevault.tv.ui.screens.WatchScreen
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -144,6 +146,10 @@ sealed interface TVRoute {
     ) : TVRoute
     data class Watch(val target: WatchTarget) : TVRoute
     data class Person(val personId: Int) : TVRoute
+    data class Studio(
+        val company: ProductionCompany,
+        val isNetwork: Boolean = false
+    ) : TVRoute
     data class SeeAll(val title: String, val items: List<MediaItem>) : TVRoute
     data class PlatformHub(
         val platform: StreamingPlatform,
@@ -310,6 +316,7 @@ fun CineVaultTVRoot(
         is TVRoute.Detail -> "detail_${route.navId}_${route.item.resolvedMediaType.rawValue}_${route.item.id}"
         is TVRoute.Watch -> "watch_${route.target.id}"
         is TVRoute.Person -> "person_${route.personId}"
+        is TVRoute.Studio -> "studio_${if (route.isNetwork) "net" else "co"}_${route.company.id}"
         is TVRoute.SeeAll -> "seeall_${route.title}"
         is TVRoute.PlatformHub -> "platform_${route.platform.id}_${route.initialMediaType}"
     }
@@ -327,6 +334,8 @@ fun CineVaultTVRoot(
                 a.target.season == b.target.season &&
                 a.target.episode == b.target.episode
         a is TVRoute.Person && b is TVRoute.Person -> a.personId == b.personId
+        a is TVRoute.Studio && b is TVRoute.Studio ->
+            a.company.id == b.company.id && a.isNetwork == b.isNetwork
         a is TVRoute.SeeAll && b is TVRoute.SeeAll -> a.title == b.title
         a is TVRoute.PlatformHub && b is TVRoute.PlatformHub ->
             a.platform.id == b.platform.id && a.initialMediaType == b.initialMediaType
@@ -621,6 +630,7 @@ fun CineVaultTVRoot(
                         onOpenDetail = ::openDetail,
                         onOpenWatch = { navigate(TVRoute.Watch(it)) },
                         onOpenPerson = { navigate(TVRoute.Person(it)) },
+                        onOpenStudio = { company, isNetwork -> navigate(TVRoute.Studio(company, isNetwork)) },
                         sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
                         isRouteActive = isRouteActive
                     )
@@ -633,6 +643,14 @@ fun CineVaultTVRoot(
 
                     is TVRoute.Person -> PersonScreen(
                         personId = route.personId,
+                        onBack = ::popBack,
+                        onOpenDetail = ::openDetail,
+                        isRouteActive = isRouteActive
+                    )
+
+                    is TVRoute.Studio -> StudioScreen(
+                        company = route.company,
+                        isNetwork = route.isNetwork,
                         onBack = ::popBack,
                         onOpenDetail = ::openDetail,
                         isRouteActive = isRouteActive

@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -96,6 +97,8 @@ import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.model.CardChip
+import com.cinevault.tv.ui.components.CinematicHeroBanner
+import com.cinevault.tv.ui.components.PLATFORM_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
@@ -104,8 +107,8 @@ import com.cinevault.tv.ui.components.SHOWCASE_SPRING
 import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.StreamingPlatformRowTV
+import com.cinevault.tv.ui.components.rememberHeroRotationProgress
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
-import com.cinevault.tv.ui.components.showcaseRowOffsetPx
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.LocalTVViewport
@@ -120,9 +123,10 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 private const val HERO_MAX_ROTATION_ITEMS = 6
-private const val HERO_AUTO_ROTATE_MS = 7000L
+private const val HERO_AUTO_ROTATE_MS = 6000L
 
 @Composable
 internal fun TVShowcaseHomeContent(
@@ -199,16 +203,34 @@ internal fun TVShowcaseHomeContent(
     var isHeroActive by remember {
         mutableStateOf(initialRestore == null && heroItem != null)
     }
-    // Pause auto-rotation whenever the user explicitly focuses/interacts with the hero buttons,
-    // scrolls down to rows, or leaves the Home screen.
+    val libraryStore = app.libraryStore
+    val libraryEntries by libraryStore.entries.collectAsState()
+    var isHeroAutoPlaying by remember { mutableStateOf(true) }
+    var isHeroRandomRotation by remember { mutableStateOf(true) }
+    var heroResetNonce by remember { mutableIntStateOf(0) }
     var heroButtonsExplicitlyFocused by remember { mutableStateOf(false) }
-    var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Play, 1 = More Info
+    var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Watch Now, 1 = My List, 2 = Details
     val heroExpandAnim = remember { Animatable(if (isHeroActive) 1f else 0f) }
     val showHeroBanner by remember {
         derivedStateOf { heroExpandAnim.value > 0.01f }
     }
 
     val safeActiveRow = if (rows.isEmpty()) 0 else (activeRowByCategory[category] ?: 0).coerceIn(0, rows.lastIndex)
+
+    fun advanceHeroSlide(direction: Int = 1) {
+        val count = heroItems.size
+        if (count <= 1) return
+        heroResetNonce++
+        heroIndex = when {
+            direction > 0 && isHeroRandomRotation && count > 2 -> {
+                var candidate = Random.nextInt(count)
+                if (candidate == safeHeroIndex) candidate = (candidate + 1) % count
+                candidate
+            }
+            direction < 0 -> (safeHeroIndex - 1 + count) % count
+            else -> (safeHeroIndex + 1) % count
+        }
+    }
 
     LaunchedEffect(isHeroActive, heroItem == null) {
         val target = if (isHeroActive && heroItem != null) 1f else 0f
@@ -219,15 +241,14 @@ internal fun TVShowcaseHomeContent(
 
     val shouldAutoRotateHero = isRouteActive &&
         isHeroActive &&
-        !heroButtonsExplicitlyFocused &&
+        isHeroAutoPlaying &&
         heroItems.size > 1
-    LaunchedEffect(shouldAutoRotateHero, heroItems.size, category) {
-        if (!shouldAutoRotateHero) return@LaunchedEffect
-        while (true) {
-            delay(HERO_AUTO_ROTATE_MS)
-            heroIndex = (heroIndex + 1) % heroItems.size
-        }
-    }
+    val heroRotationProgress = rememberHeroRotationProgress(
+        isRunning = shouldAutoRotateHero,
+        durationMs = HERO_AUTO_ROTATE_MS,
+        resetKey = Triple(safeHeroIndex, heroResetNonce, category),
+        onElapsed = { advanceHeroSlide(1) }
+    )
 
     LaunchedEffect(safeHeroIndex, heroItems) {
         if (heroItems.size <= 1) return@LaunchedEffect
@@ -405,6 +426,7 @@ internal fun TVShowcaseHomeContent(
         val heroRowStartY = (viewportHeight * 0.67f).coerceIn(248.dp, 500.dp)
         val heroShiftPx = with(density) { (heroRowStartY - topPadding).coerceAtLeast(0.dp).toPx() }
         val cardHeight = (viewportHeight * 0.42f).coerceIn(148.dp, 260.dp)
+        val platformTileHeight = (viewportHeight * 0.145f).coerceIn(66.dp, 82.dp)
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
         val posterWidth = (cardHeight * 0.65f).coerceIn(98.dp, 174.dp)
 
@@ -412,16 +434,17 @@ internal fun TVShowcaseHomeContent(
         val viewportHInt = with(density) { viewportHeight.roundToPx() }.coerceAtLeast(1)
         val topPadPx = with(density) { topPadding.toPx() }
         val collapsedRowHPx = with(density) { (SHOWCASE_ROW_TITLE_HEIGHT + cardHeight).toPx() }
+        val platformRowHPx = with(density) { (PLATFORM_ROW_TITLE_HEIGHT + platformTileHeight + 4.dp).toPx() }
         val metaHPx = with(density) { SHOWCASE_META_HEIGHT.toPx() }
         val rowSpacingPx = with(density) { SHOWCASE_ROW_SPACING.toPx() }
         val expandedRowHInt = (collapsedRowHPx + metaHPx).roundToInt().coerceAtLeast(1)
 
-        // Compose only the active row, one row above, and one peeking row below to keep TV frame times low.
+        // Compose only the active row, one above, and up to two below (handles compact icon strip cleanly).
         val visibleRowRange by remember(rows.size) {
             derivedStateOf {
                 val vp = vPosAnim.value
                 val start = (floor(vp).toInt() - 1).coerceIn(0, rows.lastIndex)
-                val end = (ceil(vp).toInt() + 1).coerceIn(start, rows.lastIndex)
+                val end = (ceil(vp).toInt() + 2).coerceIn(start, rows.lastIndex)
                 start..end
             }
         }
@@ -462,24 +485,30 @@ internal fun TVShowcaseHomeContent(
                                     isSelectKey -> {
                                         if (event.nativeKeyEvent.repeatCount == 0) {
                                             val targetHero = latestHeroItem!!
-                                            if (heroButtonIndex == 0) {
-                                                latestOnStopHomePreviews()
-                                                val key = "${targetHero.resolvedMediaType.rawValue}:${targetHero.id}"
-                                                latestOnOpenWatch(targetHero.toWatchTarget(latestProgressByKey[key]))
-                                            } else {
-                                                latestOnOpenDetail(targetHero, latestHeroCardKey)
+                                            when (heroButtonIndex) {
+                                                0 -> {
+                                                    latestOnStopHomePreviews()
+                                                    val key = "${targetHero.resolvedMediaType.rawValue}:${targetHero.id}"
+                                                    latestOnOpenWatch(targetHero.toWatchTarget(latestProgressByKey[key]))
+                                                }
+                                                1 -> {
+                                                    libraryStore.toggleWatchlist(targetHero)
+                                                }
+                                                else -> {
+                                                    latestOnOpenDetail(targetHero, latestHeroCardKey)
+                                                }
                                             }
                                         }
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionLeft -> {
                                         heroButtonsExplicitlyFocused = true
-                                        heroButtonIndex = 0
+                                        heroButtonIndex = (heroButtonIndex - 1).coerceAtLeast(0)
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionRight -> {
                                         heroButtonsExplicitlyFocused = true
-                                        heroButtonIndex = 1
+                                        heroButtonIndex = (heroButtonIndex + 1).coerceAtMost(2)
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionUp -> {
@@ -605,33 +634,58 @@ internal fun TVShowcaseHomeContent(
                 .focusable()
         ) {
             if (heroItem != null && showHeroBanner) {
-                // Full-bleed edge-to-edge hero backdrop rendered behind the peeking Row 0.
-                SpotlightHeroBanner(
-                    item = heroItem,
+                val activeHeroKey = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
+                val heroEyebrow = when (category) {
+                    HomeCategory.SHOWS -> "TOP SERIES"
+                    HomeCategory.MOVIES -> "TOP FILM"
+                    HomeCategory.HOME -> "TRENDING"
+                }
+                CinematicHeroBanner(
+                    heroItems = heroItems,
                     heroIndex = safeHeroIndex,
-                    heroCount = heroItems.size,
-                    progressItem = progressByKey["${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"],
+                    eyebrowPrefix = heroEyebrow,
+                    progressItem = progressByKey[activeHeroKey],
+                    inWatchlist = libraryEntries[activeHeroKey]?.isWatchlist == true,
                     trailerRepository = trailerRepository,
+                    rotationProgress = heroRotationProgress,
+                    rotationDurationMs = HERO_AUTO_ROTATE_MS,
+                    isAutoPlaying = isHeroAutoPlaying,
+                    isRandomRotation = isHeroRandomRotation,
                     focusedButtonIndex = heroButtonIndex,
                     isHeroFocused = isContentFocused && isHeroActive,
                     horizontalPadding = horizontalPadding,
                     topClearance = topPadding,
                     contentBottomInset = (heroCanvasHeight - heroRowStartY + 18.dp).coerceAtLeast(24.dp),
                     isCompactHeight = viewport.isCompactHeight,
+                    showRightRail = true,
+                    onSelectSlide = { idx ->
+                        heroIndex = idx.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
+                        heroResetNonce++
+                    },
+                    onPrevSlide = { advanceHeroSlide(-1) },
+                    onNextSlide = { advanceHeroSlide(1) },
+                    onToggleAutoPlay = { isHeroAutoPlaying = !isHeroAutoPlaying },
+                    onToggleRandom = { isHeroRandomRotation = !isHeroRandomRotation },
                     onClickPlay = {
                         runCatching { stageFocusRequester.requestFocus() }
                         isHeroActive = true
                         heroButtonsExplicitlyFocused = true
                         heroButtonIndex = 0
                         onStopHomePreviews()
-                        val key = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
-                        latestOnOpenWatch(heroItem.toWatchTarget(progressByKey[key]))
+                        latestOnOpenWatch(heroItem.toWatchTarget(progressByKey[activeHeroKey]))
                     },
-                    onClickMoreInfo = {
+                    onClickToggleWatchlist = {
                         runCatching { stageFocusRequester.requestFocus() }
                         isHeroActive = true
                         heroButtonsExplicitlyFocused = true
                         heroButtonIndex = 1
+                        libraryStore.toggleWatchlist(heroItem)
+                    },
+                    onClickDetails = {
+                        runCatching { stageFocusRequester.requestFocus() }
+                        isHeroActive = true
+                        heroButtonsExplicitlyFocused = true
+                        heroButtonIndex = 2
                         latestOnOpenDetail(heroItem, heroCardKey)
                     },
                     modifier = Modifier
@@ -678,7 +732,7 @@ internal fun TVShowcaseHomeContent(
                                     selectedColIndex = selectedCol,
                                     snapToken = snapToken,
                                     horizontalPadding = horizontalPadding,
-                                    cardHeight = cardHeight,
+                                    tileHeight = platformTileHeight,
                                     onTapPlatform = { col ->
                                         runCatching { stageFocusRequester.requestFocus() }
                                         isHeroActive = false
@@ -747,17 +801,36 @@ internal fun TVShowcaseHomeContent(
                     placeables.add(measurables[i].measure(fixedRowConstraints))
                 }
                 layout(viewportWInt, viewportHInt) {
+                    val rowCount = rows.size
+                    val lastRow = (rowCount - 1).coerceAtLeast(0)
                     for (i in placeables.indices) {
                         val rowIndex = visibleRowIndices[i]
                         placeables[i].placeRelativeWithLayer(x = 0, y = 0) {
+                            if (rowCount == 0) return@placeRelativeWithLayer
                             val vp = vPosAnim.value
-                            val heroOffset = heroExpandAnim.value.coerceIn(0f, 1f) * heroShiftPx
-                            translationY = topPadPx + heroOffset + showcaseRowOffsetPx(
-                                dv = rowIndex - vp,
-                                collapsedH = collapsedRowHPx,
-                                metaH = metaHPx * (1f - heroExpandAnim.value.coerceIn(0f, 1f)),
-                                spacing = rowSpacingPx
-                            )
+                            val heroExp = heroExpandAnim.value.coerceIn(0f, 1f)
+                            val heroOffset = heroExp * heroShiftPx
+                            val activeMetaH = metaHPx * (1f - heroExp)
+                            val k0 = floor(vp).toInt().coerceIn(0, lastRow)
+                            val k1 = (k0 + 1).coerceIn(0, lastRow)
+                            var acc = 0f
+                            var targetY = 0f
+                            var camY0 = 0f
+                            var camY1 = 0f
+                            val maxK = maxOf(rowIndex, k1)
+                            for (k in 0..maxK) {
+                                if (k == rowIndex) targetY = acc
+                                if (k == k0) camY0 = acc
+                                if (k == k1) camY1 = acc
+                                val isPlat = rows[k].isPlatformRow
+                                val baseH = if (isPlat) platformRowHPx else collapsedRowHPx
+                                val rowFactor = (1f - abs(k - vp)).coerceIn(0f, 1f)
+                                val extraMeta = if (isPlat) 0f else activeMetaH * rowFactor
+                                acc += baseH + extraMeta + rowSpacingPx
+                            }
+                            val frac = (vp - k0).coerceIn(0f, 1f)
+                            val camY = camY0 + (camY1 - camY0) * frac
+                            translationY = topPadPx + heroOffset + (targetY - camY)
                         }
                     }
                 }
@@ -782,513 +855,5 @@ private val StageBottomFadeBrush = Brush.verticalGradient(
     )
 )
 
-private val HeroLeftScrim = Brush.horizontalGradient(
-    colorStops = arrayOf(
-        0.0f to Color.Black.copy(alpha = 0.96f),
-        0.26f to Color.Black.copy(alpha = 0.84f),
-        0.48f to Color.Black.copy(alpha = 0.42f),
-        0.68f to Color.Black.copy(alpha = 0.10f),
-        1.0f to Color.Transparent
-    )
-)
 
-private val HeroBottomDissolveScrim = Brush.verticalGradient(
-    colorStops = arrayOf(
-        0.0f to Color.Black.copy(alpha = 0.56f),
-        0.18f to Color.Black.copy(alpha = 0.14f),
-        0.34f to Color.Transparent,
-        0.58f to Color.Transparent,
-        0.78f to CineObsidian.copy(alpha = 0.62f),
-        0.92f to CineObsidian.copy(alpha = 0.94f),
-        1.0f to CineObsidian
-    )
-)
-
-@Composable
-private fun SpotlightHeroBanner(
-    item: MediaItem,
-    heroIndex: Int,
-    heroCount: Int,
-    progressItem: PlaybackProgressItem?,
-    trailerRepository: TrailerRepository,
-    focusedButtonIndex: Int,
-    isHeroFocused: Boolean,
-    horizontalPadding: Dp,
-    topClearance: Dp,
-    contentBottomInset: Dp,
-    isCompactHeight: Boolean,
-    onClickPlay: () -> Unit,
-    onClickMoreInfo: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val hasResume = progressItem != null && progressItem.progressFraction in 0.02..0.92
-    val activeItemKey = "${item.resolvedMediaType.rawValue}:${item.id}"
-    var chips by remember(activeItemKey) { mutableStateOf<List<CardChip>>(emptyList()) }
-    var activeMeta by remember(activeItemKey) { mutableStateOf(trailerRepository.quickFallbackMetadata(item)) }
-
-    LaunchedEffect(activeItemKey) {
-        activeMeta = trailerRepository.quickFallbackMetadata(item)
-        activeMeta = trailerRepository.resolvePreviewMetadata(item, allowNetwork = true)
-    }
-
-    LaunchedEffect(activeItemKey) {
-        val loaded = trailerRepository.loadCardChips(item)
-        chips = loaded.take(1)
-    }
-
-    val activeCert = activeMeta.certification?.takeIf { it.isNotBlank() }
-
-    Box(
-        modifier = modifier
-            .background(CineObsidian)
-            .clipToBounds()
-    ) {
-        Crossfade(
-            targetState = item,
-            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-            label = "heroBackdropCrossfade",
-            modifier = Modifier.fillMaxSize()
-        ) { currentItem ->
-            val currentKey = "${currentItem.resolvedMediaType.rawValue}:${currentItem.id}"
-            val meta = if (currentKey == activeItemKey) {
-                activeMeta
-            } else {
-                remember(currentKey) { trailerRepository.quickFallbackMetadata(currentItem) }
-            }
-
-            val backdropUrl = (currentItem.backdropURL ?: meta.backdropUrl)
-                ?.replace("/t/p/w780/", "/t/p/w1280/")
-                ?: currentItem.posterURL
-            val backdropRequest = remember(backdropUrl) {
-                backdropUrl?.let { url ->
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .crossfade(false)
-                        .allowRgb565(false)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .size(1280, 720)
-                        .scale(Scale.FILL)
-                        .build()
-                }
-            }
-            val logoRequest = remember(meta.logoUrl) {
-                meta.logoUrl?.let { url ->
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .crossfade(false)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .size(640, 200)
-                        .build()
-                }
-            }
-
-            val isSeries = currentItem.resolvedMediaType == MediaType.TV
-            val genresLine = remember(meta.genres) {
-                meta.genres.filter { it.isNotBlank() }.take(3).joinToString("  •  ")
-            }
-            val runtimeOrSeasons = meta.runtimeOrSeasons?.takeIf { it.isNotBlank() }
-            val cert = meta.certification?.takeIf { it.isNotBlank() }
-            val synopsis = (meta.overview ?: currentItem.overview).orEmpty().trim()
-            val vote = currentItem.voteAverage?.takeIf { it > 0.0 }
-            val matchPercent = vote?.let { ((it * 10.0).roundToInt()).coerceIn(60, 99) }
-            val ratingLabel = vote?.let { String.format(Locale.US, "%.1f", it) }
-
-            val logoMaxHeight = when {
-                isCompactHeight && hasResume -> 44.dp
-                isCompactHeight -> 52.dp
-                else -> 72.dp
-            }
-            val buttonRowReserve = if (hasResume) 70.dp else 56.dp
-
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Full-bleed widescreen artwork slightly right-weighted like Netflix TV.
-                if (backdropRequest != null) {
-                    val painter = rememberAsyncImagePainter(model = backdropRequest)
-                    if (painter.state is AsyncImagePainter.State.Error) {
-                        PosterFallbackBox(title = currentItem.displayTitle)
-                    } else {
-                        Image(
-                            painter = painter,
-                            contentDescription = currentItem.displayTitle,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopEnd,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                } else {
-                    PosterFallbackBox(title = currentItem.displayTitle)
-                }
-
-                // Multi-layer cinematic scrims: rich left editorial readability + top nav + bottom obsidian dissolve.
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(HeroLeftScrim)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(HeroBottomDissolveScrim)
-                )
-
-                // Left-aligned Netflix-style editorial stack, cleanly bounded between top nav and peeking Row 0.
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 8.dp),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.50f)
-                        .padding(
-                            start = horizontalPadding,
-                            top = topClearance,
-                            bottom = contentBottomInset + buttonRowReserve,
-                            end = 16.dp
-                        )
-                ) {
-                    // Signature crimson accent eyebrow (CINEVAULT SERIES / FILM)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height(15.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(CineAccentRed)
-                        )
-                        Text(
-                            text = if (isSeries) "CINEVAULT  SERIES" else "CINEVAULT  FILM",
-                            color = Color.White.copy(alpha = 0.88f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 2.4.sp,
-                            maxLines = 1
-                        )
-                    }
-
-                    // Crisp display logo or cinema typography fallback
-                    Box(
-                        contentAlignment = Alignment.BottomStart,
-                        modifier = Modifier
-                            .fillMaxWidth(0.86f)
-                            .heightIn(max = logoMaxHeight)
-                    ) {
-                        val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
-                        if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
-                            Image(
-                                painter = logoPainter,
-                                contentDescription = currentItem.displayTitle,
-                                contentScale = ContentScale.Fit,
-                                alignment = Alignment.BottomStart,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = logoMaxHeight)
-                            )
-                        } else {
-                            Text(
-                                text = currentItem.displayTitle,
-                                color = Color.White,
-                                fontSize = if (isCompactHeight) 30.sp else 38.sp,
-                                lineHeight = if (isCompactHeight) 34.sp else 42.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-0.6).sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(
-                                    shadow = Shadow(
-                                        color = Color.Black.copy(alpha = 0.75f),
-                                        offset = Offset(0f, 3f),
-                                        blurRadius = 10f
-                                    )
-                                )
-                            )
-                        }
-                    }
-
-                    // Netflix-style metadata strip: Match % · Year · Maturity · Runtime/Seasons · HD
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        if (matchPercent != null && vote >= 6.2) {
-                            Text(
-                                text = "${matchPercent}% Match",
-                                color = Color(0xFF46D369),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        } else if (ratingLabel != null) {
-                            Text(
-                                text = "★ $ratingLabel",
-                                color = Color(0xFFF5C518),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                        if (currentItem.year.isNotEmpty()) {
-                            Text(
-                                text = currentItem.year,
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1
-                            )
-                        }
-                        if (cert != null) {
-                            Text(
-                                text = cert,
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                        if (runtimeOrSeasons != null) {
-                            Text(
-                                text = runtimeOrSeasons,
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1
-                            )
-                        }
-                        Text(
-                            text = "HD",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(3.dp))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-
-                    if (genresLine.isNotEmpty()) {
-                        Text(
-                            text = genresLine,
-                            color = Color.White.copy(alpha = 0.78f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    if (synopsis.isNotEmpty()) {
-                        Text(
-                            text = synopsis,
-                            color = Color.White.copy(alpha = 0.90f),
-                            fontSize = if (isCompactHeight) 13.5.sp else 14.5.sp,
-                            lineHeight = if (isCompactHeight) 18.5.sp else 20.5.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                shadow = Shadow(
-                                    color = Color.Black.copy(alpha = 0.70f),
-                                    offset = Offset(0f, 1.5f),
-                                    blurRadius = 6f
-                                )
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // Action buttons & optional resume bar kept outside the crossfade so D-pad focus never flickers.
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = horizontalPadding, bottom = contentBottomInset)
-        ) {
-            if (hasResume && progressItem != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(156.dp)
-                            .height(3.5.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(alpha = 0.28f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(progressItem.progressFraction.toFloat().coerceIn(0.04f, 1f))
-                                .background(CineAccentRed)
-                        )
-                    }
-                    val remainingMin = (((progressItem.durationSeconds - progressItem.positionSeconds).coerceAtLeast(0.0)) / 60.0).roundToInt()
-                    if (remainingMin > 0) {
-                        Text(
-                            text = "${remainingMin}m left",
-                            color = Color.White.copy(alpha = 0.80f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HeroActionButton(
-                    text = if (hasResume) "Resume" else "Play",
-                    icon = Icons.Default.PlayArrow,
-                    isPrimary = true,
-                    isFocused = isHeroFocused && focusedButtonIndex == 0,
-                    onClick = onClickPlay
-                )
-                HeroActionButton(
-                    text = "More Info",
-                    icon = Icons.Default.Info,
-                    isPrimary = false,
-                    isFocused = isHeroFocused && focusedButtonIndex == 1,
-                    onClick = onClickMoreInfo
-                )
-            }
-        }
-
-        // Optional editorial chip cleanly below top nav on the upper-right.
-        if (chips.isNotEmpty()) {
-            ShowcaseCardChipsRow(
-                chips = chips,
-                maxWidth = 320.dp,
-                spacing = 8.dp,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = horizontalPadding, top = topClearance)
-            )
-        }
-
-        // Right-edge Netflix-style Maturity Rating Slab + sleek horizontal slide indicator bars.
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = contentBottomInset + 4.dp)
-        ) {
-            if (activeCert != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .background(Color(0x99141414))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .background(Color.White.copy(alpha = 0.85f))
-                    )
-                    Text(
-                        text = activeCert,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.5.sp,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 12.dp, end = horizontalPadding)
-                    )
-                }
-            }
-
-            if (heroCount > 1) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(end = horizontalPadding)
-                ) {
-                    for (i in 0 until heroCount) {
-                        val isSelected = i == heroIndex
-                        val barWidth by animateDpAsState(
-                            targetValue = if (isSelected) 22.dp else 8.dp,
-                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                            label = "heroSlideBarWidth"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(barWidth)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(
-                                    if (isSelected) Color.White else Color.White.copy(alpha = 0.34f)
-                                )
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroActionButton(
-    text: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    isPrimary: Boolean,
-    isFocused: Boolean,
-    onClick: () -> Unit
-) {
-    val buttonShape = RoundedCornerShape(6.dp)
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isPrimary -> Color.White.copy(alpha = 0.86f)
-            else -> Color(0xB82E2E2E)
-        },
-        animationSpec = tween(durationMillis = 110),
-        label = "heroActionBg"
-    )
-    val fgColor = if (isFocused || isPrimary) Color.Black else Color.White
-    val borderMod = when {
-        isFocused -> Modifier.border(2.5.dp, Color.White, buttonShape)
-        !isPrimary -> Modifier.border(1.dp, Color.White.copy(alpha = 0.24f), buttonShape)
-        else -> Modifier
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .graphicsLayer {
-                val s = if (isFocused) 1.06f else 1f
-                scaleX = s
-                scaleY = s
-            }
-            .height(44.dp)
-            .clip(buttonShape)
-            .background(bgColor)
-            .then(borderMod)
-            .focusProperties { canFocus = false }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp)
-    ) {
-        Icon(imageVector = icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(22.dp))
-        Text(
-            text = text,
-            color = fgColor,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
-    }
-}
 

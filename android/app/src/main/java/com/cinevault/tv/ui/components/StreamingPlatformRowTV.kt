@@ -2,6 +2,7 @@ package com.cinevault.tv.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,13 +11,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LiveTv
@@ -40,6 +39,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,7 +64,6 @@ import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.ui.theme.CineAccentRed
-import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.viewmodel.HomeRow
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -71,9 +71,13 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+val PLATFORM_ROW_TITLE_HEIGHT = 30.dp
+val PLATFORM_ICON_SPACING = 14.dp
+
 /**
- * High-speed GPU horizontal showcase row for the Streaming Platforms catalogue on Home.
- * Shares the exact row height, spring physics, and metadata collapse geometry as [ShowcaseRowTV].
+ * Compact icon-only streaming platform launcher dock for Home.
+ * Renders crisp, catchy squircle icons with a subtle focus lift, white ring,
+ * and inline active platform label next to the row header.
  */
 @Composable
 fun StreamingPlatformRowTV(
@@ -88,7 +92,7 @@ fun StreamingPlatformRowTV(
     selectedColIndex: Int,
     snapToken: Int,
     horizontalPadding: Dp,
-    cardHeight: Dp,
+    tileHeight: Dp = 76.dp,
     onTapPlatform: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -96,15 +100,16 @@ fun StreamingPlatformRowTV(
     if (platforms.isEmpty()) return
 
     val density = LocalDensity.current
-    val cardWidth = (cardHeight * 1.44f).coerceIn(196.dp, 300.dp)
+    val safeTileHeight = tileHeight.coerceIn(60.dp, 88.dp)
+    val tileWidth = (safeTileHeight * 1.18f).coerceIn(72.dp, 104.dp)
     val hPadPx = with(density) { horizontalPadding.toPx() }
-    val cardWPx = with(density) { cardWidth.toPx() }
-    val cardHPx = with(density) { cardHeight.toPx() }
-    val spacingPx = with(density) { (SHOWCASE_CARD_SPACING + 2.dp).toPx() }
+    val cardWPx = with(density) { tileWidth.toPx() }
+    val cardHPx = with(density) { safeTileHeight.toPx() }
+    val spacingPx = with(density) { PLATFORM_ICON_SPACING.toPx() }
     val cardWInt = cardWPx.roundToInt().coerceAtLeast(1)
     val cardHInt = cardHPx.roundToInt().coerceAtLeast(1)
-    val cornerRadiusPx = with(density) { 10.dp.toPx() }
-    val focusStrokePx = with(density) { 3.dp.toPx() }
+    val cornerRadiusPx = with(density) { 16.dp.toPx() }
+    val focusStrokePx = with(density) { 2.5.dp.toPx() }
 
     val safeSelectedCol = selectedColIndex.coerceIn(0, platforms.lastIndex)
     val activePlatform = platforms[safeSelectedCol]
@@ -121,7 +126,7 @@ fun StreamingPlatformRowTV(
         }
     }
 
-    // Silently pre-warm the focused streaming platform hub after a short dwell so clicking OK opens instantaneously.
+    // Silently pre-warm the focused streaming platform hub after a short dwell so OK opens instantly.
     LaunchedEffect(activePlatform.id, mediaType, isRowActive, isContentFocused, isRouteActive) {
         if (!isRowActive || !isContentFocused || !isRouteActive) return@LaunchedEffect
         val tmdb = CineVaultApplication.instance.tmdbService
@@ -133,8 +138,8 @@ fun StreamingPlatformRowTV(
     val visibleRange by remember(platforms.size, isRowActive) {
         derivedStateOf {
             val pos = hPosAnim.value
-            val lead = if (isRowActive) 1 else 0
-            val trail = 5
+            val lead = if (isRowActive) 2 else 1
+            val trail = 10
             val start = (floor(pos).toInt() - lead).coerceIn(0, platforms.lastIndex)
             val end = (ceil(pos).toInt() + trail).coerceIn(start, platforms.lastIndex)
             start..end
@@ -145,9 +150,6 @@ fun StreamingPlatformRowTV(
     }
     val fixedCardConstraints = remember(cardWInt, cardHInt) {
         Constraints.fixed(cardWInt, cardHInt)
-    }
-    val showMetadataPanel by remember(isRowActive, rowExpandProvider) {
-        derivedStateOf { isRowActive || rowExpandProvider() > 0.01f }
     }
     val focusBoostState = animateFloatAsState(
         targetValue = if (isContentFocused) 1f else 0f,
@@ -168,12 +170,16 @@ fun StreamingPlatformRowTV(
         return null
     }
 
+    val showActiveLabel by remember(isRowActive, rowExpandProvider) {
+        derivedStateOf { isRowActive && rowExpandProvider() > 0.35f }
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
-            contentAlignment = Alignment.TopStart,
+            contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(SHOWCASE_ROW_TITLE_HEIGHT)
+                .height(PLATFORM_ROW_TITLE_HEIGHT)
                 .padding(horizontal = horizontalPadding)
         ) {
             Row(
@@ -187,17 +193,33 @@ fun StreamingPlatformRowTV(
                     imageVector = Icons.Default.LiveTv,
                     contentDescription = null,
                     tint = CineAccentRed,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = row.title,
                     color = Color.White,
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
+                    letterSpacing = (-0.3).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (showActiveLabel) {
+                    Text(
+                        text = "·",
+                        color = Color.White.copy(alpha = 0.45f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = activePlatform.name,
+                        color = Color(activePlatform.accentHex),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -206,18 +228,18 @@ fun StreamingPlatformRowTV(
                 for (colIndex in visibleCols) {
                     val platform = platforms[colIndex]
                     val logoUrl = providerLogos[platform.primaryProviderId]
-                    key("platform_card_${platform.id}") {
+                    key("platform_icon_${platform.id}") {
                         val cardFocusProvider = remember(colIndex, hPosAnim, rowExpandProvider) {
                             {
                                 val d = colIndex - hPosAnim.value
                                 (1f - abs(d)).coerceIn(0f, 1f) * rowExpandProvider().coerceIn(0f, 1f)
                             }
                         }
-                        StreamingPlatformTile(
+                        StreamingPlatformIconTile(
                             platform = platform,
                             logoUrl = logoUrl,
-                            cardWidth = cardWidth,
-                            cardHeight = cardHeight,
+                            tileWidth = tileWidth,
+                            tileHeight = safeTileHeight,
                             cornerRadiusPx = cornerRadiusPx,
                             focusStrokePx = focusStrokePx,
                             focusFactorProvider = cardFocusProvider,
@@ -230,7 +252,8 @@ fun StreamingPlatformRowTV(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(cardHeight)
+                .height(safeTileHeight)
+                .padding(top = 4.dp)
                 .pointerInput(row.id, platforms.size) {
                     detectTapGestures(
                         onTap = { offset ->
@@ -245,75 +268,15 @@ fun StreamingPlatformRowTV(
                 placeables.add(measurables[i].measure(fixedCardConstraints))
             }
             val slot = cardWPx + spacingPx
+            val maxShift = ((platforms.size * slot - spacingPx) - (constraints.maxWidth - hPadPx * 2f)).coerceAtLeast(0f)
+            val scrollOffset = (hPosAnim.value * slot - slot * 2f).coerceIn(0f, maxShift)
             layout(constraints.maxWidth, cardHInt) {
                 for (i in placeables.indices) {
                     val colIndex = visibleCols[i]
                     val zIdx = if (isRowActive && colIndex == safeSelectedCol) 10f else 0f
                     placeables[i].placeRelativeWithLayer(x = 0, y = 0, zIndex = zIdx) {
-                        translationX = hPadPx + (colIndex - hPosAnim.value) * slot
+                        translationX = hPadPx + colIndex * slot - scrollOffset
                     }
-                }
-            }
-        }
-
-        if (showMetadataPanel) {
-            val accentColor = Color(activePlatform.accentHex)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(SHOWCASE_META_HEIGHT)
-                    .graphicsLayer {
-                        val re = rowExpandProvider().coerceIn(0f, 1f)
-                        alpha = ((re - 0.28f) / 0.64f).coerceIn(0f, 1f)
-                        translationY = (1f - re) * -10f
-                    }
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .padding(horizontal = horizontalPadding, vertical = 8.dp)
-                        .fillMaxWidth(0.74f)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height(16.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(accentColor)
-                        )
-                        Text(
-                            text = "${activePlatform.name} Hub",
-                            color = Color.White,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "•",
-                            color = Color.White.copy(alpha = 0.45f),
-                            fontSize = 13.sp
-                        )
-                        Text(
-                            text = "New • Top 10 • Recommended • Filter by Genre, Movies & TV Shows",
-                            color = CineTextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = activePlatform.tagline,
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 13.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
@@ -321,11 +284,11 @@ fun StreamingPlatformRowTV(
 }
 
 @Composable
-private fun StreamingPlatformTile(
+private fun StreamingPlatformIconTile(
     platform: StreamingPlatform,
     logoUrl: String?,
-    cardWidth: Dp,
-    cardHeight: Dp,
+    tileWidth: Dp,
+    tileHeight: Dp,
     cornerRadiusPx: Float,
     focusStrokePx: Float,
     focusFactorProvider: () -> Float,
@@ -335,27 +298,10 @@ private fun StreamingPlatformTile(
 ) {
     val context = LocalContext.current
     val accent = Color(platform.accentHex)
-    val secondary = Color(platform.secondaryHex)
-    val darkSurface = Color(platform.darkSurfaceHex)
-    val shape = RoundedCornerShape(10.dp)
+    val shape = remember { RoundedCornerShape(16.dp) }
     val cornerRadius = remember(cornerRadiusPx) { CornerRadius(cornerRadiusPx, cornerRadiusPx) }
     val focusStroke = remember(focusStrokePx) { Stroke(width = focusStrokePx) }
-    val unfocusedStroke = remember(focusStrokePx) { Stroke(width = focusStrokePx * 0.4f) }
-
-    val cardBrush = remember(platform.id) {
-        Brush.linearGradient(
-            colors = listOf(
-                darkSurface,
-                secondary.copy(alpha = 0.34f),
-                accent.copy(alpha = 0.20f)
-            )
-        )
-    }
-    val accentGlowBrush = remember(platform.id) {
-        Brush.radialGradient(
-            colors = listOf(accent.copy(alpha = 0.28f), Color.Transparent)
-        )
-    }
+    val unfocusedStroke = remember(focusStrokePx) { Stroke(width = focusStrokePx * 0.45f) }
 
     val logoRequest = remember(logoUrl) {
         logoUrl?.let { url ->
@@ -364,19 +310,30 @@ private fun StreamingPlatformTile(
                 .crossfade(false)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
-                .size(160, 160)
-                .scale(Scale.FIT)
+                .size(200, 200)
+                .scale(Scale.FILL)
                 .build()
         }
     }
 
+    val topSheenBrush = remember {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = 0.22f),
+                0.35f to Color.White.copy(alpha = 0.04f),
+                1.0f to Color.Transparent
+            )
+        )
+    }
+
     Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(cardWidth, cardHeight)
+            .size(tileWidth, tileHeight)
             .graphicsLayer {
                 val f = focusFactorProvider().coerceIn(0f, 1f)
                 val boost = focusBoostProvider().coerceIn(0f, 1f)
-                val scale = 1f + 0.055f * f * boost
+                val scale = 1f + 0.12f * f * boost
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                 scaleX = scale
                 scaleY = scale
@@ -384,7 +341,7 @@ private fun StreamingPlatformTile(
             .drawWithContent {
                 drawContent()
                 val re = rowExpandProvider().coerceIn(0f, 1f)
-                val dimAlpha = (1f - re) * 0.28f
+                val dimAlpha = (1f - re) * 0.24f
                 if (dimAlpha > 0.01f) {
                     drawRoundRect(
                         color = Color.Black.copy(alpha = dimAlpha),
@@ -396,12 +353,12 @@ private fun StreamingPlatformTile(
                 val f = focusFactorProvider().coerceIn(0f, 1f)
                 if (f > 0.45f) {
                     val focused = isContentFocusedProvider()
-                    val strokeW = if (focused) focusStrokePx else focusStrokePx * 0.4f
+                    val strokeW = if (focused) focusStrokePx else focusStrokePx * 0.45f
                     val half = strokeW * 0.5f
                     val borderColor = if (focused) {
                         Color.White.copy(alpha = f)
                     } else {
-                        Color.White.copy(alpha = 0.30f * f)
+                        Color.White.copy(alpha = 0.35f * f)
                     }
                     drawRoundRect(
                         color = borderColor,
@@ -413,90 +370,233 @@ private fun StreamingPlatformTile(
                 }
             }
             .clip(shape)
-            .background(cardBrush)
-            .border(1.dp, accent.copy(alpha = 0.36f), shape)
-            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .border(1.dp, accent.copy(alpha = 0.38f), shape)
     ) {
-        // Subtle top-right accent glow orb
+        val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
+        if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
+            Image(
+                painter = logoPainter,
+                contentDescription = platform.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            CatchyPlatformFallbackIcon(platform = platform)
+        }
+
+        // Subtle glossy top rim so every tile pops like a crisp TV launcher icon.
         Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(96.dp)
-                .background(accentGlowBrush)
+                .fillMaxSize()
+                .background(topSheenBrush)
         )
+    }
+}
 
-        Column(
-            verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
-                if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
-                    Image(
-                        painter = logoPainter,
-                        contentDescription = platform.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+@Composable
+private fun CatchyPlatformFallbackIcon(platform: StreamingPlatform) {
+    val accent = Color(platform.accentHex)
+    val bgBrush = remember(platform.id) {
+        when (platform.id) {
+            "netflix" -> Brush.linearGradient(listOf(Color(0xFF181818), Color(0xFF0A0A0A)))
+            "prime_video" -> Brush.linearGradient(listOf(Color(0xFF00A8E1), Color(0xFF006196)))
+            "disney_plus" -> Brush.linearGradient(listOf(Color(0xFF061B59), Color(0xFF113CCF)))
+            "apple_tv" -> Brush.linearGradient(listOf(Color(0xFF2B2D31), Color(0xFF0E0F12)))
+            "max" -> Brush.linearGradient(listOf(Color(0xFF0231E8), Color(0xFF0B144A)))
+            "hulu" -> Brush.linearGradient(listOf(Color(0xFF0E1713), Color(0xFF07110C)))
+            "paramount_plus" -> Brush.linearGradient(listOf(Color(0xFF0064FF), Color(0xFF00216E)))
+            "crunchyroll" -> Brush.linearGradient(listOf(Color(0xFFFF7A18), Color(0xFFD95300)))
+            "peacock" -> Brush.linearGradient(listOf(Color(0xFF171717), Color(0xFF090909)))
+            "mubi" -> Brush.linearGradient(listOf(Color(0xFF1C1C3C), Color(0xFF0D0D1F)))
+            else -> Brush.linearGradient(listOf(Color(platform.secondaryHex), Color(platform.darkSurfaceHex)))
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgBrush)
+    ) {
+        when (platform.id) {
+            "netflix" -> {
+                Text(
+                    text = "N",
+                    color = Color(0xFFE50914),
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-1).sp,
+                    maxLines = 1
+                )
+            }
+            "prime_video" -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "prime",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.6).sp,
+                        maxLines = 1
                     )
-                } else {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(accent.copy(alpha = 0.22f))
-                            .border(1.5.dp, accent.copy(alpha = 0.78f), RoundedCornerShape(10.dp))
-                    ) {
-                        Text(
-                            text = platform.shortBadge,
-                            color = Color.White,
-                            fontSize = if (platform.shortBadge.length <= 2) 17.sp else 12.sp,
-                            fontWeight = FontWeight.Black,
-                            maxLines = 1
-                        )
+                    Canvas(modifier = Modifier.size(width = 46.dp, height = 10.dp)) {
+                        val path = Path().apply {
+                            moveTo(size.width * 0.08f, size.height * 0.25f)
+                            quadraticTo(size.width * 0.50f, size.height * 1.15f, size.width * 0.92f, size.height * 0.20f)
+                        }
+                        drawPath(path, color = Color.White, style = Stroke(width = 3.2f, cap = StrokeCap.Round))
                     }
                 }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(alpha = 0.42f))
-                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
+            }
+            "disney_plus" -> {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Canvas(modifier = Modifier.size(width = 62.dp, height = 38.dp)) {
+                        val arc = Path().apply {
+                            moveTo(size.width * 0.06f, size.height * 0.62f)
+                            quadraticTo(size.width * 0.52f, -size.height * 0.18f, size.width * 0.94f, size.height * 0.30f)
+                        }
+                        drawPath(arc, color = Color(0xFF4CC9F0), style = Stroke(width = 3.2f, cap = StrokeCap.Round))
+                    }
                     Text(
-                        text = "HUB",
-                        color = accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp,
+                        text = "D+",
+                        color = Color.White,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = (-0.5).sp,
                         maxLines = 1
                     )
                 }
             }
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            "apple_tv" -> {
                 Text(
-                    text = platform.name,
+                    text = "tv+",
                     color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.4).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp,
+                    maxLines = 1
                 )
-                Spacer(modifier = Modifier.height(1.dp))
+            }
+            "max" -> {
                 Text(
-                    text = "Explore Catalogue →",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "max",
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1
+                )
+            }
+            "hulu" -> {
+                Text(
+                    text = "hulu",
+                    color = Color(0xFF1CE783),
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1
+                )
+            }
+            "paramount_plus" -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Canvas(modifier = Modifier.size(width = 38.dp, height = 14.dp)) {
+                        val peak = Path().apply {
+                            moveTo(size.width * 0.08f, size.height)
+                            lineTo(size.width * 0.50f, size.height * 0.10f)
+                            lineTo(size.width * 0.92f, size.height)
+                            close()
+                        }
+                        drawPath(peak, color = Color.White.copy(alpha = 0.85f))
+                    }
+                    Text(
+                        text = "P+",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
+            }
+            "crunchyroll" -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Canvas(modifier = Modifier.size(40.dp)) {
+                        drawCircle(color = Color.White, radius = size.minDimension * 0.44f)
+                        drawCircle(
+                            color = Color(0xFFF47521),
+                            radius = size.minDimension * 0.27f,
+                            center = Offset(size.width * 0.56f, size.height * 0.54f)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = size.minDimension * 0.10f,
+                            center = Offset(size.width * 0.62f, size.height * 0.43f)
+                        )
+                    }
+                }
+            }
+            "peacock" -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(width = 16.dp, height = 34.dp)) {
+                        val colors = listOf(
+                            Color(0xFFF5C518),
+                            Color(0xFFFF7A00),
+                            Color(0xFFE63946),
+                            Color(0xFF9B5DE5),
+                            Color(0xFF0096FF),
+                            Color(0xFF1CE783)
+                        )
+                        colors.forEachIndexed { i, c ->
+                            drawCircle(
+                                color = c,
+                                radius = size.minDimension * 0.16f,
+                                center = Offset(size.width * 0.5f, size.height * (0.10f + i * 0.16f))
+                            )
+                        }
+                    }
+                    Text(
+                        text = "PCK",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
+            }
+            "mubi" -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(width = 34.dp, height = 22.dp)) {
+                        val r = 4.2f
+                        val pts = listOf(
+                            0.20f to 0.22f, 0.50f to 0.22f,
+                            0.20f to 0.52f, 0.50f to 0.52f, 0.80f to 0.52f,
+                            0.20f to 0.82f, 0.50f to 0.82f
+                        )
+                        pts.forEach { (fx, fy) ->
+                            drawCircle(color = Color.White, radius = r, center = Offset(size.width * fx, size.height * fy))
+                        }
+                    }
+                    Text(
+                        text = "MUBI",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.2.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+            else -> {
+                Text(
+                    text = platform.shortBadge,
+                    color = accent,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Black,
                     maxLines = 1
                 )
             }

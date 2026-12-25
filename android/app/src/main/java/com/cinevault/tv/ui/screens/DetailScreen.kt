@@ -51,6 +51,7 @@ import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
+import com.cinevault.tv.model.ProductionCompany
 import com.cinevault.tv.model.ShowDetail
 import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.model.VideoItem
@@ -127,6 +128,7 @@ fun DetailScreen(
     onOpenDetail: (MediaItem) -> Unit,
     onOpenWatch: (WatchTarget) -> Unit,
     onOpenPerson: (Int) -> Unit = {},
+    onOpenStudio: (ProductionCompany, Boolean) -> Unit = { _, _ -> },
     sharedTrailerPlayerHolder: TrailerPreviewPlayerHolder? = null,
     isRouteActive: Boolean = true
 ) {
@@ -1183,6 +1185,9 @@ fun DetailScreen(
                 networks = resolvedNetworks,
                 onSelectPerson = { personId ->
                     onOpenPerson(personId)
+                },
+                onSelectStudio = { company, isNetwork ->
+                    onOpenStudio(company, isNetwork)
                 }
             )
         }

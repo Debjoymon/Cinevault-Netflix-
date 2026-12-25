@@ -35,13 +35,26 @@ data class TrailerMetadata(
     val runtimeOrSeasons: String?,
     val genres: List<String>,
     val qualityBadge: String = "HD",
-    val overview: String? = null
+    val overview: String? = null,
+    val tagline: String? = null,
+    val director: String? = null,
+    val starring: List<String> = emptyList()
+)
+
+@Immutable
+data class HeroCredits(
+    val tagline: String? = null,
+    val director: String? = null,
+    val starring: List<String> = emptyList(),
+    val runtimeOrSeasons: String? = null,
+    val certification: String? = null
 )
 
 class TrailerRepository(
     private val tmdbService: TMDBService
 ) {
     private val cache = LruCache<String, TrailerMetadata>(120)
+    private val creditsCache = LruCache<String, HeroCredits>(80)
     private val inFlightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlight = ConcurrentHashMap<String, Deferred<TrailerMetadata>>()
     private var cachedApiKey: String = tmdbService.effectiveKey
@@ -79,6 +92,7 @@ class TrailerRepository(
         val activeKey = tmdbService.effectiveKey
         if (cachedApiKey != activeKey) {
             cache.evictAll()
+            creditsCache.evictAll()
             inFlight.values.forEach { it.cancel() }
             inFlight.clear()
             cachedApiKey = activeKey
@@ -94,6 +108,8 @@ class TrailerRepository(
         if (mediaType == MediaType.MOVIE) {
             tmdbService.cachedMovieDetail(item.id)?.let { bundle ->
                 val detail = bundle.detail
+                val directorName = bundle.crew.firstOrNull { it.job.equals("Director", ignoreCase = true) }?.name
+                val starringNames = bundle.cast.map { it.name }.filter { it.isNotBlank() }.take(3)
                 val meta = TrailerMetadata(
                     cacheKey = cacheKey,
                     source = bundle.trailer?.toTrailerSource(),
@@ -104,7 +120,10 @@ class TrailerRepository(
                     genres = detail.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
                         .ifEmpty { genreNamesFor(item.genreIds).take(3) },
                     qualityBadge = "HD",
-                    overview = detail.overview?.takeIf { it.isNotBlank() } ?: item.overview?.takeIf { it.isNotBlank() }
+                    overview = detail.overview?.takeIf { it.isNotBlank() } ?: item.overview?.takeIf { it.isNotBlank() },
+                    tagline = detail.tagline?.takeIf { it.isNotBlank() },
+                    director = directorName,
+                    starring = starringNames
                 )
                 cache.put(cacheKey, meta)
                 return meta
@@ -120,6 +139,12 @@ class TrailerRepository(
                     seasons == 1 -> "1 Season"
                     else -> null
                 }
+                val creatorName = bundle.crew.firstOrNull {
+                    it.job.equals("Creator", ignoreCase = true) ||
+                        it.job.equals("Executive Producer", ignoreCase = true) ||
+                        it.job.equals("Director", ignoreCase = true)
+                }?.name
+                val starringNames = bundle.cast.map { it.name }.filter { it.isNotBlank() }.take(3)
                 val meta = TrailerMetadata(
                     cacheKey = cacheKey,
                     source = bundle.trailer?.toTrailerSource(),
@@ -130,7 +155,10 @@ class TrailerRepository(
                     genres = detail.genres.orEmpty().map { it.name }.filter { it.isNotBlank() }.take(3)
                         .ifEmpty { genreNamesFor(item.genreIds).take(3) },
                     qualityBadge = "HD",
-                    overview = detail.overview?.takeIf { it.isNotBlank() } ?: item.overview?.takeIf { it.isNotBlank() }
+                    overview = detail.overview?.takeIf { it.isNotBlank() } ?: item.overview?.takeIf { it.isNotBlank() },
+                    tagline = detail.tagline?.takeIf { it.isNotBlank() },
+                    director = creatorName,
+                    starring = starringNames
                 )
                 cache.put(cacheKey, meta)
                 return meta
@@ -207,6 +235,57 @@ class TrailerRepository(
             created
         }
         return active.await()
+    }
+
+    suspend fun resolveHeroCredits(item: MediaItem): HeroCredits {
+        val activeKey = tmdbService.effectiveKey
+        if (cachedApiKey != activeKey) {
+            cache.evictAll()
+            creditsCache.evictAll()
+            inFlight.values.forEach { it.cancel() }
+            inFlight.clear()
+            cachedApiKey = activeKey
+        }
+        val mediaType = item.resolvedMediaType
+        val key = "${if (mediaType == MediaType.TV) "tv" else "movie"}:${item.id}"
+        creditsCache.get(key)?.let { return it }
+        if (!tmdbService.hasKey || mediaType == MediaType.PERSON) return HeroCredits()
+
+        val result = runCatching {
+            if (mediaType == MediaType.TV) {
+                val bundle = tmdbService.fetchTVDetail(item.id)
+                val seasons = bundle.detail.numberOfSeasons ?: 0
+                val episodes = bundle.detail.numberOfEpisodes ?: 0
+                val seasonsText = when {
+                    seasons == 1 && episodes > 0 -> if (episodes == 1) "1 Episode" else "$episodes Episodes"
+                    seasons > 1 -> "$seasons Seasons"
+                    seasons == 1 -> "1 Season"
+                    else -> null
+                }
+                HeroCredits(
+                    tagline = bundle.detail.tagline?.takeIf { it.isNotBlank() },
+                    director = bundle.crew.firstOrNull {
+                        it.job.equals("Creator", ignoreCase = true) ||
+                            it.job.equals("Executive Producer", ignoreCase = true) ||
+                            it.job.equals("Director", ignoreCase = true)
+                    }?.name,
+                    starring = bundle.cast.map { it.name }.filter { it.isNotBlank() }.take(3),
+                    runtimeOrSeasons = seasonsText,
+                    certification = bundle.detail.certification
+                )
+            } else {
+                val bundle = tmdbService.fetchMovieDetail(item.id)
+                HeroCredits(
+                    tagline = bundle.detail.tagline?.takeIf { it.isNotBlank() },
+                    director = bundle.crew.firstOrNull { it.job.equals("Director", ignoreCase = true) }?.name,
+                    starring = bundle.cast.map { it.name }.filter { it.isNotBlank() }.take(3),
+                    runtimeOrSeasons = bundle.detail.formattedRuntime.takeIf { it.isNotBlank() },
+                    certification = bundle.detail.certification
+                )
+            }
+        }.getOrDefault(HeroCredits())
+        creditsCache.put(key, result)
+        return result
     }
 
     private fun VideoItem.toTrailerSource(): TrailerSource? =
