@@ -300,6 +300,7 @@ fun WatchScreen(
     }
     val playableStreams = sourceIndex.filterResult.matched
     val excludedSourceCount = sourceIndex.filterResult.excludedCount
+    val directPlayableCount = playableStreams.size + excludedSourceCount
     val availableResolutions = sourceIndex.availableResolutions
     val availableLanguages = sourceIndex.availableLanguages
     val filteredStreams = remember(playableStreams, selectedResolution, selectedLanguage) {
@@ -970,9 +971,9 @@ fun WatchScreen(
                                 .border(1.dp, CineBorder, RoundedCornerShape(14.dp))
                                 .padding(20.dp)
                         ) {
-                            if (directPlayableRaw.isNotEmpty() && !bypassSourceFilters) {
+                            if (directPlayableCount > 0 && !bypassSourceFilters) {
                                 Text(
-                                    text = "All ${directPlayableRaw.size} source(s) hidden by your Settings filter",
+                                    text = "All $directPlayableCount source(s) hidden by your Settings filter",
                                     color = CineTextPrimary,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.SemiBold

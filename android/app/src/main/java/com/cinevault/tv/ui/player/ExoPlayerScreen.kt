@@ -1618,7 +1618,7 @@ fun ExoPlayerScreen(
 
         // In-player Video Sources Drawer
         if (showSourcePicker && canOpenSourcePicker) {
-            val handleSelectDrawerSource = remember(engine, streamUrl, onSelectSource) {
+            val handleSelectDrawerSource: (ParsedStream) -> Unit = remember(engine, streamUrl, onSelectSource) {
                 { selected: ParsedStream ->
                     showSourcePicker = false
                     val posSeconds = engine.currentPositionMs() / 1000.0
@@ -1628,13 +1628,15 @@ fun ExoPlayerScreen(
                         engine.showControlsTemporarily()
                         runCatching { sourcesFocusRequester.requestFocus() }
                     }
+                    Unit
                 }
             }
-            val handleDismissSourceDrawer = remember(engine) {
+            val handleDismissSourceDrawer: () -> Unit = remember(engine) {
                 {
                     showSourcePicker = false
                     engine.showControlsTemporarily()
                     runCatching { sourcesFocusRequester.requestFocus() }
+                    Unit
                 }
             }
             SourcesDrawerDialog(
