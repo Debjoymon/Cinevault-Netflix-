@@ -64,6 +64,7 @@ fun SettingsScreen(isRouteActive: Boolean = true) {
     val store = app.libraryStore
     val layoutStore = app.layoutModeStore
     val audioStore = app.audioSettingsStore
+    val videoStore = app.videoSettingsStore
     val sourceFilterStore = app.sourceFilterStore
     val subtitleStore = app.subtitleSettingsStore
     val scope = rememberCoroutineScope()
@@ -74,6 +75,7 @@ fun SettingsScreen(isRouteActive: Boolean = true) {
     val hPad = viewport.horizontalPadding
 
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
+    val hdrToSdrMode by videoStore.hdrToSdrMode.collectAsState()
     val audioDecoderMode by audioStore.decoderMode.collectAsState()
     val passthroughEnabled by audioStore.passthroughEnabled.collectAsState()
     val sourceFilterConfig by sourceFilterStore.config.collectAsState()
@@ -183,7 +185,8 @@ fun SettingsScreen(isRouteActive: Boolean = true) {
                     subtitlesOffByDefault -> "Subs Off"
                     else -> if (libassEnabled) "libass ${libassRenderMode.shortLabel}" else "Standard subs"
                 }
-                "${audioDecoderMode.shortLabel} · $subLangPart"
+                val videoPart = if (hdrToSdrMode.isSdrConversionEnabled) "${hdrToSdrMode.shortLabel} · " else ""
+                "$videoPart${audioDecoderMode.shortLabel} · $subLangPart"
             }
             SettingsCategory.SOURCES -> {
                 val ap = if (sourceFilterConfig.autoPlayFirstSource) "Auto-play ON" else "Picker"
@@ -317,7 +320,9 @@ fun SettingsScreen(isRouteActive: Boolean = true) {
         if (activeCategory == SettingsCategory.PLAYBACK) {
             settingsPlaybackSection(
                 audioStore = audioStore,
+                videoStore = videoStore,
                 subtitleStore = subtitleStore,
+                hdrToSdrMode = hdrToSdrMode,
                 audioDecoderMode = audioDecoderMode,
                 passthroughEnabled = passthroughEnabled,
                 libassEnabled = libassEnabled,

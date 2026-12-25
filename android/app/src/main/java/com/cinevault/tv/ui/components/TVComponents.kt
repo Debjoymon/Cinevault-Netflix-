@@ -516,6 +516,209 @@ fun CineSeasonDropdown(
 }
 
 @Composable
+fun CineFilterDropdown(
+    label: String,
+    selectedOption: String,
+    options: List<String>,
+    onSelectOption: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    selectedDisplayText: String = selectedOption,
+    triggerModifier: Modifier = Modifier,
+    triggerFocusRequester: FocusRequester? = null,
+    isActive: Boolean = true,
+    isFiltered: Boolean = false,
+    accentColor: Color = CineAccentRed,
+    optionBadge: ((String) -> String?)? = null
+) {
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    var isTriggerFocused by remember { mutableStateOf(false) }
+    val fallbackTriggerRequester = remember { FocusRequester() }
+    val resolvedTriggerRequester = triggerFocusRequester ?: fallbackTriggerRequester
+    val selectedItemFocusRequester = remember { FocusRequester() }
+    val triggerShape = RoundedCornerShape(8.dp)
+
+    fun closeMenu() {
+        expanded = false
+        scope.launch {
+            withFrameNanos { }
+            runCatching { resolvedTriggerRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(isActive) {
+        if (!isActive && expanded) {
+            expanded = false
+        }
+    }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            repeat(2) {
+                withFrameNanos { }
+                val focused = runCatching {
+                    selectedItemFocusRequester.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (focused) return@LaunchedEffect
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        CineInteractiveSurface(
+            onClick = {
+                if (options.isNotEmpty()) {
+                    expanded = !expanded
+                }
+            },
+            shape = triggerShape,
+            containerColor = if (isFiltered) accentColor.copy(alpha = 0.16f) else CineCard,
+            focusedContainerColor = if (isFiltered) accentColor.copy(alpha = 0.24f) else CineSurface,
+            borderWidth = if (expanded || isFiltered) 1.5.dp else 1.dp,
+            borderColor = when {
+                expanded -> accentColor
+                isFiltered -> accentColor.copy(alpha = 0.72f)
+                else -> CineBorder
+            },
+            glowColor = Color.White,
+            focusedScale = 1.04f,
+            focusedElevation = 0.dp,
+            restingElevation = 0.dp,
+            cornerRadius = 8.dp,
+            pulseGlow = false,
+            onFocusStateChange = { isTriggerFocused = it },
+            modifier = triggerModifier.focusRequester(resolvedTriggerRequester)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "$label:",
+                    color = if (isTriggerFocused || expanded) Color.White.copy(alpha = 0.82f) else CineTextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+                Text(
+                    text = selectedDisplayText,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Close $label menu" else "Select $label",
+                    tint = if (isTriggerFocused || expanded || isFiltered) Color.White else CineTextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { closeMenu() },
+            offset = DpOffset(0.dp, 6.dp),
+            shape = RoundedCornerShape(10.dp),
+            containerColor = CineSurface,
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, CineBorder),
+            modifier = Modifier
+                .widthIn(min = 186.dp)
+                .heightIn(max = 320.dp)
+        ) {
+            val activeFocusOption = if (selectedOption in options) selectedOption else options.firstOrNull()
+            options.forEach { option ->
+                key(option) {
+                    val isSelected = option == selectedOption
+                    var isItemFocused by remember { mutableStateOf(false) }
+                    val itemShape = RoundedCornerShape(6.dp)
+                    val badge = optionBadge?.invoke(option)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .then(
+                                if (option == activeFocusOption) {
+                                    Modifier.focusRequester(selectedItemFocusRequester)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clip(itemShape)
+                            .background(
+                                when {
+                                    isItemFocused -> Color.White.copy(alpha = 0.16f)
+                                    isSelected -> accentColor.copy(alpha = 0.14f)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .then(
+                                if (isItemFocused) Modifier.border(2.dp, Color.White, itemShape)
+                                else Modifier
+                            )
+                            .onFocusChanged { isItemFocused = it.hasFocus }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(color = accentColor.copy(alpha = 0.25f)),
+                                role = Role.Button,
+                                onClick = {
+                                    closeMenu()
+                                    if (!isSelected) onSelectOption(option)
+                                }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = option,
+                            color = when {
+                                isItemFocused -> Color.White
+                                isSelected -> accentColor
+                                else -> CineTextPrimary
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = if (isSelected || isItemFocused) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!badge.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = badge,
+                                    color = if (isItemFocused) Color.White.copy(alpha = 0.88f) else CineTextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = if (isItemFocused) Color.White else accentColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun PosterFallbackBox(
     title: String? = null,
     icon: ImageVector = Icons.Default.Movie,

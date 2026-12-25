@@ -1,6 +1,8 @@
 package com.cinevault.tv.ui.player
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -36,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -100,6 +103,7 @@ import com.cinevault.tv.player.AssMediaBridge
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.ExoBufferConfig
+import com.cinevault.tv.player.HdrToSdrMode
 import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.formatPlaybackSpeed
 import com.cinevault.tv.ui.components.CineTVButton
@@ -153,9 +157,11 @@ fun ExoPlayerScreen(
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
     val audioSettings = remember { CineVaultApplication.instance.audioSettingsStore }
+    val videoSettings = remember { CineVaultApplication.instance.videoSettingsStore }
     val subtitleSettings = remember { CineVaultApplication.instance.subtitleSettingsStore }
     val audioDecoderMode by audioSettings.decoderMode.collectAsState()
     val audioPassthroughEnabled by audioSettings.passthroughEnabled.collectAsState()
+    val hdrToSdrMode by videoSettings.hdrToSdrMode.collectAsState()
     val libassEnabled by subtitleSettings.libassEnabled.collectAsState()
     val libassRenderMode by subtitleSettings.renderMode.collectAsState()
     val preferredSubLanguages by subtitleSettings.preferredLanguages.collectAsState()
@@ -174,6 +180,8 @@ fun ExoPlayerScreen(
     var sessionStreamUrlOverride by remember(streamUrl) { mutableStateOf<String?>(null) }
     var sessionPassthroughOverride by remember(streamUrl) { mutableStateOf<Boolean?>(null) }
     var sessionDecoderOverride by remember(streamUrl) { mutableStateOf<AudioDecoderMode?>(null) }
+    var sessionHdrToSdrOverride by remember(streamUrl) { mutableStateOf<HdrToSdrMode?>(null) }
+    var sessionDisableVideoEffects by remember(streamUrl) { mutableStateOf(false) }
     var sessionDisableLibass by remember(streamUrl) { mutableStateOf(false) }
     var sessionPreferSafeAudio by remember(streamUrl) { mutableStateOf(false) }
     var sessionBypassStreamCache by remember(streamUrl) { mutableStateOf(true) }
@@ -255,6 +263,7 @@ fun ExoPlayerScreen(
 
     val effectiveDecoderMode = sessionDecoderOverride ?: audioDecoderMode
     val effectivePassthrough = sessionPassthroughOverride ?: audioPassthroughEnabled
+    val effectiveHdrToSdrMode = sessionHdrToSdrOverride ?: hdrToSdrMode
     val effectiveLibass = libassEnabled && !sessionDisableLibass
 
     val effectiveBufferConfig = remember(context, stallRetryStage, timeoutRetryCount, runtimeRetryStage) {
@@ -282,6 +291,8 @@ fun ExoPlayerScreen(
             onError = { errMsg -> onCloseWithError(errMsg) },
             audioDecoderMode = effectiveDecoderMode,
             audioPassthroughEnabled = effectivePassthrough,
+            hdrToSdrMode = effectiveHdrToSdrMode,
+            disableVideoEffects = sessionDisableVideoEffects,
             libassEnabled = effectiveLibass,
             libassRenderMode = libassRenderMode,
             initialStartPositionMs = pendingStartPosMs,
@@ -352,6 +363,7 @@ fun ExoPlayerScreen(
                         0 -> {
                             runtimeRetryStage = 1
                             sessionDisableLibass = true
+                            sessionDisableVideoEffects = true
                             sessionBypassStreamCache = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
@@ -363,6 +375,7 @@ fun ExoPlayerScreen(
                         1 -> {
                             runtimeRetryStage = 2
                             sessionDisableLibass = true
+                            sessionDisableVideoEffects = true
                             sessionBypassStreamCache = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
@@ -378,6 +391,16 @@ fun ExoPlayerScreen(
                     }
                 } else {
                     onCloseWithError(errMsg)
+                }
+            },
+            onVideoEffectsFallback = {
+                val current = previousEngineRef[0]
+                if (current != null && !restartInFlight && !sessionDisableVideoEffects) {
+                    sessionDisableVideoEffects = true
+                    requestEngineRestart(
+                        sourceEngine = current,
+                        banner = "Using hardware SDR tone-mapping"
+                    )
                 }
             },
             introStartSeconds = introStartSeconds,
@@ -431,6 +454,22 @@ fun ExoPlayerScreen(
             banner = "Audio: ${newMode.shortLabel} · $ptLabel"
         )
     }
+    fun cycleHdrToSdrMode() {
+        val nextMode = effectiveHdrToSdrMode.next()
+        sessionHdrToSdrOverride = nextMode
+        sessionDisableVideoEffects = false
+        videoSettings.setHdrToSdrMode(nextMode)
+        val banner = if (nextMode.isSdrConversionEnabled) {
+            "Video: ${nextMode.shortLabel} (HDR/DV → SDR)"
+        } else {
+            "Video: Native HDR / Dolby Vision"
+        }
+        requestEngineRestart(
+            sourceEngine = engine,
+            banner = banner
+        )
+    }
+
     var isRootFocused by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -439,11 +478,16 @@ fun ExoPlayerScreen(
     val episodesFocusRequester = remember { FocusRequester() }
     val sourcesFocusRequester = remember { FocusRequester() }
 
-    // Keep screen awake & hide system bars during playback
-    DisposableEffect(Unit) {
+    // Keep screen awake, hide system bars, and lock window to SDR when HDR-to-SDR is active
+    DisposableEffect(effectiveHdrToSdrMode) {
         val activity = context as? Activity
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && effectiveHdrToSdrMode.isSdrConversionEnabled) {
+            runCatching {
+                window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+            }
+        }
         val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
@@ -1328,6 +1372,16 @@ fun ExoPlayerScreen(
                                 isHighlighted = isZoomedFill,
                                 isCompact = isCompact,
                                 onClick = { engine.toggleZoomFill() }
+                            )
+                        }
+
+                        item(key = "action_hdr_sdr") {
+                            NetflixActionButton(
+                                text = effectiveHdrToSdrMode.playerButtonLabel,
+                                icon = Icons.Default.Brightness6,
+                                isHighlighted = effectiveHdrToSdrMode.isSdrConversionEnabled,
+                                isCompact = isCompact,
+                                onClick = { cycleHdrToSdrMode() }
                             )
                         }
 

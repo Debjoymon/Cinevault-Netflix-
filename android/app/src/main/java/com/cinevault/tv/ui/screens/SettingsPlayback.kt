@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioSettingsStore
+import com.cinevault.tv.player.HdrToSdrMode
 import com.cinevault.tv.player.LibassRenderMode
 import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_EDGE_COLOR_PRESETS
@@ -65,6 +67,7 @@ import com.cinevault.tv.player.SubtitleFontOption
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.SubtitleStyleConfig
+import com.cinevault.tv.player.VideoSettingsStore
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -75,7 +78,9 @@ import com.cinevault.tv.ui.theme.CineTextSecondary
 
 internal fun LazyListScope.settingsPlaybackSection(
     audioStore: AudioSettingsStore,
+    videoStore: VideoSettingsStore,
     subtitleStore: SubtitleSettingsStore,
+    hdrToSdrMode: HdrToSdrMode,
     audioDecoderMode: AudioDecoderMode,
     passthroughEnabled: Boolean,
     libassEnabled: Boolean,
@@ -87,6 +92,40 @@ internal fun LazyListScope.settingsPlaybackSection(
     ffmpegAvailable: Boolean,
     libassAvailable: Boolean
 ) {
+        item(key = "playback_video_hdr_header") {
+            SettingsGroupHeader(
+                title = "Video & HDR Conversion",
+                subtitle = "Play HDR10, HDR10+, HLG, and Dolby Vision movies in bright SDR so your TV does not switch into dim HDR mode."
+            )
+        }
+
+        item(key = "playback_hdr_to_sdr") {
+            var showHdrDialog by remember { mutableStateOf(false) }
+            SettingsRow(
+                title = "HDR / Dolby Vision to SDR",
+                description = hdrToSdrMode.description,
+                value = hdrToSdrMode.shortLabel,
+                icon = Icons.Default.Brightness6,
+                onClick = { showHdrDialog = true }
+            )
+            if (showHdrDialog) {
+                SettingsChoiceDialog(
+                    title = "HDR / Dolby Vision to SDR",
+                    description = "Converts HDR10, HDR10+, HLG, and compatible Dolby Vision (Profile 7/8) to SDR with optional brightness lift. You can also cycle modes anytime from the player bar.",
+                    options = HdrToSdrMode.entries.map { mode ->
+                        SettingsChoiceOption(
+                            value = mode,
+                            label = mode.label,
+                            description = mode.description
+                        )
+                    },
+                    selectedValue = hdrToSdrMode,
+                    onSelect = { mode -> videoStore.setHdrToSdrMode(mode) },
+                    onDismiss = { showHdrDialog = false }
+                )
+            }
+        }
+
         item(key = "playback_audio_header") {
             SettingsGroupHeader(title = "Audio Playback")
         }

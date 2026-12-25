@@ -3,6 +3,7 @@ package com.cinevault.tv.player
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -24,16 +25,19 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ExoTimeoutException
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import com.cinevault.tv.CineVaultApplication
@@ -167,6 +171,8 @@ class CineVaultExoEngine(
     private val onError: ((String) -> Unit)?,
     val audioDecoderMode: AudioDecoderMode = AudioDecoderMode.AUTO,
     val audioPassthroughEnabled: Boolean = true,
+    val hdrToSdrMode: HdrToSdrMode = HdrToSdrMode.OFF,
+    val disableVideoEffects: Boolean = false,
     val libassEnabled: Boolean = true,
     val libassRenderMode: LibassRenderMode = LibassRenderMode.defaultForDevice(),
     initialStartPositionMs: Long? = null,
@@ -183,6 +189,7 @@ class CineVaultExoEngine(
     private val onTimeoutError: ((String) -> Unit)? = null,
     private val onPlaybackStalled: (() -> Unit)? = null,
     private val onRecoverableRuntimeError: ((String) -> Unit)? = null,
+    private val onVideoEffectsFallback: ((String) -> Unit)? = null,
     private val introStartSeconds: Double? = null,
     private val introEndSeconds: Double? = null,
     private val recapStartSeconds: Double? = null,
@@ -336,6 +343,43 @@ class CineVaultExoEngine(
 
     init {
         val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildVideoRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                eventHandler: Handler,
+                eventListener: VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long,
+                out: ArrayList<Renderer>
+            ) {
+                if (!hdrToSdrMode.isSdrConversionEnabled) {
+                    super.buildVideoRenderers(
+                        context,
+                        extensionRendererMode,
+                        mediaCodecSelector,
+                        enableDecoderFallback,
+                        eventHandler,
+                        eventListener,
+                        allowedVideoJoiningTimeMs,
+                        out
+                    )
+                    return
+                }
+                val sdrCodecAdapterFactory = HdrToSdrCodecAdapterFactory(codecAdapterFactory)
+                val sdrVideoRenderer = HdrToSdrMediaCodecVideoRenderer(
+                    context = context,
+                    codecAdapterFactory = sdrCodecAdapterFactory,
+                    mediaCodecSelector = mediaCodecSelector,
+                    allowedJoiningTimeMs = allowedVideoJoiningTimeMs,
+                    enableDecoderFallback = enableDecoderFallback,
+                    eventHandler = eventHandler,
+                    eventListener = eventListener,
+                    maxDroppedFramesToNotify = MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
+                )
+                out.add(sdrVideoRenderer)
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -466,6 +510,15 @@ class CineVaultExoEngine(
             .setReleaseTimeoutMs(4_000L)
             .setDetachSurfaceTimeoutMs(5_000L)
             .build()
+
+        if (hdrToSdrMode.isSdrConversionEnabled && !disableVideoEffects) {
+            val sdrEffects = buildSdrVideoEffects(hdrToSdrMode)
+            if (sdrEffects.isNotEmpty()) {
+                runCatching {
+                    exoPlayer.setVideoEffects(sdrEffects)
+                }
+            }
+        }
 
         val assInitialized = if (wiredAssHandler != null) {
             val ok = AssMediaBridge.initHandler(wiredAssHandler, exoPlayer)
@@ -737,6 +790,13 @@ class CineVaultExoEngine(
                 }
 
                 val msg = formatPlaybackErrorMessage(error)
+                val isVideoEffectsError = error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
+                if (isVideoEffectsError && hdrToSdrMode.isSdrConversionEnabled && !disableVideoEffects && onVideoEffectsFallback != null) {
+                    capturePlaybackPosition()
+                    onVideoEffectsFallback.invoke(msg)
+                    return
+                }
                 val isRuntimeCheckError = error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK ||
                     error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
                     exoError?.type == ExoPlaybackException.TYPE_UNEXPECTED

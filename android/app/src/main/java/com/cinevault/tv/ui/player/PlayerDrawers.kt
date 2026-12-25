@@ -1,7 +1,6 @@
 package com.cinevault.tv.ui.player
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.OptIn
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -25,8 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,7 +60,8 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ParsedStream
-import com.cinevault.tv.ui.components.CineChip
+import com.cinevault.tv.player.SourceFilterEngine
+import com.cinevault.tv.ui.components.CineFilterDropdown
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
@@ -398,6 +396,43 @@ internal fun EpisodeDrawerRowItem(
     }
 }
 
+private enum class SourceDrawerSort(val label: String, val shortLabel: String) {
+    DEFAULT("Default Order", "Default"),
+    QUALITY_HIGH_TO_LOW("Quality: High → Low", "High → Low"),
+    QUALITY_LOW_TO_HIGH("Quality: Low → High", "Low → High"),
+    SIZE_LARGEST("Size: Largest First", "Largest"),
+    SIZE_SMALLEST("Size: Smallest First", "Smallest");
+
+    companion object {
+        fun fromLabel(label: String): SourceDrawerSort =
+            entries.firstOrNull { it.label == label } ?: DEFAULT
+    }
+}
+
+private val SOURCE_AUDIO_PRIORITY_ORDER = listOf(
+    "Hindi",
+    "Multi",
+    "Dual Audio",
+    "English",
+    "Tamil",
+    "Telugu",
+    "Malayalam",
+    "Kannada",
+    "Bengali",
+    "Punjabi",
+    "Marathi",
+    "Japanese",
+    "Korean",
+    "Spanish",
+    "French",
+    "German",
+    "Italian",
+    "Portuguese",
+    "Russian",
+    "Arabic",
+    "Chinese"
+)
+
 @kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourcesDrawerDialog(
@@ -411,22 +446,122 @@ internal fun SourcesDrawerDialog(
     val listState = rememberLazyListState()
     val doneFocus = remember { FocusRequester() }
     val activeFocus = remember { FocusRequester() }
+    var hasAppliedInitialFocus by remember { mutableStateOf(false) }
+
     var selectedRes by remember { mutableStateOf("All") }
+    var selectedAudio by remember { mutableStateOf("All") }
+    var selectedSort by remember { mutableStateOf(SourceDrawerSort.DEFAULT) }
+
+    val streamAudioMap = remember(sources) {
+        sources.associate { stream -> stream.id to SourceFilterEngine.extractAudioLanguages(stream) }
+    }
 
     val availableResolutions = remember(sources) {
         val present = sources.mapNotNull { it.resolution }.toSet()
         listOf("4K", "1080p", "720p", "480p").filter { it in present }
     }
-    val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
-    val filteredSources = remember(sources, selectedRes) {
-        if (selectedRes == "All") sources else sources.filter { it.resolution == selectedRes }
+    val resOptions = remember(availableResolutions) {
+        listOf("All") + if (availableResolutions.isNotEmpty()) availableResolutions else listOf("4K", "1080p", "720p", "480p")
     }
+
+    val availableLanguages = remember(sources, streamAudioMap) {
+        val detected = linkedSetOf<String>()
+        sources.forEach { stream ->
+            streamAudioMap[stream.id].orEmpty().forEach { detected.add(it) }
+        }
+        val prioritized = SOURCE_AUDIO_PRIORITY_ORDER.filter { it in detected }
+        val extras = detected.filter { it !in SOURCE_AUDIO_PRIORITY_ORDER }.sorted()
+        prioritized + extras
+    }
+    val audioOptions = remember(availableLanguages) {
+        listOf("All") + if (availableLanguages.isNotEmpty()) availableLanguages else listOf("Hindi", "Multi", "Dual Audio", "English")
+    }
+    val sortOptions = remember { SourceDrawerSort.entries.map { it.label } }
+
+    val resCountMap = remember(sources, streamAudioMap, selectedAudio) {
+        val base = if (selectedAudio == "All") {
+            sources
+        } else {
+            sources.filter { stream ->
+                streamAudioMap[stream.id].orEmpty().any { it.equals(selectedAudio, ignoreCase = true) }
+            }
+        }
+        buildMap {
+            put("All", base.size)
+            listOf("4K", "1080p", "720p", "480p").forEach { res ->
+                put(res, base.count { it.resolution == res })
+            }
+        }
+    }
+
+    val audioCountMap = remember(sources, streamAudioMap, selectedRes, audioOptions) {
+        val base = if (selectedRes == "All") {
+            sources
+        } else {
+            sources.filter { it.resolution == selectedRes }
+        }
+        buildMap {
+            put("All", base.size)
+            audioOptions.forEach { lang ->
+                if (lang != "All") {
+                    put(
+                        lang,
+                        base.count { stream ->
+                            streamAudioMap[stream.id].orEmpty().any { it.equals(lang, ignoreCase = true) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    val filteredSources = remember(sources, streamAudioMap, selectedRes, selectedAudio, selectedSort) {
+        val matched = sources.filter { stream ->
+            val resMatch = selectedRes == "All" || stream.resolution == selectedRes
+            val audioMatch = selectedAudio == "All" ||
+                streamAudioMap[stream.id].orEmpty().any { it.equals(selectedAudio, ignoreCase = true) }
+            resMatch && audioMatch
+        }
+        when (selectedSort) {
+            SourceDrawerSort.DEFAULT -> matched
+            SourceDrawerSort.QUALITY_HIGH_TO_LOW -> matched.sortedWith(
+                compareBy<ParsedStream> { SourceFilterEngine.resolutionRank(it) }
+                    .thenByDescending { SourceFilterEngine.parseSizeBytes(it) }
+            )
+            SourceDrawerSort.QUALITY_LOW_TO_HIGH -> matched.sortedWith(
+                compareBy<ParsedStream> {
+                    when (it.resolution) {
+                        "480p" -> 0
+                        "720p" -> 1
+                        "1080p" -> 2
+                        "4K" -> 3
+                        else -> 4
+                    }
+                }.thenBy {
+                    val bytes = SourceFilterEngine.parseSizeBytes(it)
+                    if (bytes > 0L) bytes else Long.MAX_VALUE
+                }
+            )
+            SourceDrawerSort.SIZE_LARGEST -> matched.sortedWith(
+                compareByDescending<ParsedStream> { SourceFilterEngine.parseSizeBytes(it) }
+                    .thenBy { SourceFilterEngine.resolutionRank(it) }
+            )
+            SourceDrawerSort.SIZE_SMALLEST -> matched.sortedWith(
+                compareBy<ParsedStream> { if (SourceFilterEngine.parseSizeBytes(it) > 0L) 0 else 1 }
+                    .thenBy { SourceFilterEngine.parseSizeBytes(it) }
+                    .thenBy { SourceFilterEngine.resolutionRank(it) }
+            )
+        }
+    }
+
     val activeIndex = remember(filteredSources, activeSourceUrl) {
         filteredSources.indexOfFirst { it.url == activeSourceUrl }
     }
+    val hasActiveFilter = selectedRes != "All" || selectedAudio != "All" || selectedSort != SourceDrawerSort.DEFAULT
 
-    LaunchedEffect(selectedRes, filteredSources.size, isLoading) {
-        if (isLoading) return@LaunchedEffect
+    LaunchedEffect(isLoading, sources.size) {
+        if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
+        hasAppliedInitialFocus = true
         if (activeIndex >= 0) {
             listState.scrollToItem(activeIndex)
             withFrameNanos { }
@@ -442,6 +577,13 @@ internal fun SourcesDrawerDialog(
         }
     }
 
+    LaunchedEffect(selectedRes, selectedAudio, selectedSort) {
+        if (!hasAppliedInitialFocus) return@LaunchedEffect
+        if (filteredSources.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
+
     BackHandler {
         onDismiss()
     }
@@ -454,7 +596,7 @@ internal fun SourcesDrawerDialog(
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
         val isCompact = maxWidth < 800.dp || maxHeight <= 500.dp
-        val drawerWidth = (maxWidth * 0.44f).coerceIn(280.dp, 480.dp)
+        val drawerWidth = (maxWidth * 0.48f).coerceIn(300.dp, 520.dp)
         val drawerPad = if (isCompact) 18.dp else 24.dp
         Column(
             modifier = Modifier
@@ -490,8 +632,15 @@ internal fun SourcesDrawerDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val countSummary = when {
+                            isLoading && sources.isEmpty() -> "Finding streams…"
+                            selectedRes != "All" || selectedAudio != "All" ->
+                                "$title · ${filteredSources.size} of ${sources.size} stream${if (sources.size == 1) "" else "s"}"
+                            else ->
+                                "$title · ${sources.size} stream${if (sources.size == 1) "" else "s"}"
+                        }
                         Text(
-                            text = if (isLoading && sources.isEmpty()) "Finding streams…" else "$title · ${sources.size} stream${if (sources.size == 1) "" else "s"}",
+                            text = countSummary,
                             color = CineTextSecondary,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -508,16 +657,37 @@ internal fun SourcesDrawerDialog(
                 )
             }
 
-            if (availableResolutions.size > 1) {
+            if (sources.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(14.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(resOptions, key = { it }, contentType = { "source_res_chip" }) { res ->
-                        CineChip(
-                            text = res,
-                            isSelected = selectedRes == res,
-                            onClick = { selectedRes = res }
-                        )
-                    }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CineFilterDropdown(
+                        label = "Audio",
+                        selectedOption = selectedAudio,
+                        options = audioOptions,
+                        onSelectOption = { selectedAudio = it },
+                        isFiltered = selectedAudio != "All",
+                        optionBadge = { option -> audioCountMap[option]?.toString() }
+                    )
+                    CineFilterDropdown(
+                        label = "Quality",
+                        selectedOption = selectedRes,
+                        options = resOptions,
+                        onSelectOption = { selectedRes = it },
+                        isFiltered = selectedRes != "All",
+                        optionBadge = { option -> resCountMap[option]?.toString() }
+                    )
+                    CineFilterDropdown(
+                        label = "Sort",
+                        selectedOption = selectedSort.label,
+                        selectedDisplayText = selectedSort.shortLabel,
+                        options = sortOptions,
+                        onSelectOption = { selectedSort = SourceDrawerSort.fromLabel(it) },
+                        isFiltered = selectedSort != SourceDrawerSort.DEFAULT
+                    )
                 }
             }
 
@@ -539,17 +709,33 @@ internal fun SourcesDrawerDialog(
                     }
                 }
                 filteredSources.isEmpty() -> {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
                         Text(
-                            text = "No direct video sources available.",
+                            text = if (sources.isNotEmpty() && hasActiveFilter) {
+                                "No streams match the selected Audio or Quality filter."
+                            } else {
+                                "No direct video sources available."
+                            },
                             color = CineTextSecondary,
                             fontSize = 14.sp
                         )
+                        if (sources.isNotEmpty() && hasActiveFilter) {
+                            CineTVButton(
+                                text = "Reset Filters",
+                                isPrimary = true,
+                                onClick = {
+                                    selectedRes = "All"
+                                    selectedAudio = "All"
+                                    selectedSort = SourceDrawerSort.DEFAULT
+                                }
+                            )
+                        }
                     }
                 }
                 else -> {
@@ -568,6 +754,7 @@ internal fun SourcesDrawerDialog(
                             val isActive = stream.url == activeSourceUrl
                             SourceDrawerRowItem(
                                 stream = stream,
+                                audioLanguages = streamAudioMap[stream.id].orEmpty(),
                                 isPlayingNow = isActive,
                                 onClick = { onSelectSource(stream) },
                                 modifier = if (idx == activeIndex) Modifier.focusRequester(activeFocus) else Modifier
@@ -584,6 +771,7 @@ internal fun SourcesDrawerDialog(
 @Composable
 internal fun SourceDrawerRowItem(
     stream: ParsedStream,
+    audioLanguages: List<String>,
     isPlayingNow: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -668,6 +856,19 @@ internal fun SourceDrawerRowItem(
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
+                audioLanguages.take(3).forEach { lang ->
+                    Text(
+                        text = lang,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
                 stream.sizeLabel?.let { size ->
                     Text(
                         text = size,
@@ -691,7 +892,9 @@ internal fun SourceDrawerRowItem(
                 if (stream.subtitle.isNotBlank() && stream.subtitle != stream.title && stream.subtitle != stream.addonName) {
                     add(stream.subtitle)
                 }
-                if (stream.audioTags.isNotEmpty()) add(stream.audioTags.joinToString(" · "))
+                if (audioLanguages.size > 3) {
+                    add(audioLanguages.drop(3).joinToString(" · "))
+                }
             }
             if (metaParts.isNotEmpty()) {
                 Text(
@@ -705,5 +908,3 @@ internal fun SourceDrawerRowItem(
         }
     }
 }
-
-

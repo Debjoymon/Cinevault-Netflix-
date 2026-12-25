@@ -14,6 +14,7 @@ import com.cinevault.tv.player.AudioSettingsStore
 import com.cinevault.tv.player.OfflineDownloadManager
 import com.cinevault.tv.player.SourceFilterStore
 import com.cinevault.tv.player.SubtitleSettingsStore
+import com.cinevault.tv.player.VideoSettingsStore
 import com.cinevault.tv.ui.theme.LayoutModeStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val downloadManager: OfflineDownloadManager by lazy { OfflineDownloadManager(this) { baseOkHttpClient } }
     val layoutModeStore: LayoutModeStore by lazy { LayoutModeStore(this) }
     val audioSettingsStore: AudioSettingsStore by lazy { AudioSettingsStore(this) }
+    val videoSettingsStore: VideoSettingsStore by lazy { VideoSettingsStore(this) }
     val sourceFilterStore: SourceFilterStore by lazy { SourceFilterStore(this) }
     val subtitleSettingsStore: SubtitleSettingsStore by lazy { SubtitleSettingsStore(this) }
 

@@ -204,16 +204,47 @@ object SourceFilterEngine {
     private val SIZE_PARSE_REGEX = Regex("(\\d+(?:[.,]\\d+)?)\\s*(TiB|TB|GiB|GB|MiB|MB|KiB|KB)\\b", RegexOption.IGNORE_CASE)
 
     private val LANG_REGEX_MAP: Map<String, Regex> = mapOf(
-        "English" to Regex("(?<![a-z0-9])(?:english|eng)(?![a-z0-9])"),
         "Hindi" to Regex("(?<![a-z0-9])(?:hindi|hin)(?![a-z0-9])"),
+        "Multi" to Regex("(?<![a-z0-9])(?:multi[ ._-]*audio|multilingual|multi)(?![a-z0-9])"),
         "Dual Audio" to Regex("(?<![a-z0-9])(?:dual[ ._-]*audio|dual)(?![a-z0-9])"),
-        "Multi" to Regex("(?<![a-z0-9])(?:multi[ ._-]*audio|multi)(?![a-z0-9])"),
-        "Japanese" to Regex("(?<![a-z0-9])(?:japanese|jpn|jap)(?![a-z0-9])"),
-        "Korean" to Regex("(?<![a-z0-9])(?:korean|kor)(?![a-z0-9])"),
+        "English" to Regex("(?<![a-z0-9])(?:english|eng)(?![a-z0-9])"),
         "Tamil" to Regex("(?<![a-z0-9])(?:tamil|tam)(?![a-z0-9])"),
         "Telugu" to Regex("(?<![a-z0-9])(?:telugu|tel)(?![a-z0-9])"),
+        "Malayalam" to Regex("(?<![a-z0-9])(?:malayalam|mal)(?![a-z0-9])"),
+        "Kannada" to Regex("(?<![a-z0-9])(?:kannada|kan)(?![a-z0-9])"),
+        "Bengali" to Regex("(?<![a-z0-9])(?:bengali|ben)(?![a-z0-9])"),
+        "Punjabi" to Regex("(?<![a-z0-9])(?:punjabi|pun)(?![a-z0-9])"),
+        "Marathi" to Regex("(?<![a-z0-9])marathi(?![a-z0-9])"),
+        "Japanese" to Regex("(?<![a-z0-9])(?:japanese|jpn|jap)(?![a-z0-9])"),
+        "Korean" to Regex("(?<![a-z0-9])(?:korean|kor)(?![a-z0-9])"),
         "Spanish" to Regex("(?<![a-z0-9])(?:spanish|spa|esp|latino|castellano)(?![a-z0-9])"),
-        "French" to Regex("(?<![a-z0-9])(?:french|fra|fre|vff|vfq)(?![a-z0-9])")
+        "French" to Regex("(?<![a-z0-9])(?:french|fra|fre|vff|vfq)(?![a-z0-9])"),
+        "German" to Regex("(?<![a-z0-9])(?:german|ger|deu)(?![a-z0-9])"),
+        "Italian" to Regex("(?<![a-z0-9])(?:italian|ita)(?![a-z0-9])"),
+        "Portuguese" to Regex("(?<![a-z0-9])(?:portuguese|por)(?![a-z0-9])"),
+        "Russian" to Regex("(?<![a-z0-9])(?:russian|rus)(?![a-z0-9])"),
+        "Arabic" to Regex("(?<![a-z0-9])arabic(?![a-z0-9])"),
+        "Chinese" to Regex("(?<![a-z0-9])chinese(?![a-z0-9])")
+    )
+
+    private val FLAG_LANG_MAP: List<Pair<String, String>> = listOf(
+        "🇬🇧" to "English",
+        "🇺🇸" to "English",
+        "🇯🇵" to "Japanese",
+        "🇰🇷" to "Korean",
+        "🇪🇸" to "Spanish",
+        "🇲🇽" to "Spanish",
+        "🇫🇷" to "French",
+        "🇩🇪" to "German",
+        "🇮🇹" to "Italian",
+        "🇵🇹" to "Portuguese",
+        "🇧🇷" to "Portuguese",
+        "🇷🇺" to "Russian",
+        "🇨🇳" to "Chinese"
+    )
+
+    private val NON_HINDI_INDIAN_LANGS = setOf(
+        "Tamil", "Telugu", "Malayalam", "Kannada", "Bengali", "Punjabi", "Marathi"
     )
 
     private fun extractMetaText(stream: ParsedStream): String {
@@ -223,6 +254,30 @@ object SourceFilterEngine {
             ?.substringAfterLast('/')
             .orEmpty()
         return "${stream.title} ${stream.subtitle} $urlTail".lowercase(Locale.US)
+    }
+
+    fun extractAudioLanguages(stream: ParsedStream): List<String> {
+        val result = LinkedHashSet<String>()
+        stream.audioTags.forEach { tag ->
+            val trimmed = tag.trim()
+            if (trimmed.isNotEmpty()) result.add(trimmed)
+        }
+        val rawText = "${stream.title} ${stream.subtitle}"
+        val metaText = extractMetaText(stream)
+        for ((lang, regex) in LANG_REGEX_MAP) {
+            if (lang !in result && regex.containsMatchIn(metaText)) {
+                result.add(lang)
+            }
+        }
+        for ((flag, lang) in FLAG_LANG_MAP) {
+            if (lang !in result && rawText.contains(flag)) {
+                result.add(lang)
+            }
+        }
+        if (rawText.contains("🇮🇳") && "Hindi" !in result && result.none { it in NON_HINDI_INDIAN_LANGS }) {
+            result.add("Hindi")
+        }
+        return result.toList()
     }
 
     fun matchesTag(stream: ParsedStream, tag: SourceExcludeTag, metaText: String = extractMetaText(stream)): Boolean =
@@ -265,7 +320,7 @@ object SourceFilterEngine {
         return (num * multiplier).toLong().coerceAtLeast(0L)
     }
 
-    private fun resolutionRank(stream: ParsedStream): Int = when (stream.resolution) {
+    fun resolutionRank(stream: ParsedStream): Int = when (stream.resolution) {
         "4K" -> 0
         "1080p" -> 1
         "720p" -> 2
@@ -275,8 +330,9 @@ object SourceFilterEngine {
 
     private fun languageRank(stream: ParsedStream, preferredLanguages: List<String>, metaText: String): Int {
         if (preferredLanguages.isEmpty()) return 0
+        val detected = extractAudioLanguages(stream)
         for ((index, lang) in preferredLanguages.withIndex()) {
-            if (stream.audioTags.any { it.equals(lang, ignoreCase = true) }) {
+            if (detected.any { it.equals(lang, ignoreCase = true) }) {
                 return index
             }
             val regex = LANG_REGEX_MAP[lang]

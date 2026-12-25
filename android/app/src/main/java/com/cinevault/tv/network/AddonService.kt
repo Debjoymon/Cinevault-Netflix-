@@ -256,24 +256,80 @@ object AddonService {
     }
 
     private val LANG_PAIRS = listOf(
-        "english" to "English",
+        "dual audio" to "Dual Audio",
+        "dual-audio" to "Dual Audio",
+        "dual.audio" to "Dual Audio",
+        "dual_audio" to "Dual Audio",
+        "multi audio" to "Multi",
+        "multi-audio" to "Multi",
+        "multi.audio" to "Multi",
+        "multi_audio" to "Multi",
+        "multilingual" to "Multi",
+        "multi" to "Multi",
         "hindi" to "Hindi",
-        "japanese" to "Japanese",
+        "english" to "English",
         "tamil" to "Tamil",
         "telugu" to "Telugu",
-        "spanish" to "Spanish",
-        "french" to "French",
+        "malayalam" to "Malayalam",
+        "kannada" to "Kannada",
+        "bengali" to "Bengali",
+        "punjabi" to "Punjabi",
+        "marathi" to "Marathi",
+        "japanese" to "Japanese",
         "korean" to "Korean",
-        "dual audio" to "Dual Audio",
-        "multi" to "Multi"
+        "spanish" to "Spanish",
+        "latino" to "Spanish",
+        "castellano" to "Spanish",
+        "french" to "French",
+        "german" to "German",
+        "italian" to "Italian",
+        "portuguese" to "Portuguese",
+        "russian" to "Russian",
+        "arabic" to "Arabic",
+        "chinese" to "Chinese"
     )
 
     private val SHORT_LANG_REGEXES = listOf(
+        Regex("(?<![a-z0-9])dual(?![a-z0-9])") to "Dual Audio",
+        Regex("(?<![a-z0-9])hin(?![a-z0-9])") to "Hindi",
         Regex("(?<![a-z0-9])eng(?![a-z0-9])") to "English",
-        Regex("(?<![a-z0-9])hin(?![a-z0-9])") to "Hindi"
+        Regex("(?<![a-z0-9])tam(?![a-z0-9])") to "Tamil",
+        Regex("(?<![a-z0-9])tel(?![a-z0-9])") to "Telugu",
+        Regex("(?<![a-z0-9])mal(?![a-z0-9])") to "Malayalam",
+        Regex("(?<![a-z0-9])kan(?![a-z0-9])") to "Kannada",
+        Regex("(?<![a-z0-9])ben(?![a-z0-9])") to "Bengali",
+        Regex("(?<![a-z0-9])pun(?![a-z0-9])") to "Punjabi",
+        Regex("(?<![a-z0-9])(?:jpn|jap)(?![a-z0-9])") to "Japanese",
+        Regex("(?<![a-z0-9])kor(?![a-z0-9])") to "Korean",
+        Regex("(?<![a-z0-9])(?:spa|esp)(?![a-z0-9])") to "Spanish",
+        Regex("(?<![a-z0-9])(?:fre|fra|vff|vfq)(?![a-z0-9])") to "French",
+        Regex("(?<![a-z0-9])(?:ger|deu)(?![a-z0-9])") to "German",
+        Regex("(?<![a-z0-9])ita(?![a-z0-9])") to "Italian",
+        Regex("(?<![a-z0-9])por(?![a-z0-9])") to "Portuguese",
+        Regex("(?<![a-z0-9])rus(?![a-z0-9])") to "Russian"
     )
 
-    private val SIZE_REGEX = Regex("\\b\\d+(?:\\.\\d+)?\\s*(?:GiB|GB|MiB|MB)\\b", RegexOption.IGNORE_CASE)
+    private val FLAG_LANG_PAIRS = listOf(
+        "🇬🇧" to "English",
+        "🇺🇸" to "English",
+        "🇯🇵" to "Japanese",
+        "🇰🇷" to "Korean",
+        "🇪🇸" to "Spanish",
+        "🇲🇽" to "Spanish",
+        "🇫🇷" to "French",
+        "🇩🇪" to "German",
+        "🇮🇹" to "Italian",
+        "🇵🇹" to "Portuguese",
+        "🇧🇷" to "Portuguese",
+        "🇷🇺" to "Russian",
+        "🇨🇳" to "Chinese"
+    )
+
+    private val NON_HINDI_INDIAN_LANGS = setOf(
+        "Tamil", "Telugu", "Malayalam", "Kannada", "Bengali", "Punjabi", "Marathi"
+    )
+
+    private val SIZE_REGEX = Regex("\\b\\d+(?:\\.\\d+)?\\s*(?:TiB|TB|GiB|GB|MiB|MB)\\b", RegexOption.IGNORE_CASE)
 
     private val json by lazy {
         Json {
@@ -616,6 +672,14 @@ object AddonService {
             if (!audioTags.contains(label) && regex.containsMatchIn(lower)) {
                 audioTags.add(label)
             }
+        }
+        for ((flag, label) in FLAG_LANG_PAIRS) {
+            if (!audioTags.contains(label) && combined.contains(flag)) {
+                audioTags.add(label)
+            }
+        }
+        if (combined.contains("🇮🇳") && !audioTags.contains("Hindi") && audioTags.none { it in NON_HINDI_INDIAN_LANGS }) {
+            audioTags.add("Hindi")
         }
 
         val sizeLabel = SIZE_REGEX.find(combined)?.value
