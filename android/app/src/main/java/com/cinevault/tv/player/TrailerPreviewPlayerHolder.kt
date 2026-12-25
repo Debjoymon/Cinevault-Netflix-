@@ -7,6 +7,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -126,9 +127,11 @@ class TrailerPreviewPlayerHolder(
             setShutterBackgroundColor(AndroidColor.TRANSPARENT)
             setKeepContentOnPlayerReset(false)
             this.player = player
+            disableFocusRecursively(this)
         }.also { exoPlayerView = it }
         (view.parent as? ViewGroup)?.removeView(view)
         view.player = player
+        disableFocusRecursively(view)
         return view
     }
 
@@ -136,15 +139,46 @@ class TrailerPreviewPlayerHolder(
         val existing = youTubePlayerView
         if (existing != null) {
             (existing.parent as? ViewGroup)?.removeView(existing)
+            disableFocusRecursively(existing)
             return existing
         }
         val created = YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
             setBackgroundColor(AndroidColor.TRANSPARENT)
+            disableFocusRecursively(this)
         }
         youTubePlayerView = created
         initializeYouTubeView(created, context)
         return created
+    }
+
+    /**
+     * Prevents embedded ExoPlayer / YouTube WebView descendants from ever taking Android TV
+     * focus or consuming KEYCODE_BACK, including child WebViews attached asynchronously.
+     */
+    private fun disableFocusRecursively(view: View) {
+        view.isFocusable = false
+        view.isFocusableInTouchMode = false
+        view.isClickable = false
+        view.isLongClickable = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.setOnKeyListener { _, _, _ -> false }
+        if (view.hasFocus()) {
+            view.clearFocus()
+        }
+        if (view is ViewGroup) {
+            view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            for (i in 0 until view.childCount) {
+                disableFocusRecursively(view.getChildAt(i))
+            }
+            view.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent: View?, child: View?) {
+                    if (child != null) disableFocusRecursively(child)
+                }
+
+                override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+            })
+        }
     }
 
     private fun initializeYouTubeView(view: YouTubePlayerView, context: Context) {

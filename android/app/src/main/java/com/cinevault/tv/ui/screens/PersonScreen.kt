@@ -202,13 +202,17 @@ fun PersonScreen(
             .fillMaxSize()
             .background(CineObsidian)
     ) {
-        val hPad = (maxWidth * 0.042f).coerceIn(32.dp, 56.dp)
-        val vPad = (maxHeight * 0.06f).coerceIn(28.dp, 48.dp)
-        val leftRailWidth = (maxWidth * 0.27f).coerceIn(230.dp, 320.dp)
-        val paneGap = (maxWidth * 0.045f).coerceIn(28.dp, 52.dp)
-        val columns = 4
-        val rightPaneWidth = (maxWidth - hPad * 2 - leftRailWidth - paneGap).coerceAtLeast(420.dp)
-        val cardWidth = ((rightPaneWidth - 14.dp * (columns - 1)) / columns).coerceIn(112.dp, 180.dp)
+        val hPad = (maxWidth * 0.045f).coerceIn(24.dp, 60.dp)
+        val vPad = (maxHeight * 0.05f).coerceIn(18.dp, 44.dp)
+        val leftRailWidth = (maxWidth * 0.27f).coerceIn(200.dp, 340.dp)
+        val paneGap = (maxWidth * 0.042f).coerceIn(20.dp, 52.dp)
+        val columns = when {
+            maxWidth < 760.dp -> 3
+            maxWidth >= 1240.dp -> 5
+            else -> 4
+        }
+        val rightPaneWidth = (maxWidth - hPad * 2 - leftRailWidth - paneGap).coerceAtLeast(320.dp)
+        val cardWidth = ((rightPaneWidth - 14.dp * (columns - 1)) / columns).coerceIn(104.dp, 190.dp)
 
         when {
             isLoading -> {

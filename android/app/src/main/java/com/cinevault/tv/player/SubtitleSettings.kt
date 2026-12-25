@@ -320,7 +320,7 @@ data class SubtitleStyleConfig(
         } else {
             backgroundPreset.toAndroidColor(backgroundOpacityPercent)
         }
-        val edgeColor = edgePreset.toAndroidColor(textOpacityPercent.coerceAtLeast(60))
+        val edgeColor = edgePreset.toAndroidColor(textOpacityPercent.coerceAtLeast(85))
         return CaptionStyleCompat(
             fgColor,
             bgColor,
@@ -336,7 +336,7 @@ data class SubtitleStyleConfig(
         const val MAX_FONT_SIZE_PERCENT = 200
         const val DEFAULT_FONT_SIZE_PERCENT = 100
         const val DEFAULT_TEXT_OPACITY_PERCENT = 100
-        const val DEFAULT_BG_OPACITY_PERCENT = 55
+        const val DEFAULT_BG_OPACITY_PERCENT = 65
         const val MIN_VERTICAL_POSITION_PERCENT = 0
         const val MAX_VERTICAL_POSITION_PERCENT = 80
         const val DEFAULT_VERTICAL_POSITION_PERCENT = 6

@@ -53,6 +53,7 @@ import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -69,7 +70,8 @@ fun SettingsScreen() {
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
 
-    val hPad = 48.dp
+    val viewport = LocalTVViewport.current
+    val hPad = viewport.horizontalPadding
 
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
     val audioDecoderMode by audioStore.decoderMode.collectAsState()
@@ -214,10 +216,11 @@ fun SettingsScreen() {
             .fillMaxSize()
             .background(CineObsidian)
     ) {
-        val sidebarWidth = (maxWidth * 0.27f).coerceIn(220.dp, 320.dp)
-        val sidePad = (maxWidth * 0.038f).coerceIn(32.dp, hPad)
-        val paneGap = (maxWidth * 0.025f).coerceIn(20.dp, 32.dp)
-        val qrSize = (maxWidth * 0.16f).coerceIn(136.dp, 200.dp)
+        val sidebarWidth = (maxWidth * 0.27f).coerceIn(200.dp, 340.dp)
+        val sidePad = (maxWidth * 0.042f).coerceIn(24.dp, hPad)
+        val paneGap = (maxWidth * 0.025f).coerceIn(16.dp, 36.dp)
+        val qrSize = (maxWidth * 0.16f).coerceIn(124.dp, 210.dp)
+        val vPad = viewport.verticalPadding
         Row(modifier = Modifier.fillMaxSize()) {
             // TV Left Category Sidebar
             Column(
@@ -227,7 +230,7 @@ fun SettingsScreen() {
                     .fillMaxHeight()
                     .background(Color(0xFF0A0A0A))
                     .focusGroup()
-                    .padding(start = sidePad, end = 16.dp, top = 22.dp, bottom = 27.dp)
+                    .padding(start = sidePad, end = 16.dp, top = 20.dp, bottom = vPad)
             ) {
                 Text(
                     text = "Settings",

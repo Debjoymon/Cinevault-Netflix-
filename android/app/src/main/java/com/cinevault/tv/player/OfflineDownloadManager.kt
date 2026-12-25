@@ -99,23 +99,24 @@ class OfflineDownloadManager(
                     maxRequestsPerHost = 16
                 }
             )
-            .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
             .protocols(listOf(Protocol.HTTP_1_1))
             .cache(null)
             .retryOnConnectionFailure(true)
             .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
 
     private val streamHttpClient: OkHttpClient by lazy {
-        buildMediaHttpClient(connectTimeoutSec = 15, readTimeoutSec = 30)
+        buildMediaHttpClient(connectTimeoutSec = 20, readTimeoutSec = 45)
     }
 
     private val downloadHttpClient: OkHttpClient by lazy {
-        buildMediaHttpClient(connectTimeoutSec = 20, readTimeoutSec = 30)
+        buildMediaHttpClient(connectTimeoutSec = 25, readTimeoutSec = 45)
     }
 
     private val streamUpstreamDataSourceFactory: DataSource.Factory by lazy {
@@ -246,7 +247,7 @@ class OfflineDownloadManager(
     }
 
     fun buildPlaybackDataSourceFactory(
-        bypassStreamingCache: Boolean = false,
+        bypassStreamingCache: Boolean = true,
         requestHeaders: Map<String, String> = emptyMap()
     ): DataSource.Factory {
         val baseUpstreamFactory = buildUpstreamDataSourceFactory(requestHeaders)

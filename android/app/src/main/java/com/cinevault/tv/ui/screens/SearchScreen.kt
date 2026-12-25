@@ -76,6 +76,7 @@ import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.delay
 
 private val searchGenreShortcuts = listOf(
@@ -191,13 +192,15 @@ fun SearchScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-    val leftRailWidth = (maxWidth * 0.21f).coerceIn(176.dp, 260.dp)
-    val paneGap = (maxWidth * 0.032f).coerceIn(20.dp, 40.dp)
+    val viewport = LocalTVViewport.current
+    val hPad = viewport.horizontalPadding
+    val leftRailWidth = (maxWidth * 0.22f).coerceIn(164.dp, 280.dp)
+    val paneGap = (maxWidth * 0.030f).coerceIn(16.dp, 40.dp)
     Row(
         horizontalArrangement = Arrangement.spacedBy(paneGap),
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 48.dp, end = 48.dp, top = 12.dp, bottom = 0.dp)
+            .padding(start = hPad, end = hPad, top = 12.dp, bottom = 0.dp)
             .onPreviewKeyEvent { event ->
                 // Allow hardware keyboard typing seamlessly even without a visible text box.
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -238,7 +241,7 @@ fun SearchScreen(
                 .width(leftRailWidth)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 27.dp)
+                .padding(bottom = viewport.verticalPadding)
         ) {
             // Connected keypad grid (black 1.5dp dividers between flush charcoal cells)
             Column(
@@ -475,10 +478,10 @@ fun SearchScreen(
                 }
                 else -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        columns = GridCells.Fixed(viewport.searchColumns),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = viewport.verticalPadding),
+                        horizontalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
+                        verticalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(

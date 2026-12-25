@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,10 +23,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -52,6 +59,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -89,6 +101,7 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.util.PerfLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -762,35 +775,105 @@ fun DetailScreen(
         }
     }
 
-    BackHandler(enabled = isRouteActive && !hasActiveOverlay) {
-        onBack()
-    }
-    BackHandler(enabled = isRouteActive && showEpisodesMoreOverlay) {
-        showEpisodesMoreOverlay = false
-        scope.launch {
-            withFrameNanos { }
-            runCatching { episodesMoreFocusRequester.requestFocus() }
+    // Keep the full-screen hero anchored at (0, 0) whenever focus stays inside or returns to it
+    // so Android TV focus navigation can never scroll the top of the hero off-screen.
+    LaunchedEffect(detailListState) {
+        snapshotFlow {
+            Triple(
+                hasHeroFocus,
+                detailListState.firstVisibleItemIndex,
+                detailListState.firstVisibleItemScrollOffset
+            )
+        }.collect { (heroFocused, firstIndex, firstOffset) ->
+            if (heroFocused && (firstIndex > 0 || firstOffset > 0)) {
+                detailListState.animateScrollToItem(0, 0)
+            }
         }
     }
-    BackHandler(enabled = isRouteActive && showMoreLikeThisOverlay) {
-        showMoreLikeThisOverlay = false
-        scope.launch {
-            withFrameNanos { }
-            runCatching { moreLikeFocusRequester.requestFocus() }
+
+    fun handleDetailBack() {
+        when {
+            activeReview != null -> activeReview = null
+            showEpisodesMoreOverlay -> {
+                showEpisodesMoreOverlay = false
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { episodesMoreFocusRequester.requestFocus() }
+                }
+            }
+            showMoreLikeThisOverlay -> {
+                showMoreLikeThisOverlay = false
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { moreLikeFocusRequester.requestFocus() }
+                }
+            }
+            else -> {
+                playerHolder.stopAndDetach(detailCardKey)
+                onBack()
+            }
         }
+    }
+
+    BackHandler(enabled = isRouteActive) {
+        handleDetailBack()
     }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
+            .onPreviewKeyEvent { event ->
+                if (isRouteActive &&
+                    event.type == KeyEventType.KeyDown &&
+                    event.nativeKeyEvent.repeatCount == 0 &&
+                    event.key == Key.Escape
+                ) {
+                    handleDetailBack()
+                    true
+                } else {
+                    false
+                }
+            }
     ) {
-        val hPad = 48.dp
-        val vPad = 27.dp
-        val hasBelowFoldContent = castAndCrewPeople.isNotEmpty() || reviews.isNotEmpty()
-        val heroHeight = if (hasBelowFoldContent) (maxHeight * 0.90f).coerceAtMost(maxHeight) else maxHeight
-        val heroActionWidth = (maxWidth * 0.30f).coerceIn(228.dp, 340.dp)
-        val heroHeightPx = with(LocalDensity.current) { heroHeight.toPx() }
+        val viewport = LocalTVViewport.current
+        val hPad = viewport.horizontalPadding
+        val vPad = viewport.verticalPadding
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val topSafePad = maxOf(vPad, statusBarTop + 12.dp)
+        // Always give the hero the full TV viewport height so eyebrow, title logo, synopsis,
+        // and action stack never get compressed or clipped at the upper edge.
+        val heroHeight = maxHeight
+        val heroActionWidth = (maxWidth * 0.30f).coerceIn(210.dp, 360.dp)
+        val density = LocalDensity.current
+        val heroHeightPx = with(density) { heroHeight.toPx() }
+
+        // Override Android TV's default 30% pivot BringIntoViewSpec, which otherwise scrolls
+        // the hero's top ~180dp off-screen the moment Play / More Like This receives focus.
+        val detailBringIntoViewSpec = remember(density, detailListState, vPad) {
+            val edgeMarginPx = with(density) { vPad.toPx() }
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(
+                    offset: Float,
+                    size: Float,
+                    containerSize: Float
+                ): Float {
+                    if (hasHeroFocus &&
+                        detailListState.firstVisibleItemIndex == 0 &&
+                        detailListState.firstVisibleItemScrollOffset == 0
+                    ) {
+                        return 0f
+                    }
+                    val leadingEdge = offset
+                    val trailingEdge = offset + size
+                    return when {
+                        leadingEdge < edgeMarginPx -> leadingEdge - edgeMarginPx
+                        trailingEdge > containerSize - edgeMarginPx -> trailingEdge - (containerSize - edgeMarginPx)
+                        else -> 0f
+                    }
+                }
+            }
+        }
 
         val isScrolledPastHero by remember(heroHeightPx) {
             derivedStateOf {
@@ -889,6 +972,7 @@ fun DetailScreen(
             }
         }
 
+        CompositionLocalProvider(LocalBringIntoViewSpec provides detailBringIntoViewSpec) {
         LazyColumn(
             state = detailListState,
             contentPadding = PaddingValues(bottom = vPad + 24.dp),
@@ -924,6 +1008,7 @@ fun DetailScreen(
                     heroActionWidth = heroActionWidth,
                     hPad = hPad,
                     vPad = vPad,
+                    topSafePad = topSafePad,
                     sharedPosterModifier = sharedPosterModifier,
                     backdropRequest = backdropRequest,
                     logoRequest = logoRequest,
@@ -1117,6 +1202,7 @@ fun DetailScreen(
                     )
                 }
             }
+        }
         }
 
         AnimatedVisibility(

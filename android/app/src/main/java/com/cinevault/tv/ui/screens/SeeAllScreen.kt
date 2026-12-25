@@ -30,6 +30,7 @@ import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.LocalTVViewport
 
 @Composable
 fun SeeAllScreen(
@@ -42,14 +43,15 @@ fun SeeAllScreen(
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()
     val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
-    val hPad = 42.dp
+    val viewport = LocalTVViewport.current
+    val hPad = viewport.horizontalPadding
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(if (viewport.isCompactHeight) 14.dp else 18.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
-            .padding(horizontal = hPad, vertical = 28.dp)
+            .padding(horizontal = hPad, vertical = viewport.verticalPadding)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -71,10 +73,10 @@ fun SeeAllScreen(
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 144.dp),
+            columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
             contentPadding = PaddingValues(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+            verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             items(

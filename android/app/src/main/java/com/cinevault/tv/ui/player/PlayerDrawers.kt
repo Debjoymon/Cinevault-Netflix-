@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -124,15 +123,17 @@ internal fun EpisodesDrawerDialog(
             .background(Color.Black.copy(alpha = 0.56f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
-        val isNarrow = maxWidth < 600.dp
+        val isCompact = maxWidth < 800.dp || maxHeight <= 500.dp
+        val drawerWidth = (maxWidth * 0.44f).coerceIn(280.dp, 480.dp)
+        val drawerPad = if (isCompact) 18.dp else 24.dp
         Column(
             modifier = Modifier
-                .widthIn(min = 320.dp, max = 460.dp)
+                .width(drawerWidth)
                 .fillMaxHeight()
                 .background(Color(0xE8181818))
                 .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(if (isNarrow) 16.dp else 24.dp)
+                .padding(horizontal = drawerPad, vertical = if (isCompact) 20.dp else 26.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -452,15 +453,17 @@ internal fun SourcesDrawerDialog(
             .background(Color.Black.copy(alpha = 0.56f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
-        val isNarrow = maxWidth < 600.dp
+        val isCompact = maxWidth < 800.dp || maxHeight <= 500.dp
+        val drawerWidth = (maxWidth * 0.44f).coerceIn(280.dp, 480.dp)
+        val drawerPad = if (isCompact) 18.dp else 24.dp
         Column(
             modifier = Modifier
-                .widthIn(min = 320.dp, max = 460.dp)
+                .width(drawerWidth)
                 .fillMaxHeight()
                 .background(Color(0xE8181818))
                 .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(if (isNarrow) 16.dp else 24.dp)
+                .padding(horizontal = drawerPad, vertical = if (isCompact) 20.dp else 26.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

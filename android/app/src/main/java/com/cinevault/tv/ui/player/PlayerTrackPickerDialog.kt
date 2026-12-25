@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,9 +49,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -165,21 +168,25 @@ internal fun AudioSubtitleSwitcherDialog(
             .background(Color.Black.copy(alpha = 0.48f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
-        val isCompact = maxWidth < 720.dp
-        val maxPanelHeight = (maxHeight * 0.68f).coerceAtLeast(300.dp).coerceAtMost(460.dp)
-        val bodyHeight = (maxPanelHeight - 148.dp).coerceIn(170.dp, 310.dp)
+        val isCompact = maxWidth < 760.dp || maxHeight < 500.dp
+        val hPad = (maxWidth * 0.045f).coerceIn(20.dp, 52.dp)
+        val topPad = if (isCompact) 14.dp else 20.dp
+        val bottomPad = (maxHeight * 0.05f).coerceIn(22.dp, 36.dp)
+        val maxPanelHeight = (maxHeight * 0.80f).coerceIn(320.dp, 560.dp)
         val columnSpacing = if (isCompact) 14.dp else 24.dp
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = maxPanelHeight)
-                .background(Color(0xEE141416))
-                .border(1.dp, Color.White.copy(alpha = 0.12f))
+                .height(maxPanelHeight)
+                .background(Color(0xF2141416))
+                .border(1.dp, Color.White.copy(alpha = 0.14f))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(
-                    horizontal = if (isCompact) 20.dp else 44.dp,
-                    vertical = if (isCompact) 14.dp else 20.dp
+                    start = hPad,
+                    end = hPad,
+                    top = topPad,
+                    bottom = bottomPad
                 )
         ) {
             // Header row
@@ -191,7 +198,7 @@ internal fun AudioSubtitleSwitcherDialog(
                 Text(
                     text = "Audio & Subtitles",
                     color = CineTextPrimary,
-                    fontSize = 18.sp,
+                    fontSize = if (isCompact) 16.sp else 18.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -225,14 +232,14 @@ internal fun AudioSubtitleSwitcherDialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 12.dp))
 
-            // Two-column body: Audio (left) | Subtitles (right)
+            // Two-column body: Audio (left) | Subtitles (right), flexibly sized so Subtitle Styling is never clipped
             Row(
                 horizontalArrangement = Arrangement.spacedBy(columnSpacing),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(bodyHeight)
+                    .weight(1f)
             ) {
                 // Column 1: Audio
                 Column(
@@ -491,36 +498,107 @@ internal fun AudioSubtitleSwitcherDialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Horizontal divider above Subtitle Appearance row
+            // Horizontal divider above Subtitle Styling section
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Color.White.copy(alpha = 0.12f))
+                    .background(Color.White.copy(alpha = 0.16f))
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Subtitle Appearance row
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            // Subtitle Styling header + live TV-legible preview sample
+            val previewFontSp = (15f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(13f, 22f).sp
+            val previewTextColor = subtitleStyleConfig.textPreset.toComposeColor(subtitleStyleConfig.textOpacityPercent)
+            val previewBgColor = if (subtitleStyleConfig.backgroundOpacityPercent <= 0) {
+                Color.Transparent
+            } else {
+                subtitleStyleConfig.backgroundPreset.toComposeColor(subtitleStyleConfig.backgroundOpacityPercent)
+            }
+            val previewEdgeColor = subtitleStyleConfig.edgePreset.toComposeColor(
+                subtitleStyleConfig.textOpacityPercent.coerceAtLeast(85)
+            )
+            val previewShadow = when (subtitleStyleConfig.edgeStyle) {
+                SubtitleEdgeStyle.NONE -> null
+                SubtitleEdgeStyle.OUTLINE -> Shadow(color = previewEdgeColor, offset = Offset(0f, 0f), blurRadius = 5f)
+                SubtitleEdgeStyle.DROP_SHADOW -> Shadow(color = previewEdgeColor, offset = Offset(2.5f, 2.5f), blurRadius = 5f)
+                SubtitleEdgeStyle.RAISED -> Shadow(color = previewEdgeColor, offset = Offset(-1.5f, -1.5f), blurRadius = 3f)
+                SubtitleEdgeStyle.DEPRESSED -> Shadow(color = previewEdgeColor, offset = Offset(1.5f, 1.5f), blurRadius = 3f)
+            }
+            val styleSummary = "${subtitleStyleConfig.fontSizePercent}% · ${subtitleStyleConfig.textPreset.label} · " +
+                "${if (subtitleStyleConfig.backgroundOpacityPercent == 0) "No BG" else "BG ${subtitleStyleConfig.backgroundOpacityPercent}%"} · " +
+                "${subtitleStyleConfig.edgeStyle.label} · ${subtitleStyleConfig.fontOption.label}"
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "SUBTITLE APPEARANCE",
-                    color = CineTextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "SUBTITLE STYLING",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = styleSummary,
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF202530))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Sample Subtitle Preview",
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                color = previewTextColor,
+                                fontSize = previewFontSp,
+                                fontFamily = subtitleStyleConfig.fontOption.toComposeFontFamily(),
+                                fontWeight = if (subtitleStyleConfig.fontOption == SubtitleFontOption.BOLD) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.SemiBold
+                                },
+                                shadow = previewShadow
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(previewBgColor)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
 
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     item(key = "app_size_dec") {
                         CineChip(
@@ -560,7 +638,7 @@ internal fun AudioSubtitleSwitcherDialog(
                             onClick = { subtitleSettings.setTextColor(preset.id) }
                         )
                     }
-                    items(listOf(0, 55, 90), key = { "app_bg_$it" }) { op ->
+                    items(listOf(0, 65, 90), key = { "app_bg_$it" }) { op ->
                         CineChip(
                             text = if (op == 0) "No BG" else "BG $op%",
                             isSelected = subtitleStyleConfig.backgroundOpacityPercent == op,

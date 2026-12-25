@@ -83,6 +83,7 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -256,7 +257,8 @@ fun BrowseScreen(
         selectedHubId = null
     }
 
-    val hPad = 48.dp
+    val viewport = LocalTVViewport.current
+    val hPad = viewport.horizontalPadding
     val summaryText = remember(selectedType, selectedSort, selectedLangLabel, selectedHub) {
         buildList {
             when (selectedType) {
@@ -278,15 +280,15 @@ fun BrowseScreen(
 
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Adaptive(minSize = 144.dp),
+        columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
         contentPadding = PaddingValues(
             start = hPad,
             end = hPad,
             top = 12.dp,
-            bottom = 36.dp
+            bottom = viewport.verticalPadding + 8.dp
         ),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+        verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)

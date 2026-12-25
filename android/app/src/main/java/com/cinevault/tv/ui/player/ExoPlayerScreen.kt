@@ -173,7 +173,7 @@ fun ExoPlayerScreen(
     var sessionDecoderOverride by remember(streamUrl) { mutableStateOf<AudioDecoderMode?>(null) }
     var sessionDisableLibass by remember(streamUrl) { mutableStateOf(false) }
     var sessionPreferSafeAudio by remember(streamUrl) { mutableStateOf(false) }
-    var sessionBypassStreamCache by remember(streamUrl) { mutableStateOf(false) }
+    var sessionBypassStreamCache by remember(streamUrl) { mutableStateOf(true) }
     var pendingRecoveryBanner by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingStartPosMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
     var pendingPlayWhenReady by remember(streamUrl) { mutableStateOf(true) }
@@ -201,6 +201,32 @@ fun ExoPlayerScreen(
         }
         mountedAssHandler = null
         lastAppliedLibassScale = -1f
+    }
+
+    fun applySubtitleStyle(
+        subView: SubtitleView,
+        config: SubtitleStyleConfig,
+        controlsVisible: Boolean,
+        density: Float
+    ) {
+        subView.setViewType(SubtitleView.VIEW_TYPE_CANVAS)
+        subView.setApplyEmbeddedStyles(false)
+        subView.setApplyEmbeddedFontSizes(false)
+        subView.setStyle(config.toCaptionStyleCompat())
+        val sizeScale = config.fontSizePercent.coerceIn(
+            SubtitleStyleConfig.MIN_FONT_SIZE_PERCENT,
+            SubtitleStyleConfig.MAX_FONT_SIZE_PERCENT
+        ) / 100f
+        subView.setFractionalTextSize(0.062f * sizeScale)
+        val userBottomFraction = (config.verticalPositionPercent.coerceIn(
+            SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT,
+            SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT
+        ) / 100f).coerceAtLeast(0.055f)
+        val controlsMinFraction = if (controlsVisible) 0.27f else 0.055f
+        subView.setBottomPaddingFraction(maxOf(userBottomFraction, controlsMinFraction))
+        val sidePadPx = (32 * density).toInt()
+        val topPadPx = (24 * density).toInt()
+        subView.setPadding(sidePadPx, topPadPx, sidePadPx, 0)
     }
 
     fun requestEngineRestart(
@@ -671,11 +697,12 @@ fun ExoPlayerScreen(
                     setKeepContentOnPlayerReset(false)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     subtitleView?.let { subView ->
-                        subView.setStyle(subtitleStyleConfig.toCaptionStyleCompat())
-                        subView.setFractionalTextSize(
-                            SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleStyleConfig.fontSizePercent / 100f)
+                        applySubtitleStyle(
+                            subView = subView,
+                            config = subtitleStyleConfig,
+                            controlsVisible = showControls,
+                            density = resources.displayMetrics.density
                         )
-                        subView.setBottomPaddingFraction(0.02f)
                     }
                     if (!engine.isEngineReleased) {
                         player = engine.exoPlayer
@@ -743,24 +770,12 @@ fun ExoPlayerScreen(
                 // Apply custom subtitle appearance, size, and vertical position only when changed
                 if (lastAppliedSubtitleConfig != subtitleStyleConfig || lastAppliedControlsPadding != showControls) {
                     view.subtitleView?.let { subView ->
-                        subView.setStyle(subtitleStyleConfig.toCaptionStyleCompat())
-                        subView.setFractionalTextSize(
-                            SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (subtitleStyleConfig.fontSizePercent / 100f)
+                        applySubtitleStyle(
+                            subView = subView,
+                            config = subtitleStyleConfig,
+                            controlsVisible = showControls,
+                            density = density
                         )
-                        subView.setBottomPaddingFraction(0.02f)
-                        val sidePadPx = (16 * density).toInt()
-                        val userBottomPx = ((subtitleStyleConfig.verticalPositionPercent
-                            .coerceIn(
-                                SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT,
-                                SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT
-                            ) / 100f) * viewportHeightPx).toInt()
-                        val controlsMinBottomPx = if (showControls) {
-                            (195 * density).toInt()
-                        } else {
-                            0
-                        }
-                        val effectiveBottomPx = maxOf(userBottomPx, controlsMinBottomPx)
-                        subView.setPadding(sidePadPx, 0, sidePadPx, effectiveBottomPx)
                     }
                     lastAppliedSubtitleConfig = subtitleStyleConfig
                     lastAppliedControlsPadding = showControls
@@ -1139,9 +1154,15 @@ fun ExoPlayerScreen(
                         )
                     }
             ) {
-                val isCompact = false
-                val hPad = 48.dp
-                val vPad = 26.dp
+                val isCompact = maxWidth < 800.dp || maxHeight < 500.dp
+                val hPad = (maxWidth * 0.048f).coerceIn(24.dp, 64.dp)
+                val vPad = (maxHeight * 0.048f).coerceIn(18.dp, 36.dp)
+                val transportGap = (maxWidth * 0.085f).coerceIn(40.dp, 96.dp)
+                val transportSize = if (isCompact) 52.dp else 64.dp
+                val transportIconSize = if (isCompact) 36.dp else 46.dp
+                val playHeroSize = if (isCompact) 72.dp else 88.dp
+                val titleFontSize = if (isCompact) 20.sp else 24.sp
+                val actionGap = if (isCompact) 14.dp else 22.dp
                 val episodeMetaLine = remember(subtitle, isSeries, currentSeason, currentEpisode) {
                     if (isSeries) {
                         val epName = subtitle?.substringAfter(" · ", missingDelimiterValue = "")?.trim().orEmpty()
@@ -1181,8 +1202,8 @@ fun ExoPlayerScreen(
                     NetflixTransportIconButton(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        size = 44.dp,
-                        iconSize = 26.dp,
+                        size = if (isCompact) 40.dp else 44.dp,
+                        iconSize = if (isCompact) 22.dp else 26.dp,
                         onClick = { onCloseWithError(null) },
                         modifier = Modifier.align(Alignment.CenterStart)
                     )
@@ -1190,22 +1211,22 @@ fun ExoPlayerScreen(
 
                 // Center Transport Buttons: -10s | Play/Pause | +10s
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(88.dp),
+                    horizontalArrangement = Arrangement.spacedBy(transportGap),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     NetflixTransportIconButton(
                         icon = Icons.Default.Replay10,
                         contentDescription = "Rewind 10 seconds",
-                        size = 64.dp,
-                        iconSize = 46.dp,
+                        size = transportSize,
+                        iconSize = transportIconSize,
                         onClick = { engine.skipBy(-10.0, showFlash = true) }
                     )
 
                     PlayPauseHeroButton(
                         isPlaying = isPlaying,
                         isBuffering = isBuffering,
-                        buttonSize = 88.dp,
+                        buttonSize = playHeroSize,
                         focusRequester = playPauseFocusRequester,
                         onClick = { engine.togglePlayPause() }
                     )
@@ -1213,15 +1234,15 @@ fun ExoPlayerScreen(
                     NetflixTransportIconButton(
                         icon = Icons.Default.Forward10,
                         contentDescription = "Forward 10 seconds",
-                        size = 64.dp,
-                        iconSize = 46.dp,
+                        size = transportSize,
+                        iconSize = transportIconSize,
                         onClick = { engine.skipBy(10.0, showFlash = true) }
                     )
                 }
 
                 // Bottom-only layout: title & episode info (left above red bar) + scrubber + action row
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp),
                     horizontalAlignment = Alignment.Start,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1235,7 +1256,7 @@ fun ExoPlayerScreen(
                         Text(
                             text = title,
                             color = Color.White,
-                            fontSize = 24.sp,
+                            fontSize = titleFontSize,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1244,7 +1265,7 @@ fun ExoPlayerScreen(
                             Text(
                                 text = episodeMetaLine,
                                 color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 14.sp,
+                                fontSize = if (isCompact) 13.sp else 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1268,7 +1289,7 @@ fun ExoPlayerScreen(
                     )
 
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {

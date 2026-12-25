@@ -11,11 +11,13 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -29,7 +31,9 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import com.cinevault.tv.CineVaultApplication
@@ -107,24 +111,44 @@ data class ExoBufferConfig(
             val isLowRam = activityManager?.isLowRamDevice == true
             return if (isLowRam) {
                 ExoBufferConfig(
-                    minBufferMs = 15_000,
-                    maxBufferMs = 50_000,
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 750,
-                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 5_000 else 3_000,
+                    minBufferMs = 25_000,
+                    maxBufferMs = 60_000,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_800,
+                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 8_000 else 5_000,
                     backBufferMs = 10_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
             } else {
                 ExoBufferConfig(
-                    minBufferMs = 30_000,
+                    minBufferMs = 45_000,
                     maxBufferMs = 120_000,
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 2_500 else 900,
-                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 6_000 else 3_500,
-                    backBufferMs = 15_000,
+                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 2_000,
+                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 10_000 else 6_000,
+                    backBufferMs = 20_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
             }
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class ResilientLoadErrorHandlingPolicy(
+    minRetryCount: Int = 8
+) : DefaultLoadErrorHandlingPolicy(minRetryCount) {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val error = loadErrorInfo.exception
+        if (error is ParserException) {
+            return C.TIME_UNSET
+        }
+        if (error is HttpDataSource.InvalidResponseCodeException) {
+            return when (error.responseCode) {
+                401, 403, 404, 410 -> C.TIME_UNSET
+                408, 429, 500, 502, 503, 504 -> minOf(loadErrorInfo.errorCount * 1_000L, 4_000L)
+                else -> super.getRetryDelayMsFor(loadErrorInfo)
+            }
+        }
+        return minOf(loadErrorInfo.errorCount * 1_000L, 4_000L)
     }
 }
 
@@ -154,7 +178,7 @@ class CineVaultExoEngine(
     initialShowControls: Boolean = true,
     private val preferSafeStereoAudio: Boolean = false,
     autoPrepare: Boolean = true,
-    bypassStreamingCache: Boolean = false,
+    bypassStreamingCache: Boolean = true,
     bufferConfig: ExoBufferConfig = ExoBufferConfig.forDevice(context),
     private val onTimeoutError: ((String) -> Unit)? = null,
     private val onPlaybackStalled: (() -> Unit)? = null,
@@ -291,6 +315,9 @@ class CineVaultExoEngine(
     private var stalledAtStartSinceMs = 0L
     private var stallCheckBaselinePosMs = -1L
     private var noFrameSinceMs = 0L
+    private var midBufferStallSinceMs = 0L
+    private var midBufferLastBufferedMs = -1L
+    private var midBufferRecoveryCount = 0
     private var behindLiveWindowRetries = 0
     private var pendingAutoTrackOverride = false
     private var containerProbeInFlight = false
@@ -328,6 +355,7 @@ class CineVaultExoEngine(
         }
             .setExtensionRendererMode(audioDecoderMode.toExtensionRendererMode())
             .setEnableDecoderFallback(true)
+            .forceEnableMediaCodecAsynchronousQueueing()
 
         val preferredMimes = if (preferSafeStereoAudio) {
             arrayOf(
@@ -349,6 +377,9 @@ class CineVaultExoEngine(
             val paramsBuilder = buildUponParameters()
                 .setPreferredAudioMimeTypes(*preferredMimes)
                 .setConstrainAudioChannelCountToDeviceCapabilities(true)
+                .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                .setAllowVideoNonSeamlessAdaptiveness(true)
+                .setExceedVideoConstraintsIfNecessary(true)
                 .setTunnelingEnabled(false)
             if (preferSafeStereoAudio) {
                 paramsBuilder.setMaxAudioChannelCount(2)
@@ -362,9 +393,9 @@ class CineVaultExoEngine(
         // Media3's default video buffer caps at ~13 MB (only 1.5–6s on 1080p/4K streams).
         // Scale buffer size to device heap so playback builds a smooth cushion without risking OOM.
         val targetBufferBytes = if (isLowRam) {
-            28 * 1024 * 1024
+            40 * 1024 * 1024
         } else {
-            (maxHeapBytes / 4L).coerceIn(48L * 1024L * 1024L, 128L * 1024L * 1024L).toInt()
+            (maxHeapBytes / 3L).coerceIn(64L * 1024L * 1024L, 160L * 1024L * 1024L).toInt()
         }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -378,15 +409,21 @@ class CineVaultExoEngine(
             .setBackBuffer(bufferConfig.backBufferMs, true)
             .build()
 
+        val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
+            .setInitialBitrateEstimate(8_000_000L)
+            .build()
+
         val dataSourceFactory = downloadManager.buildPlaybackDataSourceFactory(
             bypassStreamingCache = bypassStreamingCache,
             requestHeaders = requestHeaders
         )
 
+        val loadErrorHandlingPolicy = ResilientLoadErrorHandlingPolicy(8)
+
         var wiredAssHandler: AssHandler? = null
         var wiredRenderersFactory: RenderersFactory = renderersFactory
         var wiredMediaSourceFactory: DefaultMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
 
         if (libassEnabled) {
             var candidateHandler: AssHandler? = null
@@ -399,7 +436,7 @@ class CineVaultExoEngine(
                     .withAssMkvSupport(candidateParserFactory, handler)
                 val candidateMediaSource = DefaultMediaSourceFactory(dataSourceFactory, candidateExtractors)
                     .setSubtitleParserFactory(candidateParserFactory)
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
                 val candidateRenderers = AssRenderersFactory(handler, renderersFactory)
                 wiredAssHandler = handler
                 wiredRenderersFactory = candidateRenderers
@@ -409,7 +446,7 @@ class CineVaultExoEngine(
                 wiredAssHandler = null
                 wiredRenderersFactory = renderersFactory
                 wiredMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
             }
         }
 
@@ -422,8 +459,10 @@ class CineVaultExoEngine(
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(wiredMediaSourceFactory)
             .setLoadControl(loadControl)
+            .setBandwidthMeter(bandwidthMeter)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setReleaseTimeoutMs(4_000L)
             .setDetachSurfaceTimeoutMs(5_000L)
             .build()
@@ -507,6 +546,9 @@ class CineVaultExoEngine(
                     Player.STATE_READY -> {
                         _isBuffering.value = false
                         _audioPlaybackError.value = null
+                        midBufferStallSinceMs = 0L
+                        midBufferLastBufferedMs = -1L
+                        midBufferRecoveryCount = 0
                         updatePositionAndDuration()
                         showInitialResumeBannerIfNeeded()
                         refreshTracks(exoPlayer.currentTracks)
@@ -851,7 +893,44 @@ class CineVaultExoEngine(
                 }
                 checkNearEndNextEpisodeCountdown()
                 checkStartStall()
+                checkMidPlaybackBufferStall()
                 delay(350L)
+            }
+        }
+    }
+
+    private fun checkMidPlaybackBufferStall() {
+        if (isReleased || !_hasRenderedFirstFrame.value || _audioPlaybackError.value != null) {
+            midBufferStallSinceMs = 0L
+            midBufferLastBufferedMs = -1L
+            return
+        }
+        val isStuckBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING && exoPlayer.playWhenReady
+        if (!isStuckBuffering) {
+            midBufferStallSinceMs = 0L
+            midBufferLastBufferedMs = -1L
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val bufferedPosMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+        if (midBufferLastBufferedMs < 0L || bufferedPosMs > midBufferLastBufferedMs + 500L) {
+            midBufferLastBufferedMs = bufferedPosMs
+            midBufferStallSinceMs = now
+            return
+        }
+        if (midBufferStallSinceMs > 0L &&
+            now - midBufferStallSinceMs >= MID_BUFFER_STALL_TIMEOUT_MS &&
+            midBufferRecoveryCount < MAX_MID_BUFFER_RECOVERIES
+        ) {
+            midBufferRecoveryCount += 1
+            midBufferStallSinceMs = now
+            midBufferLastBufferedMs = -1L
+            val resumePosMs = currentPositionMs()
+            showStatusBanner("Reconnecting stream…")
+            runCatching {
+                exoPlayer.seekTo(resumePosMs)
+                exoPlayer.prepare()
+                exoPlayer.play()
             }
         }
     }
@@ -1859,6 +1938,8 @@ class CineVaultExoEngine(
         private const val PAUSE_INFO_DELAY_MS = 9_000L
         private const val UP_NEXT_CREDITS_WINDOW_SEC = 30
         private const val START_STALL_TIMEOUT_MS = 4_000L
+        private const val MID_BUFFER_STALL_TIMEOUT_MS = 18_000L
+        private const val MAX_MID_BUFFER_RECOVERIES = 2
         private const val MAX_SUBTITLE_DOWNLOAD_BYTES = 5 * 1024 * 1024
         private const val EXT_SUB_TRACK_ID_PREFIX = "cinevault_ext:"
         private const val PREF_AUDIO_LANG = "preferred_audio_lang"

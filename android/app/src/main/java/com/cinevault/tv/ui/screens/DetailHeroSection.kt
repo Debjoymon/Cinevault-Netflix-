@@ -1,6 +1,12 @@
 package com.cinevault.tv.ui.screens
 
+import android.content.Context
+import android.graphics.Rect
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -9,9 +15,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -87,12 +93,35 @@ private val DetailHeroHorizontalScrim = Brush.horizontalGradient(
 
 private val DetailHeroVerticalScrim = Brush.verticalGradient(
     colorStops = arrayOf(
-        0.0f to Color.Transparent,
-        0.52f to Color.Transparent,
-        0.82f to CineObsidian.copy(alpha = 0.76f),
+        0.0f to Color.Black.copy(alpha = 0.36f),
+        0.16f to Color.Transparent,
+        0.54f to Color.Transparent,
+        0.84f to CineObsidian.copy(alpha = 0.78f),
         1.0f to CineObsidian
     )
 )
+
+/**
+ * Inert host container for background trailer views (ExoPlayer / YouTube WebView).
+ * Guarantees that neither Android TV D-pad focus nor KEYCODE_BACK can ever be
+ * stolen or consumed by an embedded player or WebView.
+ */
+private class NonInteractiveVideoContainer(context: Context) : FrameLayout(context) {
+    init {
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isClickable = false
+        isLongClickable = false
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean = false
+    override fun dispatchKeyEventPreIme(event: KeyEvent?): Boolean = false
+    override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
+    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+    override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean = false
+}
 
 internal enum class SourcePreviewState {
     HIDDEN,
@@ -101,13 +130,13 @@ internal enum class SourcePreviewState {
     NONE
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailHeroSection(
     heroHeight: Dp,
     heroActionWidth: Dp,
     hPad: Dp,
     vPad: Dp,
+    topSafePad: Dp = vPad,
     sharedPosterModifier: Modifier,
     backdropRequest: ImageRequest?,
     logoRequest: ImageRequest?,
@@ -200,13 +229,19 @@ internal fun DetailHeroSection(
                 is TrailerSource.DirectStream -> {
                     AndroidView(
                         factory = { ctx ->
-                            playerHolder.getOrCreateExoPlayerView(ctx).apply {
-                                isFocusable = false
-                                isFocusableInTouchMode = false
-                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                            NonInteractiveVideoContainer(ctx).apply {
+                                val playerView = playerHolder.getOrCreateExoPlayerView(ctx)
+                                (playerView.parent as? ViewGroup)?.removeView(playerView)
+                                addView(
+                                    playerView,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
                             }
                         },
-                        onRelease = { view -> (view.parent as? ViewGroup)?.removeView(view) },
+                        onRelease = { container -> container.removeAllViews() },
                         modifier = Modifier
                             .matchParentSize()
                             .focusProperties { canFocus = false }
@@ -216,13 +251,19 @@ internal fun DetailHeroSection(
                 is TrailerSource.YouTube -> {
                     AndroidView(
                         factory = { ctx ->
-                            playerHolder.getOrCreateYouTubePlayerView(ctx).apply {
-                                isFocusable = false
-                                isFocusableInTouchMode = false
-                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                            NonInteractiveVideoContainer(ctx).apply {
+                                val ytView = playerHolder.getOrCreateYouTubePlayerView(ctx)
+                                (ytView.parent as? ViewGroup)?.removeView(ytView)
+                                addView(
+                                    ytView,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
                             }
                         },
-                        onRelease = { view -> (view.parent as? ViewGroup)?.removeView(view) },
+                        onRelease = { container -> container.removeAllViews() },
                         modifier = Modifier
                             .matchParentSize()
                             .focusProperties { canFocus = false }
@@ -246,24 +287,43 @@ internal fun DetailHeroSection(
                 .background(DetailHeroVerticalScrim)
         )
 
-        val isShortHero = heroHeight <= 560.dp
-        val heroActionBtnHeight = if (isShortHero) 38.dp else 44.dp
+        val isUltraCompactHero = heroHeight <= 500.dp
+        val isShortHero = heroHeight <= 580.dp
+        val heroActionBtnHeight = when {
+            isUltraCompactHero -> 34.dp
+            isShortHero -> 37.dp
+            else -> 44.dp
+        }
         val heroCircleBtnSize = if (isShortHero) 34.dp else 38.dp
+        val heroBottomPad = if (isUltraCompactHero) 18.dp else vPad
+        val sectionGap = when {
+            isUltraCompactHero -> 4.dp
+            isShortHero -> 6.dp
+            else -> 10.dp
+        }
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(if (isShortHero) 6.dp else 10.dp),
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth(0.46f)
-                .widthIn(max = 460.dp)
+                .align(Alignment.TopStart)
+                .fillMaxHeight()
+                .fillMaxWidth(0.52f)
+                .widthIn(max = 500.dp)
                 .padding(
                     start = hPad,
                     end = 20.dp,
-                    top = if (isShortHero) 16.dp else vPad,
-                    bottom = if (isShortHero) 14.dp else vPad
+                    top = topSafePad,
+                    bottom = heroBottomPad
                 )
                 .onFocusChanged { onHeroFocusChanged(it.hasFocus) }
         ) {
+            // Flexible top spacer centers hero content when space allows, but shrinks to 0dp
+            // before ever allowing the eyebrow/title to clip past topSafePad.
+            Spacer(modifier = Modifier.weight(0.45f))
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(sectionGap),
+                modifier = Modifier.fillMaxWidth()
+            ) {
             // Branded SERIES / FILM eyebrow above title logo
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -285,11 +345,15 @@ internal fun DetailHeroSection(
             }
 
             // Title logo with crisp fallback
-            val logoMaxH = if (isShortHero) 56.dp else 96.dp
+            val logoMaxH = when {
+                isUltraCompactHero -> 48.dp
+                isShortHero -> 62.dp
+                else -> 92.dp
+            }
             Box(
-                contentAlignment = Alignment.BottomStart,
+                contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
-                    .fillMaxWidth(0.90f)
+                    .fillMaxWidth(0.92f)
                     .heightIn(max = logoMaxH)
             ) {
                 if (logoRequest != null) {
@@ -301,14 +365,14 @@ internal fun DetailHeroSection(
                         label = "detailLogoAlpha"
                     )
                     if (!isLogoReady) {
-                        DetailFallbackTitle(title = resolvedTitle)
+                        DetailFallbackTitle(title = resolvedTitle, compact = isShortHero)
                     }
                     if (logoPainter.state !is AsyncImagePainter.State.Error) {
                         Image(
                             painter = logoPainter,
                             contentDescription = resolvedTitle,
                             contentScale = ContentScale.Fit,
-                            alignment = Alignment.BottomStart,
+                            alignment = Alignment.CenterStart,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(max = logoMaxH)
@@ -316,15 +380,16 @@ internal fun DetailHeroSection(
                         )
                     }
                 } else {
-                    DetailFallbackTitle(title = resolvedTitle)
+                    DetailFallbackTitle(title = resolvedTitle, compact = isShortHero)
                 }
             }
 
             // Metadata Block (Line 1: Year • Genre • Runtime/Episodes • [HD] • ★; Line 2: [16+] Advisories)
             Column(verticalArrangement = Arrangement.spacedBy(if (isShortHero) 3.dp else 5.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     var hasPrevMeta = false
                     if (resolvedYear.isNotEmpty()) {
@@ -333,8 +398,7 @@ internal fun DetailHeroSection(
                             color = Color.White.copy(alpha = 0.90f),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            maxLines = 1
                         )
                         hasPrevMeta = true
                     }
@@ -344,8 +408,7 @@ internal fun DetailHeroSection(
                                 text = "•",
                                 color = Color.White.copy(alpha = 0.48f),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.CenterVertically)
+                                fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
@@ -354,7 +417,8 @@ internal fun DetailHeroSection(
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         hasPrevMeta = true
                     }
@@ -364,8 +428,7 @@ internal fun DetailHeroSection(
                                 text = "•",
                                 color = Color.White.copy(alpha = 0.48f),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.CenterVertically)
+                                fontWeight = FontWeight.Bold
                             )
                         }
                         Text(
@@ -373,19 +436,14 @@ internal fun DetailHeroSection(
                             color = Color.White.copy(alpha = 0.90f),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            maxLines = 1
                         )
                     }
-                    DetailSpecBadge(
-                        text = qualityBadge,
-                        modifier = Modifier.align(Alignment.CenterVertically)
-                    )
+                    DetailSpecBadge(text = qualityBadge)
                     if (resolvedRating != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Star,
@@ -405,15 +463,15 @@ internal fun DetailHeroSection(
                 }
 
                 if (resolvedCert != null || contentWarnings.isNotEmpty()) {
-                    FlowRow(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         if (resolvedCert != null) {
                             DetailSpecBadge(
                                 text = resolvedCert.uppercase(Locale.US),
-                                filled = true,
-                                modifier = Modifier.align(Alignment.CenterVertically)
+                                filled = true
                             )
                         }
                         if (contentWarnings.isNotEmpty()) {
@@ -424,7 +482,7 @@ internal fun DetailHeroSection(
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.align(Alignment.CenterVertically)
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
                     }
@@ -455,9 +513,9 @@ internal fun DetailHeroSection(
                             color = when (sourcePreviewState) {
                                 SourcePreviewState.READY -> Color.White.copy(alpha = 0.80f)
                                 SourcePreviewState.NONE -> Color.White.copy(alpha = 0.64f)
-                                else -> Color.White.copy(alpha = 0.46f)
+                                else -> Color.White.copy(alpha = 0.56f)
                             },
-                            fontSize = if (sourcePreviewState == SourcePreviewState.LOADING) 11.5.sp else 12.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (sourcePreviewState == SourcePreviewState.READY) FontWeight.Medium else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -682,6 +740,9 @@ internal fun DetailHeroSection(
                         }
                 )
             }
+            }
+
+            Spacer(modifier = Modifier.weight(0.55f))
         }
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,11 +57,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
@@ -73,9 +76,11 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImagePainter
@@ -87,6 +92,7 @@ import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
@@ -100,12 +106,14 @@ import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.components.showcaseRowOffsetPx
-import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.util.PosterColorExtractor
 import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -459,18 +467,20 @@ internal fun TVShowcaseHomeContent(
         }
 
         val density = LocalDensity.current
+        val viewport = LocalTVViewport.current
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val horizontalPadding = 48.dp
-        // Top nav ends at statusBarTop + 58dp; +32dp guarantees clean breathing room above both Hero and Row 0.
-        val topPadding = statusBarTop + 90.dp
+        val horizontalPadding = viewport.horizontalPadding
+        val topPadding = statusBarTop + viewport.topNavHeight + (if (viewport.isCompactHeight) 22.dp else 36.dp)
         val viewportWidth = maxWidth
         val viewportHeight = maxHeight
-        val heroBannerHeight = (viewportHeight * 0.59f).coerceIn(268.dp, 376.dp)
-        val heroGap = 16.dp
-        val heroShiftPx = with(density) { (heroBannerHeight + heroGap).toPx() }
-        val cardHeight = (viewportHeight * 0.44f).coerceIn(184.dp, 240.dp)
+        // Full-bleed edge-to-edge hero backdrop spans top of screen down behind the peeking first row.
+        val heroCanvasHeight = (viewportHeight * 0.78f).coerceIn(290.dp, 640.dp)
+        // First content row peeks cleanly in the lower third over the hero's bottom fade.
+        val heroRowStartY = (viewportHeight * 0.67f).coerceIn(248.dp, 500.dp)
+        val heroShiftPx = with(density) { (heroRowStartY - topPadding).coerceAtLeast(0.dp).toPx() }
+        val cardHeight = (viewportHeight * 0.42f).coerceIn(148.dp, 260.dp)
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
-        val posterWidth = (cardHeight * 0.65f).coerceIn(120.dp, 166.dp)
+        val posterWidth = (cardHeight * 0.65f).coerceIn(98.dp, 174.dp)
 
         // Reuse the exact w780 URL and decode size as ShowcaseRowTV so the ambient wash is a 100% Coil memory hit.
         val rowAmbientBackdropUrl = activeTitleItem?.cardBackdropURL
@@ -539,13 +549,15 @@ internal fun TVShowcaseHomeContent(
                             KeyEventType.KeyDown -> {
                                 when {
                                     isSelectKey -> {
-                                        val targetHero = latestHeroItem!!
-                                        if (heroButtonIndex == 0) {
-                                            latestOnStopHomePreviews()
-                                            val key = "${targetHero.resolvedMediaType.rawValue}:${targetHero.id}"
-                                            latestOnOpenWatch(targetHero.toWatchTarget(latestProgressByKey[key]))
-                                        } else {
-                                            latestOnOpenDetail(targetHero, latestHeroCardKey)
+                                        if (event.nativeKeyEvent.repeatCount == 0) {
+                                            val targetHero = latestHeroItem!!
+                                            if (heroButtonIndex == 0) {
+                                                latestOnStopHomePreviews()
+                                                val key = "${targetHero.resolvedMediaType.rawValue}:${targetHero.id}"
+                                                latestOnOpenWatch(targetHero.toWatchTarget(latestProgressByKey[key]))
+                                            } else {
+                                                latestOnOpenDetail(targetHero, latestHeroCardKey)
+                                            }
                                         }
                                         return@onPreviewKeyEvent true
                                     }
@@ -695,6 +707,47 @@ internal fun TVShowcaseHomeContent(
                 }
             }
 
+            if (heroItem != null && heroExpandAnim.value > 0.01f) {
+                // Full-bleed edge-to-edge hero backdrop rendered behind the peeking Row 0.
+                SpotlightHeroBanner(
+                    item = heroItem,
+                    heroIndex = safeHeroIndex,
+                    heroCount = heroItems.size,
+                    progressItem = progressByKey["${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"],
+                    trailerRepository = trailerRepository,
+                    focusedButtonIndex = heroButtonIndex,
+                    isHeroFocused = isContentFocused && isHeroActive,
+                    horizontalPadding = horizontalPadding,
+                    topClearance = topPadding,
+                    contentBottomInset = (heroCanvasHeight - heroRowStartY + 18.dp).coerceAtLeast(24.dp),
+                    isCompactHeight = viewport.isCompactHeight,
+                    onClickPlay = {
+                        runCatching { stageFocusRequester.requestFocus() }
+                        isHeroActive = true
+                        heroButtonsExplicitlyFocused = true
+                        heroButtonIndex = 0
+                        onStopHomePreviews()
+                        val key = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
+                        latestOnOpenWatch(heroItem.toWatchTarget(progressByKey[key]))
+                    },
+                    onClickMoreInfo = {
+                        runCatching { stageFocusRequester.requestFocus() }
+                        isHeroActive = true
+                        heroButtonsExplicitlyFocused = true
+                        heroButtonIndex = 1
+                        latestOnOpenDetail(heroItem, heroCardKey)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroCanvasHeight)
+                        .graphicsLayer {
+                            val he = heroExpandAnim.value.coerceIn(0f, 1f)
+                            alpha = he
+                            translationY = (1f - he) * -40f
+                        }
+                )
+            }
+
             Layout(
                 content = {
                     for (rowIndex in visibleRowIndices) {
@@ -774,49 +827,12 @@ internal fun TVShowcaseHomeContent(
                 }
             }
 
-            if (heroItem != null && heroExpandAnim.value > 0.01f) {
-                SpotlightHeroBanner(
-                    item = heroItem,
-                    heroIndex = safeHeroIndex,
-                    heroCount = heroItems.size,
-                    progressItem = progressByKey["${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"],
-                    trailerRepository = trailerRepository,
-                    focusedButtonIndex = heroButtonIndex,
-                    isHeroFocused = isContentFocused && isHeroActive,
-                    onClickPlay = {
-                        runCatching { stageFocusRequester.requestFocus() }
-                        isHeroActive = true
-                        heroButtonsExplicitlyFocused = true
-                        heroButtonIndex = 0
-                        onStopHomePreviews()
-                        val key = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
-                        latestOnOpenWatch(heroItem.toWatchTarget(progressByKey[key]))
-                    },
-                    onClickMoreInfo = {
-                        runCatching { stageFocusRequester.requestFocus() }
-                        isHeroActive = true
-                        heroButtonsExplicitlyFocused = true
-                        heroButtonIndex = 1
-                        latestOnOpenDetail(heroItem, heroCardKey)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = horizontalPadding, end = horizontalPadding, top = topPadding)
-                        .height(heroBannerHeight)
-                        .graphicsLayer {
-                            val he = heroExpandAnim.value.coerceIn(0f, 1f)
-                            alpha = he
-                            translationY = (1f - he) * -48f
-                        }
-                )
-            }
-
-            // Soft 60dp bottom fade so peeking lower rows dissolve cleanly into obsidian.
+            // Soft 56dp bottom fade so peeking lower rows dissolve cleanly into obsidian.
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(60.dp)
+                    .height(56.dp)
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
@@ -830,6 +846,28 @@ internal fun TVShowcaseHomeContent(
     }
 }
 
+private val HeroLeftScrim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Black.copy(alpha = 0.96f),
+        0.26f to Color.Black.copy(alpha = 0.84f),
+        0.48f to Color.Black.copy(alpha = 0.42f),
+        0.68f to Color.Black.copy(alpha = 0.10f),
+        1.0f to Color.Transparent
+    )
+)
+
+private val HeroBottomDissolveScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Black.copy(alpha = 0.56f),
+        0.18f to Color.Black.copy(alpha = 0.14f),
+        0.34f to Color.Transparent,
+        0.58f to Color.Transparent,
+        0.78f to CineObsidian.copy(alpha = 0.62f),
+        0.92f to CineObsidian.copy(alpha = 0.94f),
+        1.0f to CineObsidian
+    )
+)
+
 @Composable
 private fun SpotlightHeroBanner(
     item: MediaItem,
@@ -839,30 +877,40 @@ private fun SpotlightHeroBanner(
     trailerRepository: TrailerRepository,
     focusedButtonIndex: Int,
     isHeroFocused: Boolean,
+    horizontalPadding: Dp,
+    topClearance: Dp,
+    contentBottomInset: Dp,
+    isCompactHeight: Boolean,
     onClickPlay: () -> Unit,
     onClickMoreInfo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val heroShape = RoundedCornerShape(14.dp)
     val hasResume = progressItem != null && progressItem.progressFraction in 0.02..0.92
     val activeItemKey = "${item.resolvedMediaType.rawValue}:${item.id}"
     var chips by remember(activeItemKey) { mutableStateOf<List<CardChip>>(emptyList()) }
+    var activeMeta by remember(activeItemKey) { mutableStateOf(trailerRepository.quickFallbackMetadata(item)) }
+
+    LaunchedEffect(activeItemKey) {
+        activeMeta = trailerRepository.quickFallbackMetadata(item)
+        activeMeta = trailerRepository.resolvePreviewMetadata(item, allowNetwork = true)
+    }
 
     LaunchedEffect(activeItemKey) {
         val loaded = trailerRepository.loadCardChips(item)
         chips = loaded.take(1)
     }
 
+    val activeCert = activeMeta.certification?.takeIf { it.isNotBlank() }
+
     Box(
         modifier = modifier
-            .clip(heroShape)
-            .background(CineCard)
-            .border(1.dp, Color.White.copy(alpha = 0.10f), heroShape)
+            .background(CineObsidian)
+            .clipToBounds()
     ) {
         Crossfade(
             targetState = item,
-            animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
             label = "heroBackdropCrossfade",
             modifier = Modifier.fillMaxSize()
         ) { currentItem ->
@@ -874,7 +922,9 @@ private fun SpotlightHeroBanner(
                 meta = trailerRepository.resolvePreviewMetadata(currentItem, allowNetwork = true)
             }
 
-            val backdropUrl = (currentItem.backdropURL ?: meta.backdropUrl)?.replace("/t/p/w780/", "/t/p/w1280/") ?: currentItem.posterURL
+            val backdropUrl = (currentItem.backdropURL ?: meta.backdropUrl)
+                ?.replace("/t/p/w780/", "/t/p/w1280/")
+                ?: currentItem.posterURL
             val backdropRequest = remember(backdropUrl) {
                 backdropUrl?.let { url ->
                     ImageRequest.Builder(context)
@@ -900,12 +950,26 @@ private fun SpotlightHeroBanner(
                 }
             }
 
-            val primaryGenre = meta.genres.firstOrNull()?.takeIf { it.isNotBlank() }
+            val isSeries = currentItem.resolvedMediaType == MediaType.TV
+            val genresLine = remember(meta.genres) {
+                meta.genres.filter { it.isNotBlank() }.take(3).joinToString("  •  ")
+            }
             val runtimeOrSeasons = meta.runtimeOrSeasons?.takeIf { it.isNotBlank() }
             val cert = meta.certification?.takeIf { it.isNotBlank() }
             val synopsis = (meta.overview ?: currentItem.overview).orEmpty().trim()
+            val vote = currentItem.voteAverage?.takeIf { it > 0.0 }
+            val matchPercent = vote?.let { ((it * 10.0).roundToInt()).coerceIn(60, 99) }
+            val ratingLabel = vote?.let { String.format(Locale.US, "%.1f", it) }
+
+            val logoMaxHeight = when {
+                isCompactHeight && hasResume -> 44.dp
+                isCompactHeight -> 52.dp
+                else -> 72.dp
+            }
+            val buttonRowReserve = if (hasResume) 70.dp else 56.dp
 
             Box(modifier = Modifier.fillMaxSize()) {
+                // Full-bleed widescreen artwork slightly right-weighted like Netflix TV.
                 if (backdropRequest != null) {
                     val painter = rememberAsyncImagePainter(model = backdropRequest)
                     if (painter.state is AsyncImagePainter.State.Error) {
@@ -915,7 +979,7 @@ private fun SpotlightHeroBanner(
                             painter = painter,
                             contentDescription = currentItem.displayTitle,
                             contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
+                            alignment = Alignment.TopEnd,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -923,48 +987,59 @@ private fun SpotlightHeroBanner(
                     PosterFallbackBox(title = currentItem.displayTitle)
                 }
 
-                // Rich left-to-right scrim for crisp logo & synopsis readability.
+                // Multi-layer cinematic scrims: rich left editorial readability + top nav + bottom obsidian dissolve.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.90f),
-                                    0.38f to Color.Black.copy(alpha = 0.62f),
-                                    0.68f to Color.Black.copy(alpha = 0.16f),
-                                    1.0f to Color.Transparent
-                                )
-                            )
-                        )
+                        .background(HeroLeftScrim)
                 )
-                // Subtle bottom scrim.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.55f to Color.Transparent,
-                                    1.0f to Color.Black.copy(alpha = 0.78f)
-                                )
-                            )
-                        )
+                        .background(HeroBottomDissolveScrim)
                 )
 
+                // Left-aligned Netflix-style editorial stack, cleanly bounded between top nav and peeking Row 0.
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 8.dp),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.54f)
-                        .padding(start = 32.dp, bottom = 80.dp, end = 16.dp)
+                        .fillMaxWidth(0.50f)
+                        .padding(
+                            start = horizontalPadding,
+                            top = topClearance,
+                            bottom = contentBottomInset + buttonRowReserve,
+                            end = 16.dp
+                        )
                 ) {
+                    // Signature crimson accent eyebrow (CINEVAULT SERIES / FILM)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(15.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(CineAccentRed)
+                        )
+                        Text(
+                            text = if (isSeries) "CINEVAULT  SERIES" else "CINEVAULT  FILM",
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 2.4.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    // Crisp display logo or cinema typography fallback
                     Box(
                         contentAlignment = Alignment.BottomStart,
                         modifier = Modifier
-                            .fillMaxWidth(0.85f)
-                            .heightIn(max = 88.dp)
+                            .fillMaxWidth(0.86f)
+                            .heightIn(max = logoMaxHeight)
                     ) {
                         val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
                         if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
@@ -975,123 +1050,255 @@ private fun SpotlightHeroBanner(
                                 alignment = Alignment.BottomStart,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 86.dp)
+                                    .heightIn(max = logoMaxHeight)
                             )
                         } else {
                             Text(
                                 text = currentItem.displayTitle,
                                 color = Color.White,
-                                fontSize = 34.sp,
-                                lineHeight = 38.sp,
+                                fontSize = if (isCompactHeight) 30.sp else 38.sp,
+                                lineHeight = if (isCompactHeight) 34.sp else 42.sp,
                                 fontWeight = FontWeight.Black,
-                                letterSpacing = (-0.5).sp,
+                                letterSpacing = (-0.6).sp,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    shadow = Shadow(
+                                        color = Color.Black.copy(alpha = 0.75f),
+                                        offset = Offset(0f, 3f),
+                                        blurRadius = 10f
+                                    )
+                                )
                             )
                         }
                     }
 
+                    // Netflix-style metadata strip: Match % · Year · Maturity · Runtime/Seasons · HD
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        if (primaryGenre != null) {
-                            Text(primaryGenre, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        if (matchPercent != null && vote >= 6.2) {
+                            Text(
+                                text = "${matchPercent}% Match",
+                                color = Color(0xFF46D369),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        } else if (ratingLabel != null) {
+                            Text(
+                                text = "★ $ratingLabel",
+                                color = Color(0xFFF5C518),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                         if (currentItem.year.isNotEmpty()) {
-                            if (primaryGenre != null) Text("•", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(currentItem.year, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        }
-                        if (runtimeOrSeasons != null) {
-                            if (primaryGenre != null || currentItem.year.isNotEmpty()) Text("•", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(runtimeOrSeasons, color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Text(
+                                text = currentItem.year,
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
                         }
                         if (cert != null) {
                             Text(
                                 text = cert,
-                                color = Color.White,
+                                color = Color.White.copy(alpha = 0.92f),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(3.dp))
                                     .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
+                        if (runtimeOrSeasons != null) {
+                            Text(
+                                text = runtimeOrSeasons,
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = "HD",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(3.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+
+                    if (genresLine.isNotEmpty()) {
+                        Text(
+                            text = genresLine,
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     if (synopsis.isNotEmpty()) {
                         Text(
                             text = synopsis,
                             color = Color.White.copy(alpha = 0.90f),
-                            fontSize = 14.5.sp,
-                            lineHeight = 20.sp,
+                            fontSize = if (isCompactHeight) 13.5.sp else 14.5.sp,
+                            lineHeight = if (isCompactHeight) 18.5.sp else 20.5.sp,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.70f),
+                                    offset = Offset(0f, 1.5f),
+                                    blurRadius = 6f
+                                )
+                            )
                         )
                     }
                 }
             }
         }
 
-        // Keep action buttons steady outside the crossfade so D-pad focus never flickers.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        // Action buttons & optional resume bar kept outside the crossfade so D-pad focus never flickers.
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 32.dp, bottom = 26.dp)
+                .padding(start = horizontalPadding, bottom = contentBottomInset)
         ) {
-            HeroPillButton(
-                text = if (hasResume) "Resume" else "Play",
-                icon = Icons.Default.PlayArrow,
-                isPrimary = true,
-                isFocused = isHeroFocused && focusedButtonIndex == 0,
-                onClick = onClickPlay
-            )
-            HeroPillButton(
-                text = "More Info",
-                icon = Icons.Default.Info,
-                isPrimary = false,
-                isFocused = isHeroFocused && focusedButtonIndex == 1,
-                onClick = onClickMoreInfo
-            )
+            if (hasResume && progressItem != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(156.dp)
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.28f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progressItem.progressFraction.toFloat().coerceIn(0.04f, 1f))
+                                .background(CineAccentRed)
+                        )
+                    }
+                    val remainingMin = (((progressItem.durationSeconds - progressItem.positionSeconds).coerceAtLeast(0.0)) / 60.0).roundToInt()
+                    if (remainingMin > 0) {
+                        Text(
+                            text = "${remainingMin}m left",
+                            color = Color.White.copy(alpha = 0.80f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HeroActionButton(
+                    text = if (hasResume) "Resume" else "Play",
+                    icon = Icons.Default.PlayArrow,
+                    isPrimary = true,
+                    isFocused = isHeroFocused && focusedButtonIndex == 0,
+                    onClick = onClickPlay
+                )
+                HeroActionButton(
+                    text = "More Info",
+                    icon = Icons.Default.Info,
+                    isPrimary = false,
+                    isFocused = isHeroFocused && focusedButtonIndex == 1,
+                    onClick = onClickMoreInfo
+                )
+            }
         }
 
+        // Optional editorial chip cleanly below top nav on the upper-right.
         if (chips.isNotEmpty()) {
             ShowcaseCardChipsRow(
                 chips = chips,
-                maxWidth = 340.dp,
+                maxWidth = 320.dp,
                 spacing = 8.dp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 24.dp, top = 22.dp)
+                    .padding(end = horizontalPadding, top = topClearance)
             )
         }
 
-        if (heroCount > 1) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 28.dp, bottom = 30.dp)
-            ) {
-                for (i in 0 until heroCount) {
-                    val isSelected = i == heroIndex
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (isSelected) 18.dp else 6.dp,
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                        label = "heroDotWidth"
-                    )
+        // Right-edge Netflix-style Maturity Rating Slab + sleek horizontal slide indicator bars.
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(bottom = contentBottomInset + 4.dp)
+        ) {
+            if (activeCert != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .height(34.dp)
+                        .background(Color(0x99141414))
+                ) {
                     Box(
                         modifier = Modifier
-                            .width(dotWidth)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (isSelected) Color.White else Color.White.copy(alpha = 0.35f))
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(Color.White.copy(alpha = 0.85f))
                     )
+                    Text(
+                        text = activeCert,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
+                        modifier = Modifier.padding(start = 12.dp, end = horizontalPadding)
+                    )
+                }
+            }
+
+            if (heroCount > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(end = horizontalPadding)
+                ) {
+                    for (i in 0 until heroCount) {
+                        val isSelected = i == heroIndex
+                        val barWidth by animateDpAsState(
+                            targetValue = if (isSelected) 22.dp else 8.dp,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            label = "heroSlideBarWidth"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(barWidth)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(
+                                    if (isSelected) Color.White else Color.White.copy(alpha = 0.34f)
+                                )
+                        )
+                    }
                 }
             }
         }
@@ -1099,49 +1306,51 @@ private fun SpotlightHeroBanner(
 }
 
 @Composable
-private fun HeroPillButton(
+private fun HeroActionButton(
     text: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     isPrimary: Boolean,
     isFocused: Boolean,
     onClick: () -> Unit
 ) {
+    val buttonShape = RoundedCornerShape(6.dp)
     val bgColor by animateColorAsState(
         targetValue = when {
             isFocused -> Color.White
-            isPrimary -> Color.White.copy(alpha = 0.92f)
-            else -> Color.White.copy(alpha = 0.20f)
+            isPrimary -> Color.White.copy(alpha = 0.86f)
+            else -> Color(0xB82E2E2E)
         },
-        animationSpec = tween(durationMillis = 100),
-        label = "heroPillBg"
+        animationSpec = tween(durationMillis = 110),
+        label = "heroActionBg"
     )
     val fgColor = if (isFocused || isPrimary) Color.Black else Color.White
-    val borderMod = if (isFocused) {
-        Modifier.border(2.5.dp, Color.White, RoundedCornerShape(50))
-    } else {
-        Modifier
+    val borderMod = when {
+        isFocused -> Modifier.border(2.5.dp, Color.White, buttonShape)
+        !isPrimary -> Modifier.border(1.dp, Color.White.copy(alpha = 0.24f), buttonShape)
+        else -> Modifier
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .graphicsLayer {
-                val s = if (isFocused) 1.05f else 1f
+                val s = if (isFocused) 1.06f else 1f
                 scaleX = s
                 scaleY = s
             }
-            .height(42.dp)
-            .clip(RoundedCornerShape(50))
+            .height(44.dp)
+            .clip(buttonShape)
             .background(bgColor)
             .then(borderMod)
+            .focusProperties { canFocus = false }
             .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp)
+            .padding(horizontal = 24.dp)
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(20.dp))
+        Icon(imageVector = icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(22.dp))
         Text(
             text = text,
             color = fgColor,
-            fontSize = 14.5.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )

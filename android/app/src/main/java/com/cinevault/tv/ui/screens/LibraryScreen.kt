@@ -76,6 +76,7 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.viewmodel.LibraryViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -137,10 +138,11 @@ fun LibraryScreen(
         return
     }
 
-    val hPad = 48.dp
+    val viewport = LocalTVViewport.current
+    val hPad = viewport.horizontalPadding
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (viewport.isCompactHeight) 12.dp else 16.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
@@ -148,7 +150,7 @@ fun LibraryScreen(
                 start = hPad,
                 end = hPad,
                 top = 12.dp,
-                bottom = 27.dp
+                bottom = viewport.verticalPadding
             )
     ) {
         Text(
@@ -316,10 +318,10 @@ fun LibraryScreen(
                     }
 
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 144.dp),
+                        columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
                         contentPadding = PaddingValues(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+                        verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(uiState.recentCards, key = { it.id }, contentType = { "recent_card" }) { card ->
@@ -365,10 +367,10 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 144.dp),
+                        columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
                         contentPadding = PaddingValues(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+                        verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(uiState.filteredCards, key = { it.id }, contentType = { "library_card" }) { card ->

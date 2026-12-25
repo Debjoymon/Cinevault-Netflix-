@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -28,6 +29,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,6 +109,8 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineVaultTVTheme
+import com.cinevault.tv.ui.theme.LocalTVViewport
+import com.cinevault.tv.ui.theme.TVViewportMetrics
 import com.cinevault.tv.util.PerfLogger
 import com.cinevault.tv.viewmodel.HomeCategory
 import kotlinx.coroutines.delay
@@ -277,7 +281,21 @@ fun CineVaultTVRoot(
         backStack.add(route)
     }
 
+    val lastOpenDetailUptimeMs = remember { AtomicLong(0L) }
+
     fun openDetail(item: MediaItem) {
+        val top = backStack.lastOrNull()
+        if (top is TVRoute.Detail &&
+            top.item.id == item.id &&
+            top.item.resolvedMediaType == item.resolvedMediaType
+        ) {
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (now - lastOpenDetailUptimeMs.get() < 350L) {
+            return
+        }
+        lastOpenDetailUptimeMs.set(now)
         PerfLogger.markSelectTitle(item.id, item.resolvedMediaType.rawValue)
         backStack.add(
             TVRoute.Detail(
@@ -350,6 +368,15 @@ fun CineVaultTVRoot(
         }
     }
 
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CineObsidian)
+    ) {
+        val viewportMetrics = remember(maxWidth, maxHeight) {
+            TVViewportMetrics(screenWidth = maxWidth, screenHeight = maxHeight)
+        }
+        CompositionLocalProvider(LocalTVViewport provides viewportMetrics) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -587,6 +614,8 @@ fun CineVaultTVRoot(
             }
         }
     }
+        }
+    }
 }
 
 @Composable
@@ -643,10 +672,13 @@ private fun CineTopNavBarTV(
         )
     }
 
+    val viewport = LocalTVViewport.current
+    val navScrimHeight = (viewport.topNavHeight + 68.dp).coerceIn(104.dp, 136.dp)
+    val navTopPad = if (viewport.isCompactHeight) 10.dp else 16.dp
     val barBackgroundModifier = if (overHeroBackdrop) {
         Modifier
             .background(scrimBrush)
-            .height(128.dp)
+            .height(navScrimHeight)
     } else {
         Modifier.background(Color.Black)
     }
@@ -658,10 +690,10 @@ private fun CineTopNavBarTV(
             .then(barBackgroundModifier)
             .statusBarsPadding()
             .padding(
-                start = 48.dp,
-                end = 48.dp,
-                top = 16.dp,
-                bottom = if (overHeroBackdrop) 0.dp else 12.dp
+                start = viewport.horizontalPadding,
+                end = viewport.horizontalPadding,
+                top = navTopPad,
+                bottom = if (overHeroBackdrop) 0.dp else viewport.topNavBottomSpacing
             )
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
@@ -676,7 +708,7 @@ private fun CineTopNavBarTV(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(viewport.topNavHeight)
         ) {
             // Left: Rounded-square profile/settings avatar with subtle dropdown chevron.
             val settingsSelected = activeTab == TopTab.SETTINGS
