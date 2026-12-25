@@ -1,5 +1,6 @@
 package com.cinevault.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,8 +38,10 @@ fun SeeAllScreen(
     title: String,
     items: List<MediaItem>,
     onBack: () -> Unit,
-    onOpenDetail: (MediaItem) -> Unit
+    onOpenDetail: (MediaItem) -> Unit,
+    isRouteActive: Boolean = true
 ) {
+    BackHandler(enabled = isRouteActive, onBack = onBack)
     val store = CineVaultApplication.instance.libraryStore
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()

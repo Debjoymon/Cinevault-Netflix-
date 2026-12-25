@@ -138,6 +138,7 @@ internal fun DetailHeroSection(
     vPad: Dp,
     topSafePad: Dp = vPad,
     sharedPosterModifier: Modifier,
+    previewBackdropRequest: ImageRequest? = null,
     backdropRequest: ImageRequest?,
     logoRequest: ImageRequest?,
     stillZoomProvider: () -> Float,
@@ -193,32 +194,50 @@ internal fun DetailHeroSection(
             .height(heroHeight)
             .clipToBounds()
     ) {
-        // Backdrop with shared element transition and slow zoom
+        // Backdrop with instant RAM-cached preview layer underneath the high-res 1280x720 hero
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .then(sharedPosterModifier)
         ) {
-            if (backdropRequest != null) {
-                val painter = rememberAsyncImagePainter(model = backdropRequest)
-                if (painter.state is AsyncImagePainter.State.Error) {
+            val heroPainter = backdropRequest?.let { rememberAsyncImagePainter(model = it) }
+            val heroLoaded = heroPainter?.state is AsyncImagePainter.State.Success
+            val previewPainter = if (!heroLoaded && previewBackdropRequest != null) {
+                rememberAsyncImagePainter(model = previewBackdropRequest)
+            } else {
+                null
+            }
+            val heroModifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val zoom = stillZoomProvider()
+                    scaleX = zoom
+                    scaleY = zoom
+                }
+
+            if (previewPainter != null && previewPainter.state !is AsyncImagePainter.State.Error) {
+                Image(
+                    painter = previewPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = heroModifier
+                )
+            }
+
+            if (heroPainter != null) {
+                if (heroPainter.state is AsyncImagePainter.State.Error && previewPainter == null) {
                     PosterFallbackBox(title = resolvedTitle)
                 } else {
                     Image(
-                        painter = painter,
+                        painter = heroPainter,
                         contentDescription = resolvedTitle,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val zoom = stillZoomProvider()
-                                scaleX = zoom
-                                scaleY = zoom
-                            }
+                        modifier = heroModifier
                     )
                 }
-            } else {
+            } else if (previewPainter == null) {
                 PosterFallbackBox(title = resolvedTitle)
             }
         }

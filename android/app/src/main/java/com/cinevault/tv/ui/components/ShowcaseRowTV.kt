@@ -2,7 +2,6 @@ package com.cinevault.tv.ui.components
 
 import android.content.Context
 import android.view.ViewGroup
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -10,10 +9,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -100,6 +95,7 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
+import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
@@ -110,6 +106,7 @@ import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.model.ChipType
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -130,8 +127,8 @@ import kotlin.math.roundToInt
  */
 val SHOWCASE_SPRING = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 420f,
-    visibilityThreshold = 0.0005f
+    stiffness = 820f,
+    visibilityThreshold = 0.004f
 )
 
 val CARD_CORNER = 8.dp
@@ -411,20 +408,57 @@ fun ShowcaseRowTV(
     LaunchedEffect(activeItemKey, isRowActive, isRouteActive) {
         val quick = trailerRepository.quickFallbackMetadata(activeItem)
         activeMetadata = quick
-        quick.logoUrl?.let { prefetchedLogos[activeItemKey] = it }
-        quick.backdropUrl?.let { prefetchedBackdrops[activeItemKey] = it }
+        quick.logoUrl?.let { if (prefetchedLogos[activeItemKey] != it) prefetchedLogos[activeItemKey] = it }
+        quick.backdropUrl?.let { if (prefetchedBackdrops[activeItemKey] != it) prefetchedBackdrops[activeItemKey] = it }
         if (!isRowActive || !isRouteActive) return@LaunchedEffect
-        delay(60L)
+        delay(220L)
         val resolved = trailerRepository.resolvePreviewMetadata(activeItem, allowNetwork = true)
         activeMetadata = resolved
         resolved.logoUrl?.let { url ->
-            prefetchedLogos[activeItemKey] = url
+            if (prefetchedLogos[activeItemKey] != url) prefetchedLogos[activeItemKey] = url
             context.imageLoader.enqueue(buildLogoRequest(context, url))
+            // Also warm DetailScreen/WatchScreen's 640x220 logo slot so transitions never flicker.
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(640, 220)
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            )
         }
-        resolved.backdropUrl?.let { prefetchedBackdrops[activeItemKey] = it }
+        resolved.backdropUrl?.let { if (prefetchedBackdrops[activeItemKey] != it) prefetchedBackdrops[activeItemKey] = it }
 
-        // Quietly warm immediate left/right neighbors after the active card settles.
-        delay(80L)
+        // Quietly warm DetailScreen's 1280x720 hero backdrop and TMDB detail bundle after settling.
+        delay(120L)
+        val detailHeroUrl = activeItem.backdropURL ?: resolved.backdropUrl
+        if (!detailHeroUrl.isNullOrBlank()) {
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(detailHeroUrl)
+                    .crossfade(false)
+                    .allowRgb565(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .size(1280, 720)
+                    .scale(Scale.FILL)
+                    .build()
+            )
+        }
+        val tmdb = CineVaultApplication.instance.tmdbService
+        if (activeItem.resolvedMediaType == MediaType.TV) {
+            if (tmdb.cachedTVDetail(activeItem.id) == null) {
+                runCatching { tmdb.fetchTVDetail(activeItem.id) }
+            }
+        } else {
+            if (tmdb.cachedMovieDetail(activeItem.id) == null) {
+                runCatching { tmdb.fetchMovieDetail(activeItem.id) }
+            }
+        }
+
+        // Quietly warm immediate left/right neighbors only after the viewer settles on a card.
+        delay(280L)
         for (delta in intArrayOf(1, -1)) {
             val neighbor = items.getOrNull(safeSelectedCol + delta) ?: continue
             val nKey = "${neighbor.resolvedMediaType.rawValue}:${neighbor.id}"
@@ -435,18 +469,19 @@ fun ShowcaseRowTV(
                 trailerRepository.resolvePreviewMetadata(neighbor, allowNetwork = true)
             }
             nMeta.logoUrl?.let { url ->
-                prefetchedLogos[nKey] = url
+                if (prefetchedLogos[nKey] != url) prefetchedLogos[nKey] = url
                 context.imageLoader.enqueue(buildLogoRequest(context, url))
             }
-            nMeta.backdropUrl?.let { prefetchedBackdrops[nKey] = it }
+            nMeta.backdropUrl?.let { if (prefetchedBackdrops[nKey] != it) prefetchedBackdrops[nKey] = it }
         }
     }
 
-    // Immediate non-blocking Coil prefetch for upcoming w342 posters and w780 backdrops.
+    // Debounced Coil prefetch for nearby w342 posters and w780 backdrops so fast D-pad scrolling stays fluid.
     LaunchedEffect(safeSelectedCol, isRowActive, isAdjacentRow, isRouteActive, items.size) {
         if (!isRouteActive || (!isRowActive && !isAdjacentRow)) return@LaunchedEffect
+        delay(120L)
         val loader = context.imageLoader
-        val backdropRange = if (isRowActive) (safeSelectedCol - 2)..(safeSelectedCol + 3) else safeSelectedCol..safeSelectedCol
+        val backdropRange = if (isRowActive) (safeSelectedCol - 1)..(safeSelectedCol + 1) else safeSelectedCol..safeSelectedCol
         for (idx in backdropRange) {
             val it = items.getOrNull(idx) ?: continue
             val k = "${it.resolvedMediaType.rawValue}:${it.id}"
@@ -455,7 +490,7 @@ fun ShowcaseRowTV(
             }
             it.cardBackdropURL?.let { url -> loader.enqueue(buildBackdropRequest(context, url)) }
         }
-        val posterRange = if (isRowActive) (safeSelectedCol - 1)..(safeSelectedCol + 7) else safeSelectedCol..(safeSelectedCol + 5)
+        val posterRange = if (isRowActive) safeSelectedCol..(safeSelectedCol + 4) else safeSelectedCol..(safeSelectedCol + 3)
         for (idx in posterRange) {
             val it = items.getOrNull(idx) ?: continue
             it.cardPosterURL?.let { url -> loader.enqueue(buildPosterRequest(context, url)) }
@@ -469,10 +504,10 @@ fun ShowcaseRowTV(
         settledOnCard = false
         dwellForTrailer = false
         if (!isRowActive || !isContentFocused || !isRouteActive) return@LaunchedEffect
-        delay(160L)
+        delay(240L)
         settledOnCard = true
         if (!autoplayAllowed) return@LaunchedEffect
-        delay(720L)
+        delay(760L)
         dwellForTrailer = true
     }
     val shouldPlayActiveVideo = dwellForTrailer &&
@@ -482,7 +517,7 @@ fun ShowcaseRowTV(
         autoplayAllowed &&
         activeMetadata.source != null
 
-    // Lazy, isolated info-chip loader so chips never delay main metadata or trailer previews.
+    // Lazy, debounced info-chip loader so rapid D-pad presses never trigger chip requests.
     var loadedChipsKey by remember(row.id) { mutableStateOf<String?>(null) }
     var loadedRemoteChips by remember(row.id) { mutableStateOf<List<CardChip>>(emptyList()) }
     var dwellForChips by remember(activeItemKey) { mutableStateOf(false) }
@@ -491,6 +526,7 @@ fun ShowcaseRowTV(
         if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
             return@LaunchedEffect
         }
+        delay(280L)
         val requestedKey = activeItemKey
         val chips = trailerRepository.loadCardChips(activeItem)
         if (requestedKey == activeItemKey) {
@@ -531,12 +567,12 @@ fun ShowcaseRowTV(
         !row.isContinueWatching &&
         activeCandidateChips.isNotEmpty()
 
-    // Tiny integer-keyed sliding window so intermediate spring frames trigger zero recomposition.
+    // Tight integer-keyed sliding window so intermediate spring frames trigger zero recomposition.
     val visibleRange by remember(items.size, isRowActive) {
         derivedStateOf {
             val pos = hPosAnim.value
-            val lead = if (isRowActive) 2 else 1
-            val trail = if (isRowActive) 6 else 5
+            val lead = if (isRowActive) 1 else 0
+            val trail = if (isRowActive) 5 else 4
             val start = (floor(pos).toInt() - lead).coerceIn(0, items.lastIndex)
             val end = (ceil(pos).toInt() + trail).coerceIn(start, items.lastIndex)
             start..end
@@ -550,6 +586,7 @@ fun ShowcaseRowTV(
         animationSpec = SHOWCASE_SPRING,
         label = "showcaseFocusBoost"
     )
+    val focusBoostProvider = remember(focusBoostState) { { focusBoostState.value } }
     val latestOnTapCard by rememberUpdatedState(onTapCard)
     val latestOnLongPressCard by rememberUpdatedState(onLongPressCard)
 
@@ -627,7 +664,7 @@ fun ShowcaseRowTV(
                     val itemKey = "${item.resolvedMediaType.rawValue}:${item.id}"
                     val isSelected = colIndex == safeSelectedCol
                     val keepBackdropMounted = if (isRowActive) {
-                        abs(colIndex - safeSelectedCol) <= 2
+                        abs(colIndex - safeSelectedCol) <= 1
                     } else {
                         isAdjacentRow && isSelected
                     }
@@ -649,6 +686,12 @@ fun ShowcaseRowTV(
                         ?: 0f
 
                     key(cardKey) {
+                        val cardExpandProvider = remember(colIndex, hPosAnim, rowExpandProvider) {
+                            {
+                                val d = colIndex - hPosAnim.value
+                                (1f - abs(d)).coerceIn(0f, 1f) * rowExpandProvider().coerceIn(0f, 1f)
+                            }
+                        }
                         ShowcaseCardNode(
                             item = item,
                             cardKey = cardKey,
@@ -661,12 +704,9 @@ fun ShowcaseRowTV(
                             focusStrokePx = focusStrokePx,
                             restingStrokePx = restingStrokePx,
                             progressHeightPx = progressHeightPx,
-                            expandProvider = {
-                                val d = colIndex - hPosAnim.value
-                                (1f - abs(d)).coerceIn(0f, 1f) * rowExpandProvider().coerceIn(0f, 1f)
-                            },
+                            expandProvider = cardExpandProvider,
                             rowExpandProvider = rowExpandProvider,
-                            focusBoostProvider = { focusBoostState.value },
+                            focusBoostProvider = focusBoostProvider,
                             isContentFocusedProvider = isContentFocusedProvider,
                             isSettledActive = isRowActive && isSelected && settledOnCard,
                             keepBackdropMounted = keepBackdropMounted,
@@ -1056,11 +1096,10 @@ private fun ShowcaseCardNode(
         // Layer 4: Static gradient scrim + clear title logo + lazy bottom-right info chips.
         if (keepBackdropMounted) {
             val density = LocalDensity.current
-            val textMeasurer = rememberTextMeasurer()
             val chipsAlpha = remember(cardKey) { Animatable(0f) }
             LaunchedEffect(showChips, cardKey) {
                 if (showChips) {
-                    chipsAlpha.animateTo(1f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
+                    chipsAlpha.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
                 } else {
                     chipsAlpha.snapTo(0f)
                 }
@@ -1068,17 +1107,22 @@ private fun ShowcaseCardNode(
 
             val chipSpacingDp = 8.dp
             val maxChipsWidthDp = expandedWidth * 0.62f
-            val (fittedChips, fittedChipsWidthPx) = remember(chips, expandedWPx, density) {
-                val maxPx = with(density) { maxChipsWidthDp.toPx() }
-                val spacePx = with(density) { chipSpacingDp.toPx() }
-                val chromePx = with(density) { (10.dp + 16.dp + 6.dp + 10.dp).toPx() }
-                selectFittingChips(
-                    candidates = chips,
-                    maxTotalWidthPx = maxPx,
-                    spacingPx = spacePx,
-                    chromePerChipPx = chromePx,
-                    textMeasurer = textMeasurer
-                )
+            val (fittedChips, fittedChipsWidthPx) = if (chips.isEmpty()) {
+                emptyList<CardChip>() to 0f
+            } else {
+                val textMeasurer = rememberTextMeasurer()
+                remember(chips, expandedWPx, density) {
+                    val maxPx = with(density) { maxChipsWidthDp.toPx() }
+                    val spacePx = with(density) { chipSpacingDp.toPx() }
+                    val chromePx = with(density) { (10.dp + 16.dp + 6.dp + 10.dp).toPx() }
+                    selectFittingChips(
+                        candidates = chips,
+                        maxTotalWidthPx = maxPx,
+                        spacingPx = spacePx,
+                        chromePerChipPx = chromePx,
+                        textMeasurer = textMeasurer
+                    )
+                }
             }
             val logoMaxWidth = if (showChips && fittedChips.isNotEmpty()) {
                 val chipsDp = with(density) { fittedChipsWidthPx.toDp() }
@@ -1381,183 +1425,141 @@ fun ShowcaseMetadataPanel(
     horizontalPadding: Dp,
     maxWidth: Dp
 ) {
-    val contentKey = "${item.resolvedMediaType.rawValue}:${item.id}"
-    val snapshots = remember { HashMap<String, Triple<MediaItem, TrailerMetadata?, PlaybackProgressItem?>>() }
-    SideEffect {
-        snapshots[contentKey] = Triple(item, metadata, progressItem)
-        if (snapshots.size > 8) {
-            snapshots.keys.firstOrNull { it != contentKey }?.let(snapshots::remove)
+    val primaryGenre = metadata?.genres?.firstOrNull()?.takeIf { it.isNotBlank() }
+    val runtimeOrSeasons = metadata?.runtimeOrSeasons?.takeIf { it.isNotBlank() }
+    val certification = metadata?.certification?.takeIf { it.isNotBlank() }
+    val rating = item.voteAverage?.takeIf { it > 0.0 }
+
+    val synopsis = metadata?.overview?.takeIf { it.isNotBlank() }
+        ?: item.overview?.takeIf { it.isNotBlank() }
+        ?: if (isContinueWatching && progressItem?.episodeTitle?.isNotBlank() == true) {
+            progressItem.episodeTitle
+        } else {
+            ""
         }
-    }
-    AnimatedContent(
-        targetState = contentKey,
-        transitionSpec = {
-            (fadeIn(tween(durationMillis = 150, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(durationMillis = 150, easing = FastOutSlowInEasing)) { 6 }) togetherWith
-                fadeOut(tween(durationMillis = 60))
-        },
-        label = "showcaseMetadataCrossfade",
+
+    val hasContinueProgress = isContinueWatching && progressItem != null
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
             .padding(start = horizontalPadding, end = horizontalPadding, top = 10.dp)
             .widthIn(max = maxWidth)
-    ) { renderedKey ->
-        val snapshot = if (renderedKey == contentKey) null else snapshots[renderedKey]
-        val currentItem = snapshot?.first ?: item
-        val currentMeta = if (renderedKey == contentKey) metadata else snapshot?.second
-        val currentProgress = if (renderedKey == contentKey) progressItem else snapshot?.third
-
-        val primaryGenre = currentMeta?.genres?.firstOrNull()?.takeIf { it.isNotBlank() }
-        val runtimeOrSeasons = currentMeta?.runtimeOrSeasons?.takeIf { it.isNotBlank() }
-        val certification = currentMeta?.certification?.takeIf { it.isNotBlank() }
-        val rating = currentItem.voteAverage?.takeIf { it > 0.0 }
-
-        val synopsis = currentMeta?.overview?.takeIf { it.isNotBlank() }
-            ?: currentItem.overview?.takeIf { it.isNotBlank() }
-            ?: if (isContinueWatching && currentProgress?.episodeTitle?.isNotBlank() == true) {
-                currentProgress.episodeTitle
-            } else {
-                ""
-            }
-
-        val hasContinueProgress = isContinueWatching && currentProgress != null
-        var trimmedSynopsis by remember(renderedKey, synopsis) { mutableStateOf<String?>(null) }
-        val displayedSynopsis = trimmedSynopsis ?: synopsis
-
-        Column(
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            .fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val hasPrimaryMeta = hasContinueProgress || rating != null || certification != null
-                if (hasContinueProgress) {
-                    val resumeLabel = if (currentProgress!!.season != null && currentProgress.episode != null) {
-                        "S${currentProgress.season} E${currentProgress.episode}"
-                    } else {
-                        "Resume"
-                    }
+            val hasPrimaryMeta = hasContinueProgress || rating != null || certification != null
+            if (hasContinueProgress) {
+                val resumeLabel = if (progressItem!!.season != null && progressItem.episode != null) {
+                    "S${progressItem.season} E${progressItem.episode}"
+                } else {
+                    "Resume"
+                }
+                Text(
+                    text = resumeLabel,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                ShowcaseMetaDot()
+                Text(
+                    text = progressItem.formattedRemaining,
+                    color = CineTextSecondary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            } else {
+                if (primaryGenre != null) {
                     Text(
-                        text = resumeLabel,
+                        text = primaryGenre,
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    ShowcaseMetaDot()
-                    Text(
-                        text = currentProgress.formattedRemaining,
-                        color = CineTextSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                } else {
-                    if (primaryGenre != null) {
-                        Text(
-                            text = primaryGenre,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (currentItem.year.isNotEmpty()) {
-                        if (primaryGenre != null) ShowcaseMetaDot()
-                        Text(
-                            text = currentItem.year,
-                            color = Color.White.copy(alpha = 0.82f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
-                    if (runtimeOrSeasons != null) {
-                        if (primaryGenre != null || currentItem.year.isNotEmpty()) ShowcaseMetaDot()
-                        Text(
-                            text = runtimeOrSeasons,
-                            color = Color.White.copy(alpha = 0.82f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
-                    if (certification != null) {
-                        ShowcaseMetaTag(text = certification, highlighted = true)
-                    }
-                    if (rating != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = null,
-                                tint = Color(0xFFFFC107),
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = currentItem.formattedRating,
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-                if (hasContinueProgress && currentItem.year.isNotEmpty()) {
-                    ShowcaseMetaDot()
-                    Text(
-                        text = currentItem.year,
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-                if (hasContinueProgress && primaryGenre != null) {
-                    if (hasPrimaryMeta) ShowcaseMetaDot()
-                    Text(
-                        text = primaryGenre,
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            Text(
-                text = displayedSynopsis,
-                color = CineTextPrimary.copy(alpha = 0.88f),
-                fontSize = 14.sp,
-                lineHeight = 19.5.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { result ->
-                    if (trimmedSynopsis == null && result.lineCount >= 2 && result.isLineEllipsized(1)) {
-                        val lineEnd = result.getLineEnd(1, visibleEnd = true)
-                        if (lineEnd in 1 until synopsis.length) {
-                            val slice = synopsis.substring(0, lineEnd)
-                            val lastSpace = slice.lastIndexOf(' ')
-                            val wordSafe = if (lastSpace > 0) {
-                                slice.substring(0, lastSpace).trimEnd(',', ';', ':', '.', '-', ' ')
-                            } else {
-                                slice.trimEnd()
-                            }
-                            if (wordSafe.isNotEmpty()) {
-                                trimmedSynopsis = "$wordSafe…"
-                            }
-                        }
+                if (item.year.isNotEmpty()) {
+                    if (primaryGenre != null) ShowcaseMetaDot()
+                    Text(
+                        text = item.year,
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+                if (runtimeOrSeasons != null) {
+                    if (primaryGenre != null || item.year.isNotEmpty()) ShowcaseMetaDot()
+                    Text(
+                        text = runtimeOrSeasons,
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+                if (certification != null) {
+                    ShowcaseMetaTag(text = certification, highlighted = true)
+                }
+                if (rating != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFFFC107),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = item.formattedRating,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
-                },
-                modifier = Modifier.heightIn(min = 20.dp, max = 41.dp)
-            )
+                }
+            }
+            if (hasContinueProgress && item.year.isNotEmpty()) {
+                ShowcaseMetaDot()
+                Text(
+                    text = item.year,
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+            if (hasContinueProgress && primaryGenre != null) {
+                if (hasPrimaryMeta) ShowcaseMetaDot()
+                Text(
+                    text = primaryGenre,
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
+        Text(
+            text = synopsis,
+            color = CineTextPrimary.copy(alpha = 0.88f),
+            fontSize = 14.sp,
+            lineHeight = 19.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.heightIn(min = 20.dp, max = 41.dp)
+        )
     }
 }
 

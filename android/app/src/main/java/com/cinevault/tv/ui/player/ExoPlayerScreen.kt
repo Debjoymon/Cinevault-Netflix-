@@ -89,6 +89,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
@@ -145,7 +146,9 @@ fun ExoPlayerScreen(
     introEndSeconds: Double? = null,
     recapStartSeconds: Double? = null,
     recapEndSeconds: Double? = null,
-    requestHeaders: Map<String, String> = emptyMap()
+    requestHeaders: Map<String, String> = emptyMap(),
+    isRouteActive: Boolean = true,
+    showInitialCurtain: Boolean = true
 ) {
     val context = LocalContext.current
     val downloadManager = remember { CineVaultApplication.instance.downloadManager }
@@ -529,7 +532,7 @@ fun ExoPlayerScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = isRouteActive) {
         when {
             showSourcePicker -> {
                 showSourcePicker = false
@@ -887,11 +890,11 @@ fun ExoPlayerScreen(
             )
         }
 
-        // First-frame loading screen: black background, title art/logo, and small spinner (fades out over 300ms)
+        // First-frame loading screen (suppressed when WatchScreen's unified cinema launch curtain is active)
         AnimatedVisibility(
-            visible = !hasRenderedFirstFrame && audioPlaybackError == null,
+            visible = showInitialCurtain && !hasRenderedFirstFrame && audioPlaybackError == null,
             enter = EnterTransition.None,
-            exit = fadeOut(tween(300)),
+            exit = fadeOut(tween(340)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -901,14 +904,23 @@ fun ExoPlayerScreen(
                     .background(Color.Black)
             ) {
                 if (!backdropUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
+                    val cachedBackdropRequest = remember(backdropUrl) {
+                        ImageRequest.Builder(context)
                             .data(backdropUrl)
-                            .crossfade(200)
-                            .build(),
+                            .crossfade(false)
+                            .allowRgb565(false)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .size(1280, 720)
+                            .scale(Scale.FILL)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = cachedBackdropRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alpha = 0.24f,
+                        alignment = Alignment.TopCenter,
+                        alpha = 0.28f,
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
@@ -931,11 +943,17 @@ fun ExoPlayerScreen(
                     modifier = Modifier.padding(horizontal = 64.dp)
                 ) {
                     if (!logoUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
+                        val cachedLogoRequest = remember(logoUrl) {
+                            ImageRequest.Builder(context)
                                 .data(logoUrl)
-                                .crossfade(200)
-                                .build(),
+                                .crossfade(false)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .size(640, 220)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = cachedLogoRequest,
                             contentDescription = title,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier

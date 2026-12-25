@@ -58,12 +58,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -591,9 +585,19 @@ fun DetailScreen(
         }
     }
 
+    val quickMeta = remember(uniqueMediaKey) {
+        app.trailerRepository.quickFallbackMetadata(item)
+    }
+
     fun launchWatch(season: Int?, episode: Int?, episodeTitle: String?, resumeSeconds: Double?) {
         isLaunchingWatch = true
         playerHolder.stopAndDetach(detailCardKey)
+        val watchBackdrop = movieDetail?.backdropURL
+            ?: showDetail?.backdropURL
+            ?: item.backdropURL
+            ?: quickMeta.backdropUrl
+            ?: item.posterURL
+        val watchLogo = movieDetail?.logoURL ?: showDetail?.logoURL ?: quickMeta.logoUrl
         onOpenWatch(
             WatchTarget(
                 tmdbId = item.id,
@@ -601,7 +605,7 @@ fun DetailScreen(
                 title = movieDetail?.title ?: showDetail?.name ?: item.displayTitle,
                 year = movieDetail?.year ?: showDetail?.year ?: item.year,
                 posterPath = movieDetail?.posterPath ?: showDetail?.posterPath ?: item.posterPath,
-                backdropURL = movieDetail?.backdropURL ?: showDetail?.backdropURL ?: item.backdropURL,
+                backdropURL = watchBackdrop,
                 imdbId = movieDetail?.resolvedImdbId ?: showDetail?.resolvedImdbId ?: resolvedPrefetchImdbId,
                 season = season,
                 episode = episode,
@@ -612,7 +616,7 @@ fun DetailScreen(
                 },
                 initialStreamTitle = activeProgress?.streamTitle?.takeIf { resumeSeconds != null },
                 resumeTimeSeconds = resumeSeconds,
-                logoURL = movieDetail?.logoURL ?: showDetail?.logoURL,
+                logoURL = watchLogo,
                 overview = movieDetail?.overview ?: showDetail?.overview ?: item.overview
             )
         )
@@ -666,12 +670,13 @@ fun DetailScreen(
     }
 
     val resolvedTitle = movieDetail?.title ?: showDetail?.name ?: item.displayTitle
-    val resolvedOverview = (movieDetail?.overview ?: showDetail?.overview ?: item.overview)?.trim()?.takeIf { it.isNotEmpty() }
-    val resolvedArt = movieDetail?.backdropURL ?: showDetail?.backdropURL ?: item.backdropURL ?: item.posterURL
-    val resolvedLogo = movieDetail?.logoURL ?: showDetail?.logoURL
+    val resolvedOverview = (movieDetail?.overview ?: showDetail?.overview ?: item.overview ?: quickMeta.overview)?.trim()?.takeIf { it.isNotEmpty() }
+    val resolvedArt = movieDetail?.backdropURL ?: showDetail?.backdropURL ?: item.backdropURL ?: quickMeta.backdropUrl ?: item.posterURL
+    val resolvedLogo = movieDetail?.logoURL ?: showDetail?.logoURL ?: quickMeta.logoUrl
     val resolvedYear = movieDetail?.year ?: showDetail?.year ?: item.year
     val resolvedRuntime = movieDetail?.formattedRuntime?.takeIf { it.isNotEmpty() }
         ?: showDetail?.numberOfSeasons?.takeIf { it > 0 }?.let { "$it Season${if (it == 1) "" else "s"}" }
+        ?: quickMeta.runtimeOrSeasons?.takeIf { it.isNotBlank() }
         ?: ""
     val resolvedGenres = remember(movieDetail, showDetail, item.genreIds) {
         val loaded = (movieDetail?.genres ?: showDetail?.genres).orEmpty()
@@ -679,7 +684,7 @@ fun DetailScreen(
             .filter { it.isNotEmpty() }
         if (loaded.isNotEmpty()) loaded else TrailerRepository.genreNamesFor(item.genreIds)
     }
-    val resolvedCert = (movieDetail?.certification ?: showDetail?.certification)?.trim()?.takeIf { it.isNotEmpty() }
+    val resolvedCert = (movieDetail?.certification ?: showDetail?.certification ?: quickMeta.certification)?.trim()?.takeIf { it.isNotEmpty() }
     val contentWarnings = (movieDetail?.contentWarnings ?: showDetail?.contentWarnings).orEmpty()
     val moodTags = remember(movieDetail, showDetail) {
         (movieDetail?.keywords ?: showDetail?.keywords).orEmpty()
@@ -823,18 +828,6 @@ fun DetailScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
-            .onPreviewKeyEvent { event ->
-                if (isRouteActive &&
-                    event.type == KeyEventType.KeyDown &&
-                    event.nativeKeyEvent.repeatCount == 0 &&
-                    event.key == Key.Escape
-                ) {
-                    handleDetailBack()
-                    true
-                } else {
-                    false
-                }
-            }
     ) {
         val viewport = LocalTVViewport.current
         val hPad = viewport.horizontalPadding
@@ -941,6 +934,20 @@ fun DetailScreen(
             }
         }
 
+        // Exact match to ShowcaseRowTV / MoviePosterCardTV's Coil RAM cache key so frame 0 is painted instantly.
+        val previewBackdropUrl = item.cardBackdropURL
+        val previewBackdropRequest = remember(previewBackdropUrl) {
+            previewBackdropUrl?.let { url ->
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .size(780, 439)
+                    .scale(Scale.FILL)
+                    .build()
+            }
+        }
         val backdropRequest = remember(resolvedArt) {
             resolvedArt?.let { url ->
                 ImageRequest.Builder(context)
@@ -1010,6 +1017,7 @@ fun DetailScreen(
                     vPad = vPad,
                     topSafePad = topSafePad,
                     sharedPosterModifier = sharedPosterModifier,
+                    previewBackdropRequest = previewBackdropRequest,
                     backdropRequest = backdropRequest,
                     logoRequest = logoRequest,
                     stillZoomProvider = { stillZoom.value },

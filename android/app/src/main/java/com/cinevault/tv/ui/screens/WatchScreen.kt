@@ -2,6 +2,7 @@ package com.cinevault.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -11,7 +12,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
@@ -73,14 +73,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.OfflineDownloadState
 import com.cinevault.tv.model.ParsedStream
-import com.cinevault.tv.model.PosterGradientPalette
 import com.cinevault.tv.model.StreamItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
@@ -98,7 +98,6 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -106,7 +105,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun WatchScreen(
     target: WatchTarget,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isRouteActive: Boolean = true
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -223,7 +223,6 @@ fun WatchScreen(
     }
     var autoLaunchedSession by remember(target.id) { mutableStateOf(initialAutoStream != null) }
     var didCompleteInitialReveal by remember(target.id) { mutableStateOf(false) }
-    var palette by remember(target.id) { mutableStateOf<PosterGradientPalette?>(null) }
     var drawerSeason by remember(target.id) { mutableIntStateOf(selectedSeason) }
     var drawerEpisodes by remember(target.id) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var isLoadingDrawerEpisodes by remember(target.id) { mutableStateOf(false) }
@@ -332,11 +331,6 @@ fun WatchScreen(
     }
 
     LaunchedEffect(target.id) {
-        val art = target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" } ?: target.backdropURL
-        palette = PosterColorExtractor.extractPalette(context, context.imageLoader, "${target.mediaType.rawValue}:${target.tmdbId}", art)
-    }
-
-    LaunchedEffect(target.id) {
         if (target.mediaType == MediaType.TV && target.tmdbId > 0) {
             if (loadedSeasons.isEmpty()) {
                 runCatching { tmdb.fetchTVDetail(target.tmdbId) }.getOrNull()?.let { bundle ->
@@ -420,10 +414,12 @@ fun WatchScreen(
     }
 
     val isPlayerMounted = showPlayer && activeStream != null
-    val showNetflixLaunchCurtain = !didCompleteInitialReveal && isAutoSelectingFirstSource && !isPlayerMounted
-    val bgPrimary = palette?.primaryColor ?: CineObsidian
+    val showNetflixLaunchCurtain = !didCompleteInitialReveal &&
+        playbackError == null &&
+        (isAutoSelectingFirstSource || (autoLaunchedSession && isPlayerMounted))
+    val bgPrimary = CineObsidian
 
-    BackHandler(enabled = showNetflixLaunchCurtain) {
+    BackHandler(enabled = isRouteActive && showNetflixLaunchCurtain) {
         didAutoLaunchInitial = true
         onBack()
     }
@@ -455,6 +451,7 @@ fun WatchScreen(
                 }
                 ExoPlayerScreen(
                     streamUrl = stream.url,
+                    isRouteActive = isRouteActive,
                     title = target.title,
                     subtitle = activePlayerSubtitle,
                     resumeTimeSeconds = resumeSecondsForPlayer,
@@ -678,6 +675,7 @@ fun WatchScreen(
                         }
                     },
                     initialShowControls = !autoLaunchedSession,
+                    showInitialCurtain = !showNetflixLaunchCurtain,
                     onFirstFrameRendered = {
                         didCompleteInitialReveal = true
                     }
@@ -686,9 +684,9 @@ fun WatchScreen(
 
             AnimatedVisibility(
                 visible = showNetflixLaunchCurtain,
-                enter = fadeIn(tween(180, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(420, easing = FastOutSlowInEasing)) +
-                    scaleOut(targetScale = 1.06f, animationSpec = tween(420, easing = FastOutSlowInEasing)),
+                enter = EnterTransition.None,
+                exit = fadeOut(tween(380, easing = FastOutSlowInEasing)) +
+                    scaleOut(targetScale = 1.04f, animationSpec = tween(380, easing = FastOutSlowInEasing)),
                 modifier = Modifier.fillMaxSize()
             ) {
                 NetflixLaunchOverlay(
@@ -697,7 +695,7 @@ fun WatchScreen(
                     backdropUrl = target.backdropURL
                         ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
                     logoUrl = target.logoURL,
-                    accentColor = bgPrimary
+                    accentColor = CineAccentRed
                 )
             }
         }
@@ -1209,13 +1207,22 @@ private fun NetflixLaunchOverlay(
         val spinnerSize = (maxHeight * 0.12f).coerceIn(52.dp, 84.dp)
         val launchLogoHeight = (maxHeight * 0.19f).coerceIn(72.dp, 140.dp)
         if (!backdropUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val backdropRequest = remember(backdropUrl) {
+                ImageRequest.Builder(context)
                     .data(backdropUrl)
-                    .crossfade(280)
-                    .build(),
+                    .crossfade(false)
+                    .allowRgb565(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .size(1280, 720)
+                    .scale(Scale.FILL)
+                    .build()
+            }
+            AsyncImage(
+                model = backdropRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -1300,11 +1307,17 @@ private fun NetflixLaunchOverlay(
 
             var launchLogoFailed by remember(logoUrl) { mutableStateOf(false) }
             if (!logoUrl.isNullOrBlank() && !launchLogoFailed) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
+                val logoRequest = remember(logoUrl) {
+                    ImageRequest.Builder(context)
                         .data(logoUrl)
-                        .crossfade(200)
-                        .build(),
+                        .crossfade(false)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .size(640, 220)
+                        .build()
+                }
+                AsyncImage(
+                    model = logoRequest,
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
                     onError = { launchLogoFailed = true },

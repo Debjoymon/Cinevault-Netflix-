@@ -84,9 +84,9 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
         }
         .allowHardware(true)
         .allowRgb565(true)
-        .bitmapFactoryMaxParallelism(4)
+        .bitmapFactoryMaxParallelism(2)
         .respectCacheHeaders(false)
-        .crossfade(120)
+        .crossfade(false)
         .build()
 
     companion object {

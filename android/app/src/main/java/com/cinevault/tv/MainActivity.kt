@@ -6,15 +6,13 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -91,7 +89,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
@@ -152,6 +152,39 @@ val LocalActiveSharedCardKey = androidx.compose.runtime.staticCompositionLocalOf
 
 class MainActivity : ComponentActivity() {
     private val deepLinkWatchId = mutableStateOf<String?>(null)
+    private var consumedBackKeyCode: Int = 0
+
+    override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+        val code = event.keyCode
+        val isBackKey = code == AndroidKeyEvent.KEYCODE_BACK ||
+            code == AndroidKeyEvent.KEYCODE_ESCAPE ||
+            code == AndroidKeyEvent.KEYCODE_BUTTON_B
+        if (isBackKey) {
+            val imeVisible = ViewCompat.getRootWindowInsets(window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (!imeVisible) {
+                when (event.action) {
+                    AndroidKeyEvent.ACTION_DOWN -> {
+                        if (event.repeatCount == 0) {
+                            consumedBackKeyCode = code
+                            onBackPressedDispatcher.onBackPressed()
+                        }
+                        return true
+                    }
+                    AndroidKeyEvent.ACTION_UP -> {
+                        if (consumedBackKeyCode == code) {
+                            consumedBackKeyCode = 0
+                        }
+                        return true
+                    }
+                }
+            } else if (event.action == AndroidKeyEvent.ACTION_UP && consumedBackKeyCode == code) {
+                consumedBackKeyCode = 0
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -274,50 +307,80 @@ fun CineVaultTVRoot(
         is TVRoute.SeeAll -> "seeall_${route.title}"
     }
 
+    val lastNavigateUptimeMs = remember { AtomicLong(0L) }
+
+    fun sameRouteIdentity(a: TVRoute?, b: TVRoute): Boolean = when {
+        a == null -> false
+        a is TVRoute.Root && b is TVRoute.Root -> true
+        a is TVRoute.Browse && b is TVRoute.Browse -> true
+        a is TVRoute.Detail && b is TVRoute.Detail ->
+            a.item.id == b.item.id && a.item.resolvedMediaType == b.item.resolvedMediaType
+        a is TVRoute.Watch && b is TVRoute.Watch ->
+            a.target.id == b.target.id &&
+                a.target.season == b.target.season &&
+                a.target.episode == b.target.episode
+        a is TVRoute.Person && b is TVRoute.Person -> a.personId == b.personId
+        a is TVRoute.SeeAll && b is TVRoute.SeeAll -> a.title == b.title
+        else -> false
+    }
+
     fun navigate(route: TVRoute) {
+        val top = backStack.lastOrNull()
+        if (sameRouteIdentity(top, route)) {
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (now - lastNavigateUptimeMs.get() < 300L) {
+            return
+        }
+        lastNavigateUptimeMs.set(now)
         if (route is TVRoute.Watch) {
             sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
         }
         backStack.add(route)
     }
 
-    val lastOpenDetailUptimeMs = remember { AtomicLong(0L) }
-
     fun openDetail(item: MediaItem) {
+        val targetRoute = TVRoute.Detail(
+            item = item,
+            sourceCardKey = activeSharedCardKey.value,
+            navId = detailNavCounter.incrementAndGet()
+        )
         val top = backStack.lastOrNull()
-        if (top is TVRoute.Detail &&
-            top.item.id == item.id &&
-            top.item.resolvedMediaType == item.resolvedMediaType
-        ) {
+        if (sameRouteIdentity(top, targetRoute)) {
             return
         }
         val now = SystemClock.uptimeMillis()
-        if (now - lastOpenDetailUptimeMs.get() < 350L) {
+        if (now - lastNavigateUptimeMs.get() < 300L) {
             return
         }
-        lastOpenDetailUptimeMs.set(now)
+        lastNavigateUptimeMs.set(now)
         PerfLogger.markSelectTitle(item.id, item.resolvedMediaType.rawValue)
-        backStack.add(
-            TVRoute.Detail(
-                item = item,
-                sourceCardKey = activeSharedCardKey.value,
-                navId = detailNavCounter.incrementAndGet()
-            )
-        )
+        backStack.add(targetRoute)
     }
 
     fun popBack() {
         if (backStack.size > 1) {
             val popped = backStack.removeAt(backStack.lastIndex)
             if (popped is TVRoute.Detail) {
+                sharedTrailerPlayerHolder.stopAndDetach()
                 activeSharedCardKey.value = popped.sourceCardKey
             } else {
+                if (popped is TVRoute.Watch) {
+                    sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
+                }
                 val top = backStack.lastOrNull()
                 if (top is TVRoute.Detail) {
                     activeSharedCardKey.value = top.sourceCardKey
                 }
             }
             saveableStateHolder.removeState(routeStateKeyFor(popped))
+        }
+    }
+
+    fun popToRoot() {
+        while (backStack.size > 1) {
+            popBack()
         }
     }
 
@@ -452,7 +515,7 @@ fun CineVaultTVRoot(
                                     TopTab.LIBRARY -> LibraryScreen(
                                         onOpenDetail = ::openDetail
                                     )
-                                    TopTab.SETTINGS -> SettingsScreen()
+                                    TopTab.SETTINGS -> SettingsScreen(isRouteActive = isRouteActive)
                                 }
                             }
 
@@ -518,7 +581,7 @@ fun CineVaultTVRoot(
                             },
                             onSelectTab = { tab ->
                                 activeTab = tab
-                                popBack()
+                                popToRoot()
                             },
                             onMoveDown = {
                                 browseFocusTrigger++
@@ -551,66 +614,69 @@ fun CineVaultTVRoot(
 
                     is TVRoute.Watch -> WatchScreen(
                         target = route.target,
-                        onBack = ::popBack
+                        onBack = ::popBack,
+                        isRouteActive = isRouteActive
                     )
 
                     is TVRoute.Person -> PersonScreen(
                         personId = route.personId,
                         onBack = ::popBack,
-                        onOpenDetail = ::openDetail
+                        onOpenDetail = ::openDetail,
+                        isRouteActive = isRouteActive
                     )
 
                     is TVRoute.SeeAll -> SeeAllScreen(
                         title = route.title,
                         items = route.items,
                         onBack = ::popBack,
-                        onOpenDetail = ::openDetail
+                        onOpenDetail = ::openDetail,
+                        isRouteActive = isRouteActive
                     )
                 }
             }
         }
 
-        SharedTransitionLayout(
+        AnimatedContent(
+            targetState = currentRoute,
+            contentKey = ::routeStateKeyFor,
+            transitionSpec = {
+                when {
+                    targetState is TVRoute.Watch -> {
+                        // Seamless cinema dissolve from Details straight into the player's matching launch curtain.
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(190, easing = FastOutSlowInEasing))
+                    }
+                    initialState is TVRoute.Watch -> {
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(170, easing = FastOutSlowInEasing))
+                    }
+                    targetState is TVRoute.Root -> {
+                        // Returning back to Home/Root: gentle settle without relayout.
+                        fadeIn(tween(170, easing = FastOutSlowInEasing)) togetherWith
+                            (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 0.97f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
+                    }
+                    else -> {
+                        // Movie card -> Details (or Person/Browse/SeeAll): silky GPU depth bloom.
+                        (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.965f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
+                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                    }
+                }
+            },
+            label = "tvRouteNavTransition",
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-        ) {
-            AnimatedContent(
-                targetState = currentRoute,
-                contentKey = ::routeStateKeyFor,
-                transitionSpec = {
-                    val involvesWatch = targetState is TVRoute.Watch || initialState is TVRoute.Watch
-                    val involvesDetail = targetState is TVRoute.Detail || initialState is TVRoute.Detail
-                    when {
-                        involvesWatch -> EnterTransition.None togetherWith ExitTransition.None
-                        involvesDetail ->
-                            (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
-                                scaleIn(
-                                    initialScale = 0.96f,
-                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
-                                )) togetherWith
-                                (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                    scaleOut(
-                                        targetScale = 0.985f,
-                                        animationSpec = tween(150, easing = FastOutSlowInEasing)
-                                    ))
-                        else ->
-                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
-                                fadeOut(tween(120, easing = FastOutSlowInEasing))
-                    }
-                },
-                label = "tvRouteNavTransition"
-            ) { route ->
-                CompositionLocalProvider(
-                    LocalSharedTransitionScope provides this@SharedTransitionLayout,
-                    LocalAnimatedVisibilityScope provides this@AnimatedContent,
-                    LocalActiveSharedCardKey provides activeSharedCardKey
-                ) {
-                    RouteContent(
-                        route = route,
-                        isRouteActive = route == currentRoute
-                    )
-                }
+        ) { route ->
+            CompositionLocalProvider(
+                LocalAnimatedVisibilityScope provides this@AnimatedContent,
+                LocalActiveSharedCardKey provides activeSharedCardKey
+            ) {
+                RouteContent(
+                    route = route,
+                    isRouteActive = route == currentRoute
+                )
             }
         }
     }

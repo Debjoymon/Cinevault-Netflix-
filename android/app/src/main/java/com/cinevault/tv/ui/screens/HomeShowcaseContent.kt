@@ -55,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -65,7 +64,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -110,7 +108,6 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.util.PosterColorExtractor
 import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
 import java.util.Locale
@@ -121,24 +118,6 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
-
-private val HomeAmbientHorizontalScrim = Brush.horizontalGradient(
-    colorStops = arrayOf(
-        0.0f to CineObsidian.copy(alpha = 0.94f),
-        0.38f to CineObsidian.copy(alpha = 0.58f),
-        0.76f to Color.Transparent,
-        1.0f to Color.Transparent
-    )
-)
-
-private val HomeAmbientVerticalScrim = Brush.verticalGradient(
-    colorStops = arrayOf(
-        0.0f to CineObsidian.copy(alpha = 0.72f),
-        0.32f to Color.Transparent,
-        0.74f to CineObsidian.copy(alpha = 0.70f),
-        1.0f to CineObsidian
-    )
-)
 
 private const val HERO_MAX_ROTATION_ITEMS = 6
 private const val HERO_AUTO_ROTATE_MS = 7000L
@@ -260,60 +239,6 @@ internal fun TVShowcaseHomeContent(
     LaunchedEffect(safeActiveRow) {
         if (safeActiveRow >= 1) {
             onRequestMoreRows()
-        }
-    }
-
-    // Soft ambient radial tint derived from the focused title's poster palette.
-    val activeRowObj = rows.getOrNull(safeActiveRow)
-    val activeColIdx = if (activeRowObj != null && activeRowObj.items.isNotEmpty()) {
-        (selectedColByRowId[activeRowObj.id] ?: 0).coerceIn(0, activeRowObj.items.lastIndex)
-    } else {
-        0
-    }
-    val activeTitleItem = activeRowObj?.items?.getOrNull(activeColIdx)
-    val activeTintKey = activeTitleItem?.let { "${it.resolvedMediaType.rawValue}:${it.id}" }
-    val activeTintUrl = activeTitleItem?.cardPosterURL ?: activeTitleItem?.cardBackdropURL
-    var targetAmbientColor by remember {
-        mutableStateOf(
-            activeTintKey?.let { key ->
-                PosterColorExtractor.cachedPalette(key)?.let { p ->
-                    lerp(p.primaryColor, p.accentColor, 0.55f).copy(alpha = 0.30f)
-                }
-            } ?: Color.Transparent
-        )
-    }
-    val ambientColorState = animateColorAsState(
-        targetValue = targetAmbientColor,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "homeAmbientBackdropTint"
-    )
-    LaunchedEffect(activeTintKey, activeTintUrl) {
-        val key = activeTintKey
-        if (key == null) {
-            targetAmbientColor = Color.Transparent
-            return@LaunchedEffect
-        }
-        val cached = PosterColorExtractor.cachedPalette(key)
-        if (cached != null) {
-            targetAmbientColor = lerp(cached.primaryColor, cached.accentColor, 0.55f).copy(alpha = 0.30f)
-            return@LaunchedEffect
-        }
-        val url = activeTintUrl
-        if (url.isNullOrBlank()) {
-            targetAmbientColor = Color.Transparent
-            return@LaunchedEffect
-        }
-        delay(80L)
-        val extracted = PosterColorExtractor.extractPalette(
-            context = context,
-            imageLoader = context.imageLoader,
-            cacheKey = key,
-            url = url
-        )
-        targetAmbientColor = if (extracted != null) {
-            lerp(extracted.primaryColor, extracted.accentColor, 0.55f).copy(alpha = 0.30f)
-        } else {
-            Color.Transparent
         }
     }
 
@@ -439,23 +364,7 @@ internal fun TVShowcaseHomeContent(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .drawBehind {
-                drawRect(CineObsidian)
-                val ambient = ambientColorState.value
-                if (ambient.alpha > 0.005f) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0.0f to ambient,
-                                0.50f to ambient.copy(alpha = ambient.alpha * 0.34f),
-                                1.0f to Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.14f, size.height * 0.06f),
-                            radius = maxOf(size.width, size.height) * 0.92f
-                        )
-                    )
-                }
-            }
+            .background(CineObsidian)
     ) {
         DisposableEffect(Unit) {
             isStageAttached = true
@@ -482,21 +391,6 @@ internal fun TVShowcaseHomeContent(
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
         val posterWidth = (cardHeight * 0.65f).coerceIn(98.dp, 174.dp)
 
-        // Reuse the exact w780 URL and decode size as ShowcaseRowTV so the ambient wash is a 100% Coil memory hit.
-        val rowAmbientBackdropUrl = activeTitleItem?.cardBackdropURL
-        val rowAmbientRequest = remember(rowAmbientBackdropUrl) {
-            rowAmbientBackdropUrl?.let { url ->
-                ImageRequest.Builder(context)
-                    .data(url)
-                    .crossfade(false)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(780, 439)
-                    .scale(Scale.FILL)
-                    .build()
-            }
-        }
-
         val viewportWInt = with(density) { viewportWidth.roundToPx() }.coerceAtLeast(1)
         val viewportHInt = with(density) { viewportHeight.roundToPx() }.coerceAtLeast(1)
         val topPadPx = with(density) { topPadding.toPx() }
@@ -505,12 +399,12 @@ internal fun TVShowcaseHomeContent(
         val rowSpacingPx = with(density) { SHOWCASE_ROW_SPACING.toPx() }
         val expandedRowHInt = (collapsedRowHPx + metaHPx).roundToInt().coerceAtLeast(1)
 
-        // Compose only the active row, one row above, and up to two peeking rows below.
+        // Compose only the active row, one row above, and one peeking row below to keep TV frame times low.
         val visibleRowRange by remember(rows.size) {
             derivedStateOf {
                 val vp = vPosAnim.value
                 val start = (floor(vp).toInt() - 1).coerceIn(0, rows.lastIndex)
-                val end = (ceil(vp).toInt() + 2).coerceIn(start, rows.lastIndex)
+                val end = (ceil(vp).toInt() + 1).coerceIn(start, rows.lastIndex)
                 start..end
             }
         }
@@ -673,40 +567,6 @@ internal fun TVShowcaseHomeContent(
                 }
                 .focusable()
         ) {
-            // Atmospheric full-bleed backdrop wash behind rows so sparse rows (like a 1-item Continue Watching)
-            // never leave an empty black void on the right side of the screen.
-            if (rowAmbientRequest != null && heroExpandAnim.value < 0.99f) {
-                val ambientPainter = rememberAsyncImagePainter(model = rowAmbientRequest)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(viewportHeight * 0.76f)
-                        .graphicsLayer {
-                            alpha = (1f - heroExpandAnim.value.coerceIn(0f, 1f)) * 0.34f
-                        }
-                ) {
-                    if (ambientPainter.state !is AsyncImagePainter.State.Error) {
-                        Image(
-                            painter = ambientPainter,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(HomeAmbientHorizontalScrim)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(HomeAmbientVerticalScrim)
-                    )
-                }
-            }
-
             if (heroItem != null && heroExpandAnim.value > 0.01f) {
                 // Full-bleed edge-to-edge hero backdrop rendered behind the peeking Row 0.
                 SpotlightHeroBanner(
@@ -910,7 +770,7 @@ private fun SpotlightHeroBanner(
     ) {
         Crossfade(
             targetState = item,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
             label = "heroBackdropCrossfade",
             modifier = Modifier.fillMaxSize()
         ) { currentItem ->

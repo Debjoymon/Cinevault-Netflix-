@@ -1,10 +1,8 @@
 package com.cinevault.tv.ui.components
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -17,7 +15,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -72,7 +69,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -132,7 +128,8 @@ fun Modifier.tvFocusHighlight(
         targetValue = if (isFocused) focusedScale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = 800f,
+            visibilityThreshold = 0.004f
         ),
         label = "tvFocusScale"
     )
@@ -179,32 +176,15 @@ fun CineInteractiveSurface(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScaleState = animateFloatAsState(
-        targetValue = if (isPressed && enabled && !isFocused) 0.97f else 1f,
-        animationSpec = tween(durationMillis = 90),
-        label = "interactivePressScale"
-    )
-    val activeBgColorState = animateColorAsState(
-        targetValue = if (isFocused && enabled) focusedContainerColor else containerColor,
-        animationSpec = tween(durationMillis = 160),
-        label = "interactiveBgColor"
-    )
-    val activeBorderWidthState = animateDpAsState(
-        targetValue = if (isFocused && enabled) focusedBorderWidth else borderWidth,
-        animationSpec = tween(durationMillis = 140),
-        label = "interactiveBorderWidth"
-    )
-    val activeBorderColorState = animateColorAsState(
-        targetValue = if (isFocused && enabled) Color.White else borderColor,
-        animationSpec = tween(durationMillis = 160),
-        label = "interactiveBorderColor"
-    )
+    val effectiveFocused = isFocused && enabled
+    val activeBgColor = if (effectiveFocused) focusedContainerColor else containerColor
+    val activeBorderWidth = if (effectiveFocused) focusedBorderWidth else borderWidth
+    val activeBorderColor = if (effectiveFocused) Color.White else borderColor
 
     Box(
         modifier = modifier
             .tvFocusHighlight(
-                isFocused = isFocused && enabled,
+                isFocused = effectiveFocused,
                 shape = shape,
                 glowColor = glowColor,
                 focusedScale = focusedScale,
@@ -215,28 +195,17 @@ fun CineInteractiveSurface(
                 isPill = isPill,
                 pulseGlow = pulseGlow
             )
-            .graphicsLayer {
-                val ps = pressScaleState.value
-                scaleX = ps
-                scaleY = ps
-            }
             .clip(shape)
-            .drawBehind {
-                val bg = activeBgColorState.value
-                if (bg.alpha > 0f) {
-                    drawRect(bg)
-                }
-            }
+            .then(if (activeBgColor.alpha > 0f) Modifier.background(activeBgColor) else Modifier)
             .drawWithContent {
                 drawContent()
-                val bw = activeBorderWidthState.value.toPx()
-                val bc = activeBorderColorState.value
-                if (bw > 0f && bc.alpha > 0f && size.minDimension > bw) {
+                val bw = activeBorderWidth.toPx()
+                if (bw > 0f && activeBorderColor.alpha > 0f && size.minDimension > bw) {
                     val half = bw / 2f
                     inset(half) {
                         drawOutline(
                             outline = shape.createOutline(size, layoutDirection, this),
-                            color = bc,
+                            color = activeBorderColor,
                             style = Stroke(width = bw)
                         )
                     }
@@ -641,18 +610,34 @@ fun MoviePosterCardTV(
         }
     }
 
-    // Debounced w780 backdrop preload matching DetailScreen's cache key
-    LaunchedEffect(isFocused, backdropUrl) {
-        if (isFocused && !backdropUrl.isNullOrBlank()) {
-            delay(160L)
-            val preloadRequest = ImageRequest.Builder(context)
-                .data(backdropUrl)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(780, 439)
-                .scale(Scale.FILL)
-                .build()
-            context.imageLoader.enqueue(preloadRequest)
+    // Debounced backdrop preload matching both DetailScreen's instant preview and 1280x720 hero cache keys
+    LaunchedEffect(isFocused, backdropUrl, item.backdropURL) {
+        if (isFocused) {
+            delay(180L)
+            if (!backdropUrl.isNullOrBlank()) {
+                val previewPreload = ImageRequest.Builder(context)
+                    .data(backdropUrl)
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .size(780, 439)
+                    .scale(Scale.FILL)
+                    .build()
+                context.imageLoader.enqueue(previewPreload)
+            }
+            val heroUrl = item.backdropURL ?: backdropUrl
+            if (!heroUrl.isNullOrBlank()) {
+                val heroPreload = ImageRequest.Builder(context)
+                    .data(heroUrl)
+                    .crossfade(false)
+                    .allowRgb565(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .size(1280, 720)
+                    .scale(Scale.FILL)
+                    .build()
+                context.imageLoader.enqueue(heroPreload)
+            }
         }
     }
 

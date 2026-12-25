@@ -58,7 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(isRouteActive: Boolean = true) {
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
     val store = app.libraryStore
@@ -207,7 +207,7 @@ fun SettingsScreen() {
         detailListState.scrollToItem(0)
     }
 
-    BackHandler(enabled = isDetailFocused && !showLicencesDialog) {
+    BackHandler(enabled = isRouteActive && isDetailFocused && !showLicencesDialog) {
         runCatching { categoryRequesters.getValue(activeCategory).requestFocus() }
     }
 

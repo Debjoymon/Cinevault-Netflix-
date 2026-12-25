@@ -98,9 +98,10 @@ private val PersonBackdropVerticalScrim = Brush.verticalGradient(
 fun PersonScreen(
     personId: Int,
     onBack: () -> Unit,
-    onOpenDetail: (MediaItem) -> Unit
+    onOpenDetail: (MediaItem) -> Unit,
+    isRouteActive: Boolean = true
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = isRouteActive, onBack = onBack)
 
     val context = LocalContext.current
     val app = CineVaultApplication.instance
