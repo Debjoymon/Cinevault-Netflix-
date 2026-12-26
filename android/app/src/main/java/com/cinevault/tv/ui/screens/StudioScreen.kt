@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,13 +68,8 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
-import com.cinevault.tv.ui.components.RestoreGridFocusEffect
 import com.cinevault.tv.ui.components.prefetchPosterCards
-import com.cinevault.tv.ui.components.rememberItemFocusRequesters
-import com.cinevault.tv.ui.components.rememberPosterFocusMemory
-import com.cinevault.tv.ui.components.requesterFor
-import com.cinevault.tv.ui.components.stableMediaKey
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -143,9 +137,6 @@ fun StudioScreen(
 
     val gridState = rememberLazyGridState()
     val backFocusRequester = remember(company.id) { FocusRequester() }
-    val focusMemory = rememberPosterFocusMemory("studio_${company.id}")
-    val posterRequesters = rememberItemFocusRequesters(company.id)
-    var hasRequestedInitialFocus by remember(company.id) { mutableStateOf(false) }
 
     val availableTypes = remember(isNetwork) {
         if (isNetwork) listOf("tv" to "TV Shows") else studioMediaTypes
@@ -234,23 +225,11 @@ fun StudioScreen(
             }
     }
 
-    val resultKeys = remember(results) { results.map(::stableMediaKey) }
-
-    LaunchedEffect(isRouteActive, focusMemory.hasPendingRestore) {
-        if (isRouteActive && !hasRequestedInitialFocus && !focusMemory.hasPendingRestore) {
-            hasRequestedInitialFocus = true
+    LaunchedEffect(isRouteActive) {
+        if (isRouteActive) {
             runCatching { backFocusRequester.requestFocus() }
         }
     }
-
-    RestoreGridFocusEffect(
-        isActive = isRouteActive,
-        memory = focusMemory,
-        gridState = gridState,
-        itemKeys = resultKeys,
-        requesters = posterRequesters,
-        gridIndexOffset = 1
-    )
 
     val logoRequest = remember(company.logoURL) {
         company.logoURL?.let { url ->
@@ -468,7 +447,7 @@ fun StudioScreen(
                             Icon(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = cineAccent,
+                                tint = CineAccentRed,
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
@@ -515,23 +494,18 @@ fun StudioScreen(
                 }
 
                 else -> {
-                    itemsIndexed(
+                    items(
                         items = results,
-                        key = { _, it -> "studio_${company.id}_${it.mediaType ?: "m"}_${it.id}" },
-                        contentType = { _, _ -> "poster_card" }
-                    ) { index, media ->
+                        key = { "studio_${company.id}_${it.mediaType ?: "m"}_${it.id}" },
+                        contentType = { "poster_card" }
+                    ) { media ->
                         val typeKey = if (media.resolvedMediaType == MediaType.TV) "tv" else "movie"
-                        val stableKey = stableMediaKey(media)
                         MoviePosterCardTV(
                             item = media,
                             cardKey = "studio_${company.id}_${typeKey}_${media.id}",
-                            focusRequester = posterRequesters.requesterFor(stableKey),
                             libraryEntry = entries["$typeKey:${media.id}"],
                             progressItem = progressById[media.id],
-                            onClick = {
-                                focusMemory.recordSelection(media, index)
-                                onOpenDetail(media)
-                            },
+                            onClick = { onOpenDetail(media) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -549,7 +523,7 @@ fun StudioScreen(
                                     .padding(vertical = 20.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    color = cineAccent,
+                                    color = CineAccentRed,
                                     modifier = Modifier.size(28.dp)
                                 )
                             }

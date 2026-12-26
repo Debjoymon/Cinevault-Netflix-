@@ -74,7 +74,7 @@ import coil.size.Scale
 import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.tvFocusHighlight
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -156,7 +156,7 @@ internal fun NetflixActionButton(
             Icon(
                 imageVector = icon,
                 contentDescription = text,
-                tint = if (isHighlighted && !isFocused) cineAccent else Color.White,
+                tint = if (isHighlighted && !isFocused) CineAccentRed else Color.White,
                 modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
             )
             Text(
@@ -363,7 +363,7 @@ internal fun TVSeekBarSection(
                     .tvFocusHighlight(
                         isFocused = barFocused,
                         shape = RoundedCornerShape(50),
-                        glowColor = cineAccent,
+                        glowColor = CineAccentRed,
                         focusedScale = 1.01f,
                         focusedElevation = 0.dp,
                         restingElevation = 0.dp,
@@ -378,7 +378,7 @@ internal fun TVSeekBarSection(
                         .fillMaxHeight()
                         .fillMaxWidth(activeFraction)
                         .clip(RoundedCornerShape(50))
-                        .background(cineAccent)
+                        .background(CineAccentRed)
                 )
             }
 
@@ -407,7 +407,7 @@ internal fun TVSeekBarSection(
                         .offset { IntOffset(xPx.roundToInt(), 0) }
                         .size(thumbSize)
                         .clip(CircleShape)
-                        .background(cineAccent)
+                        .background(CineAccentRed)
                         .border(
                             width = if (barFocused) 2.dp else 0.dp,
                             color = if (barFocused) Color.White else Color.Transparent,
@@ -420,7 +420,7 @@ internal fun TVSeekBarSection(
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = if (duration > 0.0) "-${formatMediaTime(remainingTime)}" else if (isPlaying) "LIVE" else "--:--",
-                color = if (duration <= 0.0 && isPlaying) cineAccent else Color.White,
+                color = if (duration <= 0.0 && isPlaying) CineAccentRed else Color.White,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium,
                 fontSize = if (isCompact) 12.sp else 13.sp
@@ -479,7 +479,7 @@ internal fun UpNextTVCard(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(animatedProgress)
-                    .background(cineAccent)
+                    .background(CineAccentRed)
             )
         }
 
@@ -564,7 +564,7 @@ internal fun UpNextTVCard(
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(cineAccent)
+                                .background(CineAccentRed)
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -601,8 +601,8 @@ internal fun UpNextTVCard(
                     containerColor = Color.White,
                     focusedContainerColor = Color.White,
                     borderWidth = if (isPlayFocused) 2.5.dp else 0.dp,
-                    borderColor = if (isPlayFocused) cineAccent else Color.Transparent,
-                    glowColor = cineAccent,
+                    borderColor = if (isPlayFocused) CineAccentRed else Color.Transparent,
+                    glowColor = CineAccentRed,
                     focusedScale = 1.04f,
                     focusedElevation = 12.dp,
                     restingElevation = 2.dp,

@@ -107,7 +107,7 @@ import com.cinevault.tv.player.HdrToSdrMode
 import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.formatPlaybackSpeed
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import kotlinx.coroutines.delay
@@ -924,7 +924,7 @@ fun ExoPlayerScreen(
         // Mid-playback buffering indicator (only after first frame is rendered)
         if (hasRenderedFirstFrame && isBuffering && !showControls && audioPlaybackError == null) {
             CircularProgressIndicator(
-                color = cineAccent,
+                color = CineAccentRed,
                 strokeWidth = 3.5.dp,
                 modifier = Modifier
                     .size(48.dp)
@@ -1118,7 +1118,7 @@ fun ExoPlayerScreen(
                             .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                             .padding(24.dp)
                     ) {
-                        Icon(Icons.Default.FastRewind, contentDescription = null, tint = cineAccent, modifier = Modifier.size(36.dp))
+                        Icon(Icons.Default.FastRewind, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(36.dp))
                         Text(rewindLabel, color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 } else if (skipFlash > 0) {
@@ -1133,7 +1133,7 @@ fun ExoPlayerScreen(
                             .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                             .padding(24.dp)
                     ) {
-                        Icon(Icons.Default.FastForward, contentDescription = null, tint = cineAccent, modifier = Modifier.size(36.dp))
+                        Icon(Icons.Default.FastForward, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(36.dp))
                         Text(forwardLabel, color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
@@ -1511,7 +1511,7 @@ fun ExoPlayerScreen(
                         .padding(horizontal = 24.dp, vertical = 16.dp)
                 ) {
                     CircularProgressIndicator(
-                        color = cineAccent,
+                        color = CineAccentRed,
                         strokeWidth = 3.dp,
                         modifier = Modifier.size(22.dp)
                     )

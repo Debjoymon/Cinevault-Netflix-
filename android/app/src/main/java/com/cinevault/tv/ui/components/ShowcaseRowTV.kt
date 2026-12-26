@@ -1,10 +1,7 @@
 package com.cinevault.tv.ui.components
 
 import android.content.Context
-import android.provider.Settings
-import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,11 +9,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +29,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -59,10 +53,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,14 +71,21 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -92,13 +99,17 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
+import com.cinevault.tv.R
 import com.cinevault.tv.data.TrailerMetadata
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.TrailerSource
+import com.cinevault.tv.model.CardChip
+import com.cinevault.tv.model.ChipType
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -116,30 +127,171 @@ import kotlin.math.roundToInt
  */
 val SHOWCASE_SPRING = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 680f,
+    stiffness = 820f,
     visibilityThreshold = 0.004f
 )
 
 val CARD_CORNER = 8.dp
 val SHOWCASE_ROW_TITLE_HEIGHT = 36.dp
-val SHOWCASE_META_HEIGHT = 88.dp
+val SHOWCASE_META_HEIGHT = 84.dp
 val SHOWCASE_ROW_SPACING = 22.dp
-val SHOWCASE_CARD_SPACING = 18.dp
+val SHOWCASE_CARD_SPACING = 12.dp
 
 private const val POSTER_DECODE_W = 342
 private const val POSTER_DECODE_H = 513
 private const val BACKDROP_DECODE_W = 780
 private const val BACKDROP_DECODE_H = 439
+private const val LOGO_DECODE_W = 440
+private const val LOGO_DECODE_H = 140
+
+private val ChipTextStyle = TextStyle(
+    fontFamily = InterFontFamily,
+    fontSize = 13.sp,
+    fontWeight = FontWeight.Medium,
+    color = Color.White,
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
+
+private val ChipSourceSpanStyle = SpanStyle(
+    color = Color.White.copy(alpha = 0.70f),
+    fontWeight = FontWeight.Normal
+)
+
+private fun buildRankChip(row: HomeRow, rank: Int): CardChip? {
+    if (!row.isRanked || rank <= 0) return null
+    val label = when {
+        row.title.contains("Movie", ignoreCase = true) -> "#$rank in Movies"
+        row.title.contains("Show", ignoreCase = true) -> "#$rank in Shows"
+        else -> "#$rank Today"
+    }
+    return CardChip(type = ChipType.RANK, text = label)
+}
+
+private fun mergeChipsInPriorityOrder(
+    remote: List<CardChip>,
+    rankChip: CardChip?
+): List<CardChip> {
+    val all = ArrayList<CardChip>(remote.size + 1)
+    all.addAll(remote)
+    if (rankChip != null) all.add(rankChip)
+    return all
+        .distinctBy { it.type }
+        .sortedBy { it.type.ordinal }
+}
+
+private fun CardChip.toAnnotatedText(): AnnotatedString = buildAnnotatedString {
+    append(text)
+    if (!source.isNullOrEmpty()) {
+        withStyle(ChipSourceSpanStyle) {
+            append(source)
+        }
+    }
+}
+
+private fun selectFittingChips(
+    candidates: List<CardChip>,
+    maxTotalWidthPx: Float,
+    spacingPx: Float,
+    chromePerChipPx: Float,
+    textMeasurer: TextMeasurer
+): Pair<List<CardChip>, Float> {
+    if (candidates.isEmpty() || maxTotalWidthPx <= 0f) return emptyList<CardChip>() to 0f
+    val first = candidates[0]
+    val firstTextW = textMeasurer.measure(
+        text = first.toAnnotatedText(),
+        style = ChipTextStyle,
+        maxLines = 1,
+        softWrap = false
+    ).size.width.toFloat()
+    val firstTotalW = (firstTextW + chromePerChipPx).coerceAtMost(maxTotalWidthPx)
+
+    if (candidates.size >= 2) {
+        val second = candidates[1]
+        val secondTextW = textMeasurer.measure(
+            text = second.toAnnotatedText(),
+            style = ChipTextStyle,
+            maxLines = 1,
+            softWrap = false
+        ).size.width.toFloat()
+        val secondTotalW = secondTextW + chromePerChipPx
+        val pairWidth = (firstTextW + chromePerChipPx) + spacingPx + secondTotalW
+        if (pairWidth <= maxTotalWidthPx) {
+            return listOf(first, second) to pairWidth
+        }
+    }
+    return listOf(first) to firstTotalW
+}
+
+private val ShowcaseBottomScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.40f to Color.Transparent,
+        0.76f to Color.Black.copy(alpha = 0.68f),
+        1.0f to Color.Black.copy(alpha = 0.92f)
+    )
+)
+
+private val ShowcaseLeftScrim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Black.copy(alpha = 0.42f),
+        0.52f to Color.Transparent,
+        1.0f to Color.Transparent
+    )
+)
 
 private val ProgressTrackColor = Color.White.copy(alpha = 0.24f)
 
 fun showcaseCardKeyFor(rowId: String, item: MediaItem): String =
     "${rowId}_${item.resolvedMediaType.rawValue}_${item.id}"
 
+/**
+ * Exact continuous left-offset (relative to the row's start padding) for a card at signed
+ * index distance [d] = (cardIndex - scrollPos). Guarantees mathematically exact [spacing]
+ * between every adjacent pair of cards at all fractional scroll positions and row expansion values.
+ */
+fun showcaseCardOffsetPx(
+    d: Float,
+    posterW: Float,
+    expandedW: Float,
+    spacing: Float,
+    rowExpand: Float,
+    rankLeadPx: Float = 0f
+): Float {
+    val slot = posterW + rankLeadPx + spacing
+    val extra = (expandedW - posterW) * rowExpand.coerceIn(0f, 1f)
+    return when {
+        d <= 0f -> d * slot
+        d < 1f -> d * (slot + extra)
+        else -> d * slot + extra
+    }
+}
+
+/**
+ * Exact continuous top-offset (relative to the stage's top padding) for a row at signed
+ * index distance [dv] = (rowIndex - verticalPos). Guarantees zero gap/jump while the
+ * outgoing row's metadata collapses and the incoming row's metadata expands.
+ */
+fun showcaseRowOffsetPx(
+    dv: Float,
+    collapsedH: Float,
+    metaH: Float,
+    spacing: Float
+): Float {
+    val slot = collapsedH + spacing
+    return when {
+        dv <= 0f -> dv * slot
+        dv < 1f -> dv * (slot + metaH)
+        else -> dv * slot + metaH
+    }
+}
+
 private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
+
+private fun resolvedCardBackdropUrl(item: MediaItem, fallbackUrl: String? = null): String? =
+    item.cardBackdropURL ?: fallbackUrl?.replace("/t/p/w1280/", "/t/p/w780/")
 
 private fun buildPosterRequest(context: Context, url: String): ImageRequest =
     ImageRequest.Builder(context)
@@ -161,10 +313,30 @@ private fun buildBackdropRequest(context: Context, url: String): ImageRequest =
         .diskCachePolicy(CachePolicy.ENABLED)
         .build()
 
-/**
- * Center-snapping carousel (viewAligned) with interactive scroll transitions,
- * prominent center poster, dimmer tilted side posters, and inner image parallax.
- */
+private fun buildLogoRequest(context: Context, url: String): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(url)
+        .size(LOGO_DECODE_W, LOGO_DECODE_H)
+        .scale(Scale.FIT)
+        .crossfade(false)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .build()
+
+private data class ClipWidthRoundedShape(
+    val widthPx: Float,
+    val radiusPx: Float
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val w = widthPx.coerceIn(0f, size.width)
+        return Outline.Rounded(RoundRect(0f, 0f, w, size.height, radiusPx, radiusPx))
+    }
+}
+
 @Composable
 fun ShowcaseRowTV(
     row: HomeRow,
@@ -193,41 +365,31 @@ fun ShowcaseRowTV(
 
     val context = LocalContext.current
     val density = LocalDensity.current
-    val view = LocalView.current
-
+    val hPadPx = with(density) { horizontalPadding.toPx() }
     val posterWPx = with(density) { posterWidth.toPx() }
+    val expandedWPx = with(density) { expandedWidth.toPx() }
     val cardHPx = with(density) { cardHeight.toPx() }
     val spacingPx = with(density) { SHOWCASE_CARD_SPACING.toPx() }
-    val rankSlotWidth = if (row.isRanked) (cardHeight * 0.28f).coerceIn(52.dp, 72.dp) else 0.dp
-    val rankOverlap = if (row.isRanked) 16.dp else 0.dp
+    val rankSlotWidth = if (row.isRanked) (cardHeight * 0.30f).coerceIn(58.dp, 78.dp) else 0.dp
+    val rankOverlap = if (row.isRanked) 18.dp else 0.dp
     val rankLeadPx = with(density) { rankSlotWidth.toPx() }
-    val nodeWInt = (rankLeadPx + posterWPx).roundToInt().coerceAtLeast(1)
+    val nodeWInt = (rankLeadPx + expandedWPx).roundToInt().coerceAtLeast(1)
     val cardHInt = cardHPx.roundToInt().coerceAtLeast(1)
+    val cornerRadiusPx = with(density) { CARD_CORNER.toPx() }
+    val focusStrokePx = with(density) { 3.dp.toPx() }
+    val restingStrokePx = with(density) { 1.dp.toPx() }
+    val progressHeightPx = with(density) { 4.dp.toPx() }
 
     val safeSelectedCol = selectedColIndex.coerceIn(0, items.lastIndex)
     val activeItem = items[safeSelectedCol]
     val activeItemKey = "${activeItem.resolvedMediaType.rawValue}:${activeItem.id}"
 
-    // Respect system Reduce Motion setting
-    val isReduceMotion = remember {
-        try {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.TRANSITION_ANIMATION_SCALE,
-                1f
-            ) == 0f
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    // Single continuous cursor driving horizontal carousel glide with sub-pixel smoothness.
+    // Single continuous cursor driving BOTH horizontal glide and card width expansion in lockstep.
     val hPosAnim = remember(row.id) { Animatable(safeSelectedCol.toFloat()) }
     var lastSnapToken by remember(row.id) { mutableIntStateOf(snapToken) }
-
     LaunchedEffect(safeSelectedCol, snapToken, row.id) {
         val target = safeSelectedCol.toFloat()
-        if (isReduceMotion || lastSnapToken != snapToken) {
+        if (lastSnapToken != snapToken) {
             lastSnapToken = snapToken
             hPosAnim.snapTo(target)
         } else if (abs(hPosAnim.value - target) > 0.0005f) {
@@ -235,23 +397,11 @@ fun ShowcaseRowTV(
         }
     }
 
-    // Light haptic feedback on each snap (skip initial mount)
-    var didInitialHaptic by remember(row.id) { mutableStateOf(false) }
-    LaunchedEffect(safeSelectedCol, isRowActive) {
-        if (!isRowActive) {
-            didInitialHaptic = false
-            return@LaunchedEffect
-        }
-        if (didInitialHaptic) {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        } else {
-            didInitialHaptic = true
-        }
-    }
-
     val prefetchedLogos = remember(row.id) { mutableStateMapOf<String, String>() }
     val prefetchedBackdrops = remember(row.id) { mutableStateMapOf<String, String>() }
 
+    // Resolve enriched metadata (logo, backdrop, runtime/episodes, cert, overview) for the active card
+    // and silently pre-warm immediate neighbors so logos and metadata appear on frame 0.
     var activeMetadata by remember(activeItemKey) {
         mutableStateOf(trailerRepository.quickFallbackMetadata(activeItem))
     }
@@ -264,10 +414,23 @@ fun ShowcaseRowTV(
         delay(220L)
         val resolved = trailerRepository.resolvePreviewMetadata(activeItem, allowNetwork = true)
         activeMetadata = resolved
-        resolved.logoUrl?.let { if (prefetchedLogos[activeItemKey] != it) prefetchedLogos[activeItemKey] = it }
+        resolved.logoUrl?.let { url ->
+            if (prefetchedLogos[activeItemKey] != url) prefetchedLogos[activeItemKey] = url
+            context.imageLoader.enqueue(buildLogoRequest(context, url))
+            // Also warm DetailScreen/WatchScreen's 640x220 logo slot so transitions never flicker.
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(640, 220)
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            )
+        }
         resolved.backdropUrl?.let { if (prefetchedBackdrops[activeItemKey] != it) prefetchedBackdrops[activeItemKey] = it }
 
-        // Prefetch DetailScreen assets
+        // Quietly warm DetailScreen's 1280x720 hero backdrop and TMDB detail bundle after settling.
         delay(120L)
         val detailHeroUrl = activeItem.backdropURL ?: resolved.backdropUrl
         if (!detailHeroUrl.isNullOrBlank()) {
@@ -283,31 +446,68 @@ fun ShowcaseRowTV(
                     .build()
             )
         }
+        val tmdb = CineVaultApplication.instance.tmdbService
+        if (activeItem.resolvedMediaType == MediaType.TV) {
+            if (tmdb.cachedTVDetail(activeItem.id) == null) {
+                runCatching { tmdb.fetchTVDetail(activeItem.id) }
+            }
+        } else {
+            if (tmdb.cachedMovieDetail(activeItem.id) == null) {
+                runCatching { tmdb.fetchMovieDetail(activeItem.id) }
+            }
+        }
+
+        // Quietly warm immediate left/right neighbors only after the viewer settles on a card.
+        delay(280L)
+        for (delta in intArrayOf(1, -1)) {
+            val neighbor = items.getOrNull(safeSelectedCol + delta) ?: continue
+            val nKey = "${neighbor.resolvedMediaType.rawValue}:${neighbor.id}"
+            val nQuick = trailerRepository.quickFallbackMetadata(neighbor)
+            val nMeta = if (nQuick.logoUrl != null && nQuick.runtimeOrSeasons != null) {
+                nQuick
+            } else {
+                trailerRepository.resolvePreviewMetadata(neighbor, allowNetwork = true)
+            }
+            nMeta.logoUrl?.let { url ->
+                if (prefetchedLogos[nKey] != url) prefetchedLogos[nKey] = url
+                context.imageLoader.enqueue(buildLogoRequest(context, url))
+            }
+            nMeta.backdropUrl?.let { if (prefetchedBackdrops[nKey] != it) prefetchedBackdrops[nKey] = it }
+        }
     }
 
-    // Lookahead prefetching for nearby posters so fast navigation stays 100% fluid.
+    // Debounced Coil prefetch for nearby w342 posters and w780 backdrops so fast D-pad scrolling stays fluid.
     LaunchedEffect(safeSelectedCol, isRowActive, isAdjacentRow, isRouteActive, items.size) {
         if (!isRouteActive || (!isRowActive && !isAdjacentRow)) return@LaunchedEffect
-        delay(100L)
+        delay(120L)
         val loader = context.imageLoader
-        val posterRange = (safeSelectedCol - 4).coerceAtLeast(0)..(safeSelectedCol + 6).coerceAtMost(items.lastIndex)
+        val backdropRange = if (isRowActive) (safeSelectedCol - 1)..(safeSelectedCol + 1) else safeSelectedCol..safeSelectedCol
+        for (idx in backdropRange) {
+            val it = items.getOrNull(idx) ?: continue
+            val k = "${it.resolvedMediaType.rawValue}:${it.id}"
+            if (!prefetchedLogos.containsKey(k)) {
+                trailerRepository.quickFallbackMetadata(it).logoUrl?.let { logo -> prefetchedLogos[k] = logo }
+            }
+            it.cardBackdropURL?.let { url -> loader.enqueue(buildBackdropRequest(context, url)) }
+        }
+        val posterRange = if (isRowActive) safeSelectedCol..(safeSelectedCol + 4) else safeSelectedCol..(safeSelectedCol + 3)
         for (idx in posterRange) {
             val it = items.getOrNull(idx) ?: continue
             it.cardPosterURL?.let { url -> loader.enqueue(buildPosterRequest(context, url)) }
         }
     }
 
-    // Inline trailer playback after settling on center poster
+    // Start gentle Ken Burns motion and silent preview trailer only after the viewer settles on a card.
     var settledOnCard by remember(activeItemKey) { mutableStateOf(false) }
     var dwellForTrailer by remember(activeItemKey) { mutableStateOf(false) }
     LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, autoplayAllowed) {
         settledOnCard = false
         dwellForTrailer = false
         if (!isRowActive || !isContentFocused || !isRouteActive) return@LaunchedEffect
-        delay(260L)
+        delay(240L)
         settledOnCard = true
         if (!autoplayAllowed) return@LaunchedEffect
-        delay(800L)
+        delay(760L)
         dwellForTrailer = true
     }
     val shouldPlayActiveVideo = dwellForTrailer &&
@@ -317,40 +517,95 @@ fun ShowcaseRowTV(
         autoplayAllowed &&
         activeMetadata.source != null
 
-    // Generous view window with 5 cards lead and 6 cards trail:
-    // Guarantees left side never goes black when scrolling right.
+    // Lazy, debounced info-chip loader so rapid D-pad presses never trigger chip requests.
+    var loadedChipsKey by remember(row.id) { mutableStateOf<String?>(null) }
+    var loadedRemoteChips by remember(row.id) { mutableStateOf<List<CardChip>>(emptyList()) }
+    var dwellForChips by remember(activeItemKey) { mutableStateOf(false) }
+
+    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching) {
+        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
+            return@LaunchedEffect
+        }
+        delay(280L)
+        val requestedKey = activeItemKey
+        val chips = trailerRepository.loadCardChips(activeItem)
+        if (requestedKey == activeItemKey) {
+            loadedChipsKey = requestedKey
+            loadedRemoteChips = chips
+        }
+    }
+    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching) {
+        dwellForChips = false
+        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
+            return@LaunchedEffect
+        }
+        delay(380L)
+        dwellForChips = true
+    }
+
+    val activeCandidateChips = remember(
+        activeItemKey,
+        loadedChipsKey,
+        loadedRemoteChips,
+        row.isRanked,
+        row.title,
+        row.isContinueWatching,
+        safeSelectedCol
+    ) {
+        if (row.isContinueWatching) {
+            emptyList()
+        } else {
+            val remote = if (loadedChipsKey == activeItemKey) loadedRemoteChips else emptyList()
+            val rankChip = buildRankChip(row, safeSelectedCol + 1)
+            mergeChipsInPriorityOrder(remote, rankChip)
+        }
+    }
+    val showActiveChips = dwellForChips &&
+        isRowActive &&
+        isContentFocused &&
+        isRouteActive &&
+        !row.isContinueWatching &&
+        activeCandidateChips.isNotEmpty()
+
+    // Tight integer-keyed sliding window so intermediate spring frames trigger zero recomposition.
     val visibleRange by remember(items.size, isRowActive) {
         derivedStateOf {
             val pos = hPosAnim.value
-            val lead = 5
-            val trail = 6
+            val lead = if (isRowActive) 1 else 0
+            val trail = if (isRowActive) 5 else 4
             val start = (floor(pos).toInt() - lead).coerceIn(0, items.lastIndex)
             val end = (ceil(pos).toInt() + trail).coerceIn(start, items.lastIndex)
             start..end
         }
     }
-
     val showMetadataPanel by remember(isRowActive, rowExpandProvider) {
         derivedStateOf { isRowActive || rowExpandProvider() > 0.01f }
     }
+    val focusBoostState = animateFloatAsState(
+        targetValue = if (isContentFocused) 1f else 0f,
+        animationSpec = SHOWCASE_SPRING,
+        label = "showcaseFocusBoost"
+    )
+    val focusBoostProvider = remember(focusBoostState) { { focusBoostState.value } }
     val latestOnTapCard by rememberUpdatedState(onTapCard)
     val latestOnLongPressCard by rememberUpdatedState(onLongPressCard)
 
-    fun hitTestCard(tapX: Float, viewportW: Float): Int? {
+    fun hitTestCard(tapX: Float): Int? {
+        val localX = tapX - hPadPx
         val pos = hPosAnim.value
-        val centerTargetX = (viewportW - (posterWPx + rankLeadPx)) / 2f
-        val slot = posterWPx + rankLeadPx + spacingPx
+        val rowExpand = rowExpandProvider().coerceIn(0f, 1f)
+        val extra = (expandedWPx - posterWPx) * rowExpand
         for (idx in visibleRange) {
             val d = idx - pos
-            val x = centerTargetX + d * slot
-            val w = rankLeadPx + posterWPx
-            if (tapX >= x && tapX <= x + w) return idx
+            val expand = (1f - abs(d)).coerceIn(0f, 1f) * rowExpand
+            val x = showcaseCardOffsetPx(d, posterWPx, expandedWPx, spacingPx, rowExpand, rankLeadPx)
+            val w = rankLeadPx + posterWPx + (if (extra > 0f) (expandedWPx - posterWPx) * expand else 0f)
+            if (localX >= x && localX <= x + w) return idx
         }
         return null
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Row Title (Left-aligned with horizontalPadding)
         Box(
             contentAlignment = Alignment.TopStart,
             modifier = Modifier
@@ -362,14 +617,14 @@ fun ShowcaseRowTV(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.graphicsLayer {
-                    alpha = 0.76f + 0.24f * rowExpandProvider().coerceIn(0f, 1f)
+                    alpha = 0.72f + 0.28f * rowExpandProvider().coerceIn(0f, 1f)
                 }
             ) {
                 if (row.isRanked) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(cineAccent)
+                            .background(CineAccentRed)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -401,7 +656,6 @@ fun ShowcaseRowTV(
             Constraints.fixed(nodeWInt, cardHInt)
         }
 
-        // Center-snapping Carousel Layout
         Layout(
             content = {
                 for (colIndex in visibleCols) {
@@ -409,6 +663,22 @@ fun ShowcaseRowTV(
                     val cardKey = showcaseCardKeyFor(row.id, item)
                     val itemKey = "${item.resolvedMediaType.rawValue}:${item.id}"
                     val isSelected = colIndex == safeSelectedCol
+                    val keepBackdropMounted = if (isRowActive) {
+                        abs(colIndex - safeSelectedCol) <= 1
+                    } else {
+                        isAdjacentRow && isSelected
+                    }
+                    val logoUrl = if (isSelected && isRowActive) {
+                        activeMetadata.logoUrl ?: prefetchedLogos[itemKey]
+                    } else {
+                        prefetchedLogos[itemKey]
+                            ?: if (keepBackdropMounted) trailerRepository.quickFallbackMetadata(item).logoUrl else null
+                    }
+                    val fallbackBackdrop = if (isSelected && isRowActive) {
+                        activeMetadata.backdropUrl ?: prefetchedBackdrops[itemKey]
+                    } else {
+                        prefetchedBackdrops[itemKey]
+                    }
                     val progressFraction = progressByKey[itemKey]
                         ?.progressFraction
                         ?.toFloat()
@@ -416,25 +686,40 @@ fun ShowcaseRowTV(
                         ?: 0f
 
                     key(cardKey) {
-                        val currentPosProvider = remember(hPosAnim) { { hPosAnim.value } }
-                        ShowcaseCarouselCard(
+                        val cardExpandProvider = remember(colIndex, hPosAnim, rowExpandProvider) {
+                            {
+                                val d = colIndex - hPosAnim.value
+                                (1f - abs(d)).coerceIn(0f, 1f) * rowExpandProvider().coerceIn(0f, 1f)
+                            }
+                        }
+                        ShowcaseCardNode(
                             item = item,
                             cardKey = cardKey,
-                            colIndex = colIndex,
                             posterWidth = posterWidth,
+                            expandedWidth = expandedWidth,
                             cardHeight = cardHeight,
-                            currentPosProvider = currentPosProvider,
-                            isRowActive = isRowActive,
-                            isContentFocusedProvider = isContentFocusedProvider,
+                            posterWPx = posterWPx,
+                            expandedWPx = expandedWPx,
+                            cornerRadiusPx = cornerRadiusPx,
+                            focusStrokePx = focusStrokePx,
+                            restingStrokePx = restingStrokePx,
+                            progressHeightPx = progressHeightPx,
+                            expandProvider = cardExpandProvider,
                             rowExpandProvider = rowExpandProvider,
+                            focusBoostProvider = focusBoostProvider,
+                            isContentFocusedProvider = isContentFocusedProvider,
                             isSettledActive = isRowActive && isSelected && settledOnCard,
-                            isReduceMotion = isReduceMotion,
+                            keepBackdropMounted = keepBackdropMounted,
+                            fallbackBackdropUrl = fallbackBackdrop,
+                            prefetchedLogoUrl = logoUrl,
                             progressFraction = progressFraction,
                             trailerSource = if (isRowActive && isSelected && shouldPlayActiveVideo) activeMetadata.source else null,
                             playerHolder = trailerPlayerHolder,
                             rank = if (row.isRanked) colIndex + 1 else null,
                             rankSlotWidth = rankSlotWidth,
-                            rankOverlap = rankOverlap
+                            rankOverlap = rankOverlap,
+                            chips = if (isRowActive && isSelected) activeCandidateChips else emptyList(),
+                            showChips = isRowActive && isSelected && showActiveChips
                         )
                     }
                 }
@@ -445,12 +730,12 @@ fun ShowcaseRowTV(
                 .pointerInput(row.id, items.size, onLongPressCard != null) {
                     detectTapGestures(
                         onTap = { offset ->
-                            val idx = hitTestCard(offset.x, size.width.toFloat())
+                            val idx = hitTestCard(offset.x)
                             if (idx != null) latestOnTapCard(idx)
                         },
                         onLongPress = if (onLongPressCard != null) {
                             { offset ->
-                                val idx = hitTestCard(offset.x, size.width.toFloat())
+                                val idx = hitTestCard(offset.x)
                                 if (idx != null) latestOnLongPressCard?.invoke(idx)
                             }
                         } else {
@@ -464,118 +749,126 @@ fun ShowcaseRowTV(
                 placeables.add(measurables[i].measure(fixedCardConstraints))
             }
             layout(constraints.maxWidth, cardHInt) {
-                val viewportW = constraints.maxWidth.toFloat()
-                val totalCardW = posterWPx + rankLeadPx
-                val centerTargetX = (viewportW - totalCardW) / 2f
-                val slot = totalCardW + spacingPx
-                val pos = hPosAnim.value
-
                 for (i in placeables.indices) {
                     val colIndex = visibleCols[i]
-                    val d = colIndex - pos
-                    val absD = abs(d)
-                    // High z-index on center poster so it scales cleanly above tilted side posters
-                    val cardZIndex = if (isRowActive && colIndex == safeSelectedCol) {
-                        10f
-                    } else {
-                        (5f - absD.coerceAtMost(4f)).coerceAtLeast(0f)
-                    }
+                    val cardZIndex = if (isRowActive && colIndex == safeSelectedCol) 10f else 0f
                     placeables[i].placeRelativeWithLayer(x = 0, y = 0, zIndex = cardZIndex) {
-                        translationX = centerTargetX + d * slot
+                        val pos = hPosAnim.value
+                        val rowExpand = rowExpandProvider().coerceIn(0f, 1f)
+                        translationX = hPadPx + showcaseCardOffsetPx(
+                            d = colIndex - pos,
+                            posterW = posterWPx,
+                            expandedW = expandedWPx,
+                            spacing = spacingPx,
+                            rowExpand = rowExpand,
+                            rankLeadPx = rankLeadPx
+                        )
                     }
                 }
             }
         }
 
-        // Title and info below the center poster that animate when selection changes
         if (showMetadataPanel) {
             Box(
-                contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(SHOWCASE_META_HEIGHT)
                     .graphicsLayer {
                         val re = rowExpandProvider().coerceIn(0f, 1f)
                         alpha = smoothStep(0.28f, 0.92f, re)
-                        translationY = (1f - re) * -8f
+                        translationY = (1f - re) * -10f
                     }
             ) {
-                AnimatedContent(
-                    targetState = activeItem,
-                    transitionSpec = {
-                        if (isReduceMotion) {
-                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                        } else {
-                            (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 6 }) togetherWith
-                                (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                    slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { -it / 8 })
-                        }
-                    },
-                    label = "carouselMetaAnimated"
-                ) { currentItem ->
-                    ShowcaseMetadataPanel(
-                        item = currentItem,
-                        metadata = if (currentItem.id == activeItem.id) activeMetadata else null,
-                        progressItem = if (row.isContinueWatching) {
-                            progressByKey["${currentItem.resolvedMediaType.rawValue}:${currentItem.id}"]
-                        } else {
-                            null
-                        },
-                        isContinueWatching = row.isContinueWatching,
-                        horizontalPadding = horizontalPadding,
-                        maxWidth = 640.dp
-                    )
-                }
+                ShowcaseMetadataPanel(
+                    item = activeItem,
+                    metadata = activeMetadata,
+                    progressItem = if (row.isContinueWatching) progressByKey[activeItemKey] else null,
+                    isContinueWatching = row.isContinueWatching,
+                    horizontalPadding = horizontalPadding,
+                    maxWidth = (expandedWidth + 160.dp).coerceAtMost(720.dp)
+                )
             }
         }
     }
 }
 
-/**
- * Individual carousel poster card featuring:
- * - Center poster at full size (1.05x on focus) with crisp white border.
- * - Side posters slightly smaller (0.88x) and dimmer (0.65x) with a subtle 3D tilt.
- * - Parallax translation on the image inside each poster as it scrolls.
- */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun ShowcaseCarouselCard(
+private fun ShowcaseCardNode(
     item: MediaItem,
     cardKey: String,
-    colIndex: Int,
     posterWidth: Dp,
+    expandedWidth: Dp,
     cardHeight: Dp,
-    currentPosProvider: () -> Float,
-    isRowActive: Boolean,
-    isContentFocusedProvider: () -> Boolean,
+    posterWPx: Float,
+    expandedWPx: Float,
+    cornerRadiusPx: Float,
+    focusStrokePx: Float,
+    restingStrokePx: Float,
+    progressHeightPx: Float,
+    expandProvider: () -> Float,
     rowExpandProvider: () -> Float,
+    focusBoostProvider: () -> Float,
+    isContentFocusedProvider: () -> Boolean,
     isSettledActive: Boolean,
-    isReduceMotion: Boolean,
+    keepBackdropMounted: Boolean,
+    fallbackBackdropUrl: String?,
+    prefetchedLogoUrl: String?,
     progressFraction: Float,
     trailerSource: TrailerSource?,
     playerHolder: TrailerPreviewPlayerHolder,
     rank: Int? = null,
     rankSlotWidth: Dp = 0.dp,
-    rankOverlap: Dp = 0.dp
+    rankOverlap: Dp = 0.dp,
+    chips: List<CardChip> = emptyList(),
+    showChips: Boolean = false
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
-    val parallaxStepPx = with(density) { 10.dp.toPx() }
-    val parallaxMaxPx = with(density) { 16.dp.toPx() }
+    val extraWPx = expandedWPx - posterWPx
+    val cornerRadius = remember(cornerRadiusPx) { CornerRadius(cornerRadiusPx, cornerRadiusPx) }
+    val focusStroke = remember(focusStrokePx) { Stroke(width = focusStrokePx) }
+    val restingStroke = remember(restingStrokePx) { Stroke(width = restingStrokePx) }
+    val focusInnerCorner = remember(cornerRadiusPx, focusStrokePx) {
+        val r = (cornerRadiusPx - focusStrokePx * 0.5f).coerceAtLeast(0f)
+        CornerRadius(r, r)
+    }
+    val restingInnerCorner = remember(cornerRadiusPx, restingStrokePx) {
+        val r = (cornerRadiusPx - restingStrokePx * 0.5f).coerceAtLeast(0f)
+        CornerRadius(r, r)
+    }
+    val collapsedClipShape = remember(posterWPx, cornerRadiusPx) {
+        ClipWidthRoundedShape(posterWPx.roundToInt().toFloat(), cornerRadiusPx)
+    }
+    val expandedClipShape = remember(expandedWPx, cornerRadiusPx) {
+        ClipWidthRoundedShape(expandedWPx.roundToInt().toFloat(), cornerRadiusPx)
+    }
+
     val posterUrl = item.cardPosterURL
+    val backdropUrl = resolvedCardBackdropUrl(item, fallbackBackdropUrl)
+
+    // Keep last resolved logo alive while a card collapses so it never flashes fallback text mid-fade.
+    var stableLogoUrl by remember(cardKey) { mutableStateOf(prefetchedLogoUrl) }
+    if (!prefetchedLogoUrl.isNullOrBlank() && stableLogoUrl != prefetchedLogoUrl) {
+        stableLogoUrl = prefetchedLogoUrl
+    }
+
     val posterRequest = remember(posterUrl) { posterUrl?.let { buildPosterRequest(context, it) } }
+    val backdropRequest = remember(backdropUrl, keepBackdropMounted) {
+        if (keepBackdropMounted && !backdropUrl.isNullOrBlank()) buildBackdropRequest(context, backdropUrl) else null
+    }
+    val logoRequest = remember(stableLogoUrl, keepBackdropMounted) {
+        if (keepBackdropMounted && !stableLogoUrl.isNullOrBlank()) buildLogoRequest(context, stableLogoUrl!!) else null
+    }
 
     val stillZoom = remember(cardKey) { Animatable(1.0f) }
     var isVideoShowing by remember(cardKey) { mutableStateOf(false) }
-
-    LaunchedEffect(cardKey, isSettledActive, isVideoShowing, isReduceMotion) {
-        if (isSettledActive && !isVideoShowing && !isReduceMotion) {
+    LaunchedEffect(cardKey, isSettledActive, isVideoShowing) {
+        if (isSettledActive && !isVideoShowing) {
             stillZoom.animateTo(
                 targetValue = 1.05f,
                 animationSpec = tween(durationMillis = 8000, easing = FastOutSlowInEasing)
             )
-        } else if (!isSettledActive || isReduceMotion) {
+        } else if (!isSettledActive) {
             if (stillZoom.value != 1.0f) stillZoom.snapTo(1.0f)
         } else {
             stillZoom.stop()
@@ -586,108 +879,169 @@ private fun ShowcaseCarouselCard(
     val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
     val activeSharedCardKey = LocalActiveSharedCardKey.current
     val isSharedActive = activeSharedCardKey?.value == cardKey
-
     val sharedArtModifier = if (isSharedActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
             Modifier.sharedElement(
                 rememberSharedContentState(key = "poster-${item.id}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 220, easing = FastOutSlowInEasing) }
+                boundsTransform = { _, _ -> tween(durationMillis = 210, easing = FastOutSlowInEasing) }
             )
         }
     } else {
         Modifier
     }
 
+    // Outer box is measured ONCE at fixed expandedWidth (plus rankSlotWidth for Top 10 rows) x cardHeight.
+    // All width reveal, dim overlay, and focus border rendering happens in the GPU draw/layer phase.
     Box(
         modifier = if (rank != null) {
-            Modifier.size(rankSlotWidth + posterWidth, cardHeight)
+            Modifier.size(rankSlotWidth + expandedWidth, cardHeight)
         } else {
-            Modifier.size(posterWidth, cardHeight)
+            Modifier.size(expandedWidth, cardHeight)
         }
     ) {
-        // Top 10 Rank Number if present
         if (rank != null) {
             Top10RankNumber(
                 rank = rank,
                 isCompact = false,
                 outlineAlphaProvider = {
-                    val pos = currentPosProvider()
-                    val absD = abs(colIndex - pos)
-                    (1f - (absD * 0.30f).coerceAtMost(0.55f))
+                    val rowE = rowExpandProvider().coerceIn(0f, 1f)
+                    val cardE = expandProvider().coerceIn(0f, 1f)
+                    val focusedBoost = if (isContentFocusedProvider()) cardE * 0.16f else 0f
+                    (0.62f + 0.22f * rowE + focusedBoost).coerceIn(0f, 1f)
                 },
                 modifier = Modifier
                     .width(rankSlotWidth + rankOverlap)
                     .align(Alignment.BottomStart)
             )
         }
-
-        // Poster Box with 3D tilt, dynamic scale, dimming, and focus elevation
         Box(
             modifier = Modifier
-                .size(posterWidth, cardHeight)
+                .size(expandedWidth, cardHeight)
                 .align(if (rank != null) Alignment.TopEnd else Alignment.TopStart)
                 .then(sharedArtModifier)
                 .graphicsLayer {
-                    val pos = currentPosProvider()
-                    val d = colIndex - pos
-                    val absD = abs(d)
-                    val isCenter = absD < 0.35f
-                    val focused = isContentFocusedProvider()
-
-                    // Requirement 2: Center poster at full size, side posters slightly smaller and dimmer
-                    val s = if (isCenter && isRowActive && focused) {
-                        1.05f
-                    } else {
-                        (1f - (absD * 0.08f).coerceAtMost(0.18f))
-                    }
+                    val expand = expandProvider().coerceIn(0f, 1f)
+                    val curW = (posterWPx + extraWPx * expand).coerceIn(0f, size.width)
+                    val s = 1f + 0.05f * expand * focusBoostProvider().coerceIn(0f, 1f)
+                    val pivotX = if (size.width > 1f) (curW * 0.5f / size.width).coerceIn(0f, 1f) else 0.5f
+                    transformOrigin = TransformOrigin(pivotX, 0.5f)
                     scaleX = s
                     scaleY = s
-
-                    // Dimmer side posters
-                    val rowAlpha = rowExpandProvider().coerceIn(0.55f, 1f)
-                    val dimAlpha = (1f - (absD * 0.22f).coerceAtMost(0.42f))
-                    alpha = dimAlpha * rowAlpha
-
-                    // Subtle 3D tilt (disabled when Reduce Motion is active)
-                    rotationY = if (isReduceMotion) 0f else (-d * 6.5f).coerceIn(-14f, 14f)
-                    cameraDistance = 16f * density.density
-                    shadowElevation = if (isCenter && isRowActive && focused) 16f else 0f
+                    shadowElevation = 0f
+                    clip = false
                 }
-                .clip(RoundedCornerShape(CARD_CORNER))
-                .background(CineCard)
-                .drawWithContent {
-                    drawContent()
-                    val pos = currentPosProvider()
-                    val d = colIndex - pos
-                    val isCenter = abs(d) < 0.35f
-                    val focused = isContentFocusedProvider()
+            .drawWithContent {
+                drawContent()
+                val expand = expandProvider().coerceIn(0f, 1f)
+                val rowExpand = rowExpandProvider().coerceIn(0f, 1f)
+                val curW = (posterWPx + extraWPx * expand).roundToInt().toFloat().coerceIn(0f, size.width)
+                if (curW <= 1f) return@drawWithContent
 
-                    if (isCenter && isRowActive && focused) {
-                        val strokeW = 2.5.dp.toPx()
-                        val half = strokeW * 0.5f
-                        drawRoundRect(
-                            color = Color.White,
-                            topLeft = Offset(half, half),
-                            size = Size((size.width - strokeW).coerceAtLeast(0f), (size.height - strokeW).coerceAtLeast(0f)),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(
-                                (CARD_CORNER.toPx() - half).coerceAtLeast(0f)
-                            ),
-                            style = Stroke(width = strokeW)
-                        )
+                // Soft dim overlay on inactive rows.
+                val dimAlpha = (1f - rowExpand) * 0.30f
+                if (dimAlpha > 0.01f) {
+                    drawRoundRect(
+                        color = Color.Black.copy(alpha = dimAlpha),
+                        topLeft = Offset.Zero,
+                        size = Size(curW, size.height),
+                        cornerRadius = cornerRadius
+                    )
+                }
+
+                // Crisp inner focus border (or subtle resting border while focus is on the top bar).
+                val borderAlpha = smoothStep(0.42f, 0.92f, expand)
+                if (borderAlpha > 0.01f) {
+                    val focused = isContentFocusedProvider()
+                    val strokeW = if (focused) focusStrokePx else restingStrokePx
+                    val half = strokeW * 0.5f
+                    val color = if (focused) {
+                        Color.White.copy(alpha = borderAlpha)
                     } else {
-                        val strokeW = 1.dp.toPx()
-                        drawRoundRect(
-                            color = Color.White.copy(alpha = 0.12f),
-                            topLeft = Offset.Zero,
-                            size = size,
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(CARD_CORNER.toPx()),
-                            style = Stroke(width = strokeW)
-                        )
+                        Color.White.copy(alpha = 0.28f * borderAlpha)
+                    }
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(half, half),
+                        size = Size((curW - strokeW).coerceAtLeast(0f), (size.height - strokeW).coerceAtLeast(0f)),
+                        cornerRadius = if (focused) focusInnerCorner else restingInnerCorner,
+                        style = if (focused) focusStroke else restingStroke
+                    )
+                }
+            }
+            .graphicsLayer {
+                val expand = expandProvider().coerceIn(0f, 1f)
+                clip = true
+                shape = when {
+                    expand <= 0.001f -> collapsedClipShape
+                    expand >= 0.999f -> expandedClipShape
+                    else -> ClipWidthRoundedShape((posterWPx + extraWPx * expand).roundToInt().toFloat(), cornerRadiusPx)
+                }
+            }
+            .background(CineCard)
+            .drawWithContent {
+                drawContent()
+                if (progressFraction > 0.01f) {
+                    val expand = expandProvider().coerceIn(0f, 1f)
+                    val curW = (posterWPx + extraWPx * expand).coerceIn(0f, size.width)
+                    val topY = size.height - progressHeightPx
+                    drawRect(
+                        color = ProgressTrackColor,
+                        topLeft = Offset(0f, topY),
+                        size = Size(curW, progressHeightPx)
+                    )
+                    drawRect(
+                        color = CineAccentRed,
+                        topLeft = Offset(0f, topY),
+                        size = Size(curW * progressFraction.coerceAtLeast(0.03f), progressHeightPx)
+                    )
+                }
+            }
+    ) {
+        val backdropPainter = if (backdropRequest != null) {
+            rememberAsyncImagePainter(model = backdropRequest)
+        } else {
+            null
+        }
+        val backdropLoaded = backdropPainter?.state is AsyncImagePainter.State.Success
+        val backdropReadyAlpha = remember(backdropUrl, keepBackdropMounted) {
+            Animatable(if (backdropLoaded) 1f else 0f)
+        }
+        LaunchedEffect(backdropLoaded, backdropUrl, keepBackdropMounted) {
+            if (backdropLoaded) {
+                if (expandProvider() <= 0.35f) {
+                    backdropReadyAlpha.snapTo(1f)
+                } else if (backdropReadyAlpha.value < 1f) {
+                    backdropReadyAlpha.animateTo(1f, tween(durationMillis = 120, easing = FastOutSlowInEasing))
+                }
+            }
+        }
+
+        // Layer 1: Crisp 2:3 portrait poster (fixed posterWidth x cardHeight, never re-measured).
+        Box(
+            modifier = Modifier
+                .size(posterWidth, cardHeight)
+                .align(Alignment.TopStart)
+                .graphicsLayer {
+                    val expand = expandProvider().coerceIn(0f, 1f)
+                    val bdAlpha = if (backdropPainter != null) {
+                        smoothStep(0.04f, 0.56f, expand) * backdropReadyAlpha.value
+                    } else {
+                        0f
+                    }
+                    if (bdAlpha >= 0.99f) {
+                        alpha = 0f
+                    } else {
+                        val curW = posterWPx + extraWPx * expand
+                        val coverScale = (curW / posterWPx).coerceAtLeast(1f)
+                        alpha = 1f
+                        translationX = (curW - posterWPx) * 0.5f
+                        transformOrigin = TransformOrigin(0.5f, 0.25f)
+                        scaleX = coverScale
+                        scaleY = coverScale
                     }
                 }
         ) {
-            // Poster Artwork with Light Parallax Shift
             if (posterRequest != null) {
                 val posterPainter = rememberAsyncImagePainter(model = posterRequest)
                 if (posterPainter.state is AsyncImagePainter.State.Error) {
@@ -698,59 +1052,143 @@ private fun ShowcaseCarouselCard(
                         contentDescription = item.displayTitle,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                // Light parallax effect on the image inside each poster (dp-scaled, Reduce Motion aware)
-                                val pos = currentPosProvider()
-                                val d = colIndex - pos
-                                if (isReduceMotion) {
-                                    translationX = 0f
-                                    scaleX = 1f
-                                    scaleY = 1f
-                                } else {
-                                    translationX = (-d * parallaxStepPx).coerceIn(-parallaxMaxPx, parallaxMaxPx)
-                                    val s = 1.12f * stillZoom.value
-                                    scaleX = s
-                                    scaleY = s
-                                }
-                            }
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             } else {
                 PosterFallbackBox(title = item.displayTitle)
             }
+        }
 
-            // Inline Trailer Preview when dwelling on center card
-            if (trailerSource != null) {
-                ShowcaseVideoOverlay(
-                    cardKey = cardKey,
-                    trailerSource = trailerSource,
-                    playerHolder = playerHolder,
-                    onVideoShowingChanged = { isVideoShowing = it }
-                )
-            } else if (isVideoShowing) {
-                SideEffect { isVideoShowing = false }
+        // Layer 2: Crisp 16:9 w780 backdrop (fixed expandedWidth x cardHeight, centered reveal).
+        if (backdropPainter != null) {
+            Image(
+                painter = backdropPainter,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val expand = expandProvider().coerceIn(0f, 1f)
+                        val curW = posterWPx + extraWPx * expand
+                        alpha = smoothStep(0.04f, 0.56f, expand) * backdropReadyAlpha.value
+                        translationX = (curW - expandedWPx) * 0.5f
+                        val z = stillZoom.value
+                        scaleX = z
+                        scaleY = z
+                    }
+            )
+        }
+
+        // Layer 3: Isolated silent inline trailer (only subscribed & mounted while dwelling on active card).
+        if (trailerSource != null) {
+            ShowcaseVideoOverlay(
+                cardKey = cardKey,
+                trailerSource = trailerSource,
+                playerHolder = playerHolder,
+                onVideoShowingChanged = { isVideoShowing = it }
+            )
+        } else if (isVideoShowing) {
+            SideEffect { isVideoShowing = false }
+        }
+
+        // Layer 4: Static gradient scrim + clear title logo + lazy bottom-right info chips.
+        if (keepBackdropMounted) {
+            val density = LocalDensity.current
+            val chipsAlpha = remember(cardKey) { Animatable(0f) }
+            LaunchedEffect(showChips, cardKey) {
+                if (showChips) {
+                    chipsAlpha.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+                } else {
+                    chipsAlpha.snapTo(0f)
+                }
             }
 
-            // Watched Progress Bar
-            if (progressFraction > 0.01f) {
+            val chipSpacingDp = 8.dp
+            val maxChipsWidthDp = expandedWidth * 0.62f
+            val (fittedChips, fittedChipsWidthPx) = if (chips.isEmpty()) {
+                emptyList<CardChip>() to 0f
+            } else {
+                val textMeasurer = rememberTextMeasurer()
+                remember(chips, expandedWPx, density) {
+                    val maxPx = with(density) { maxChipsWidthDp.toPx() }
+                    val spacePx = with(density) { chipSpacingDp.toPx() }
+                    val chromePx = with(density) { (10.dp + 16.dp + 6.dp + 10.dp).toPx() }
+                    selectFittingChips(
+                        candidates = chips,
+                        maxTotalWidthPx = maxPx,
+                        spacingPx = spacePx,
+                        chromePerChipPx = chromePx,
+                        textMeasurer = textMeasurer
+                    )
+                }
+            }
+            val logoMaxWidth = if (showChips && fittedChips.isNotEmpty()) {
+                val chipsDp = with(density) { fittedChipsWidthPx.toDp() }
+                (expandedWidth - chipsDp - 40.dp).coerceIn(88.dp, 224.dp)
+            } else {
+                224.dp
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = smoothStep(0.32f, 0.88f, expandProvider().coerceIn(0f, 1f))
+                    }
+                    .background(ShowcaseBottomScrim)
+                    .background(ShowcaseLeftScrim)
+            ) {
+                val logoBottomPad = if (progressFraction > 0.01f) 18.dp else 14.dp
                 Box(
+                    contentAlignment = Alignment.BottomStart,
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .background(ProgressTrackColor)
+                        .align(Alignment.BottomStart)
+                        .padding(start = 18.dp, end = 12.dp, bottom = logoBottomPad)
+                        .widthIn(max = logoMaxWidth)
+                        .heightIn(max = 68.dp)
+                        .graphicsLayer {
+                            val t = smoothStep(0.36f, 0.92f, expandProvider().coerceIn(0f, 1f))
+                            translationY = (1f - t) * 8f
+                        }
                 ) {
-                    Box(
+                    val logoPainter = if (logoRequest != null) {
+                        rememberAsyncImagePainter(model = logoRequest)
+                    } else {
+                        null
+                    }
+                    if (logoPainter != null && logoPainter.state is AsyncImagePainter.State.Success) {
+                        Image(
+                            painter = logoPainter,
+                            contentDescription = item.displayTitle,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.BottomStart,
+                            modifier = Modifier
+                                .widthIn(max = (logoMaxWidth - 4.dp).coerceAtLeast(80.dp))
+                                .heightIn(max = 66.dp)
+                        )
+                    } else {
+                        ShowcaseTitleFallback(item.displayTitle)
+                    }
+                }
+
+                if (showChips && fittedChips.isNotEmpty()) {
+                    ShowcaseCardChipsRow(
+                        chips = fittedChips,
+                        maxWidth = maxChipsWidthDp,
+                        spacing = chipSpacingDp,
                         modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progressFraction.coerceIn(0.04f, 1f))
-                            .background(cineAccent)
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp)
+                            .graphicsLayer {
+                                alpha = chipsAlpha.value
+                            }
                     )
                 }
             }
         }
+    }
     }
 }
 
@@ -764,10 +1202,10 @@ fun Top10RankNumber(
     val density = LocalDensity.current
     val isDoubleDigit = rank >= 10
     val fontSizeSp = when {
-        isCompact && isDoubleDigit -> 76.sp
-        isCompact -> 98.sp
-        isDoubleDigit -> 96.sp
-        else -> 122.sp
+        isCompact && isDoubleDigit -> 80.sp
+        isCompact -> 104.sp
+        isDoubleDigit -> 108.sp
+        else -> 136.sp
     }
     val letterSpacingSp = when {
         isCompact && isDoubleDigit -> (-8).sp
@@ -804,14 +1242,14 @@ fun Top10RankNumber(
     ) {
         Text(
             text = label,
-            color = Color(0xFF141414),
+            color = Color(0xFF1A1A1A),
             style = baseStyle,
             maxLines = 1,
             softWrap = false
         )
         Text(
             text = label,
-            color = Color(0xFFD6D6D6),
+            color = Color(0xFFD0D0D0),
             style = strokeStyle,
             maxLines = 1,
             softWrap = false,
@@ -882,8 +1320,8 @@ private fun ShowcaseVideoOverlay(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(end = 8.dp, top = 8.dp)
-                        .size(24.dp)
+                        .padding(end = 12.dp, top = 12.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f))
                 ) {
@@ -891,7 +1329,7 @@ private fun ShowcaseVideoOverlay(
                         imageVector = Icons.AutoMirrored.Filled.VolumeOff,
                         contentDescription = "Preview muted",
                         tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -899,9 +1337,85 @@ private fun ShowcaseVideoOverlay(
     }
 }
 
-/**
- * Centered metadata and synopsis displayed smoothly below the center poster.
- */
+@Composable
+internal fun ShowcaseCardChipsRow(
+    chips: List<CardChip>,
+    maxWidth: Dp,
+    spacing: Dp,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.widthIn(max = maxWidth)
+    ) {
+        chips.forEach { chip ->
+            ShowcaseInfoChip(chip = chip)
+        }
+    }
+}
+
+@Composable
+internal fun ShowcaseInfoChip(chip: CardChip) {
+    val label = remember(chip) { chip.toAnnotatedText() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.60f))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        when (chip.type) {
+            ChipType.NEW -> Icon(
+                imageVector = Icons.Filled.Campaign,
+                contentDescription = null,
+                tint = Color(0xFFFF4D6D),
+                modifier = Modifier.size(16.dp)
+            )
+            ChipType.RANK -> Icon(
+                imageVector = Icons.Filled.LocalFireDepartment,
+                contentDescription = null,
+                tint = Color(0xFFFF7A3D),
+                modifier = Modifier.size(16.dp)
+            )
+            ChipType.QUOTE -> Icon(
+                imageVector = Icons.Filled.FormatQuote,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(16.dp)
+            )
+            ChipType.FANS -> Icon(
+                painter = painterResource(id = R.drawable.ic_chip_popcorn),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = ChipTextStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ShowcaseTitleFallback(title: String) {
+    Text(
+        text = title,
+        color = Color.White,
+        fontSize = 24.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = (-0.4).sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
 @Composable
 fun ShowcaseMetadataPanel(
     item: MediaItem,
@@ -927,29 +1441,18 @@ fun ShowcaseMetadataPanel(
     val hasContinueProgress = isContinueWatching && progressItem != null
 
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
+            .padding(start = horizontalPadding, end = horizontalPadding, top = 10.dp)
             .widthIn(max = maxWidth)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        // Title (Centered, prominent)
-        Text(
-            text = item.displayTitle,
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-
-        // Metadata line
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
+            val hasPrimaryMeta = hasContinueProgress || rating != null || certification != null
             if (hasContinueProgress) {
                 val resumeLabel = if (progressItem!!.season != null && progressItem.episode != null) {
                     "S${progressItem.season} E${progressItem.episode}"
@@ -959,7 +1462,7 @@ fun ShowcaseMetadataPanel(
                 Text(
                     text = resumeLabel,
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
@@ -967,37 +1470,37 @@ fun ShowcaseMetadataPanel(
                 Text(
                     text = progressItem.formattedRemaining,
                     color = CineTextSecondary,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
             } else {
-                if (item.year.isNotEmpty()) {
-                    Text(
-                        text = item.year,
-                        color = Color.White.copy(alpha = 0.84f),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
                 if (primaryGenre != null) {
-                    if (item.year.isNotEmpty()) ShowcaseMetaDot()
                     Text(
                         text = primaryGenre,
-                        color = Color.White.copy(alpha = 0.84f),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (item.year.isNotEmpty()) {
+                    if (primaryGenre != null) ShowcaseMetaDot()
+                    Text(
+                        text = item.year,
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
                 if (runtimeOrSeasons != null) {
-                    if (item.year.isNotEmpty() || primaryGenre != null) ShowcaseMetaDot()
+                    if (primaryGenre != null || item.year.isNotEmpty()) ShowcaseMetaDot()
                     Text(
                         text = runtimeOrSeasons,
-                        color = Color.White.copy(alpha = 0.84f),
-                        fontSize = 13.sp,
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
                     )
@@ -1013,34 +1516,50 @@ fun ShowcaseMetadataPanel(
                         Icon(
                             imageVector = Icons.Default.Star,
                             contentDescription = null,
-                            tint = Color(0xFFF5C518),
-                            modifier = Modifier.size(13.dp)
+                            tint = Color(0xFFFFC107),
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = item.formattedRating,
                             color = Color.White,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                     }
                 }
             }
+            if (hasContinueProgress && item.year.isNotEmpty()) {
+                ShowcaseMetaDot()
+                Text(
+                    text = item.year,
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+            if (hasContinueProgress && primaryGenre != null) {
+                if (hasPrimaryMeta) ShowcaseMetaDot()
+                Text(
+                    text = primaryGenre,
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
-
-        // Synopsis (2 lines max, centered)
-        if (synopsis.isNotEmpty()) {
-            Text(
-                text = synopsis,
-                color = CineTextSecondary,
-                fontSize = 13.5.sp,
-                lineHeight = 18.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.heightIn(min = 18.dp, max = 38.dp)
-            )
-        }
+        Text(
+            text = synopsis,
+            color = CineTextPrimary.copy(alpha = 0.88f),
+            fontSize = 14.sp,
+            lineHeight = 19.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.heightIn(min = 20.dp, max = 41.dp)
+        )
     }
 }
 
@@ -1048,8 +1567,8 @@ fun ShowcaseMetadataPanel(
 private fun ShowcaseMetaDot() {
     Text(
         text = "•",
-        color = Color.White.copy(alpha = 0.42f),
-        fontSize = 12.sp,
+        color = Color.White.copy(alpha = 0.48f),
+        fontSize = 13.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1
     )
@@ -1071,9 +1590,9 @@ private fun ShowcaseMetaTag(
             .clip(RoundedCornerShape(3.dp))
             .border(
                 width = 1.dp,
-                color = if (highlighted) Color.White.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.20f),
+                color = if (highlighted) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.22f),
                 shape = RoundedCornerShape(3.dp)
             )
-            .padding(horizontal = 4.dp, vertical = 1.dp)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
     )
 }

@@ -41,7 +41,7 @@ import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioPlaybackError
 import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -118,7 +118,7 @@ internal fun AudioPlaybackErrorOverlay(
             error.failedTrackLabel?.let { trackLabel ->
                 Text(
                     text = "Track: $trackLabel",
-                    color = cineAccent,
+                    color = CineAccentRed,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )

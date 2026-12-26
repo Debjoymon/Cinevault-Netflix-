@@ -2,8 +2,6 @@
 
 package com.cinevault.tv.ui.screens
 
-import android.os.Build
-import android.provider.Settings
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -52,13 +50,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -109,13 +104,13 @@ import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
+import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.StreamingPlatformRowTV
-import com.cinevault.tv.ui.components.HERO_DEFAULT_ROTATE_INTERVAL_MS
-import com.cinevault.tv.ui.components.rememberHeroRotationState
+import com.cinevault.tv.ui.components.rememberHeroAutoRotate
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.LocalAdaptiveAccentController
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.viewmodel.HomeCategory
@@ -129,8 +124,8 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private const val HERO_MAX_ROTATION_ITEMS = 10
-private const val HERO_AUTO_ROTATE_MS = HERO_DEFAULT_ROTATE_INTERVAL_MS
+private const val HERO_MAX_ROTATION_ITEMS = 6
+private const val HERO_AUTO_ROTATE_MS = 7000L
 
 @Composable
 internal fun TVShowcaseHomeContent(
@@ -162,15 +157,6 @@ internal fun TVShowcaseHomeContent(
     val app = CineVaultApplication.instance
     val scope = rememberCoroutineScope()
     val stageFocusRequester = remember { FocusRequester() }
-    val isReduceMotion = remember {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.TRANSITION_ANIMATION_SCALE,
-                1f
-            ) == 0f
-        }.getOrDefault(false)
-    }
 
     // Resolve any pending Back-from-Details position synchronously on frame 0 so the shared
     // element transition and resting showcase slot align immediately without a sweep.
@@ -194,8 +180,6 @@ internal fun TVShowcaseHomeContent(
     var handledFocusTrigger by remember { mutableIntStateOf(focusContentTrigger) }
     var snapToken by remember { mutableIntStateOf(0) }
     var lastCategory by remember { mutableStateOf(category) }
-    var lastRestoreRowIndex by rememberSaveable(category.name) { mutableIntStateOf(-1) }
-    var lastRestoreColIndex by rememberSaveable(category.name) { mutableIntStateOf(-1) }
 
     val heroSourceRow = remember(rows) {
         rows.firstOrNull { !it.isContinueWatching && !it.isPlatformRow && it.items.isNotEmpty() }
@@ -207,9 +191,9 @@ internal fun TVShowcaseHomeContent(
             ?.take(HERO_MAX_ROTATION_ITEMS)
             .orEmpty()
     }
-    val heroRotation = rememberHeroRotationState(heroItems, resetKey = category)
-    val safeHeroIndex = heroRotation.safeIndex
-    val heroItem = heroRotation.currentItem
+    var heroIndex by remember { mutableIntStateOf(0) }
+    val safeHeroIndex = if (heroItems.isEmpty()) 0 else heroIndex.coerceIn(0, heroItems.lastIndex)
+    val heroItem = heroItems.getOrNull(safeHeroIndex)
     val heroCardKey = if (heroSourceRow != null && heroItem != null) {
         showcaseCardKeyFor(heroSourceRow.id, heroItem)
     } else {
@@ -220,8 +204,9 @@ internal fun TVShowcaseHomeContent(
     }
     val libraryStore = app.libraryStore
     val libraryEntries by libraryStore.entries.collectAsState()
+    var heroResetNonce by remember { mutableIntStateOf(0) }
     var heroButtonsExplicitlyFocused by remember { mutableStateOf(false) }
-    var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Play, 1 = My List, 2 = Details
+    var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Play, 1 = My List, 2 = More Info
     val heroExpandAnim = remember { Animatable(if (isHeroActive) 1f else 0f) }
     val showHeroBanner by remember {
         derivedStateOf { heroExpandAnim.value > 0.01f }
@@ -229,37 +214,43 @@ internal fun TVShowcaseHomeContent(
 
     val safeActiveRow = if (rows.isEmpty()) 0 else (activeRowByCategory[category] ?: 0).coerceIn(0, rows.lastIndex)
 
-    LaunchedEffect(isHeroActive, heroItem == null, isReduceMotion) {
+    fun advanceHeroSlide() {
+        val count = heroItems.size
+        if (count <= 1) return
+        heroResetNonce++
+        heroIndex = (safeHeroIndex + 1) % count
+    }
+
+    LaunchedEffect(isHeroActive, heroItem == null) {
         val target = if (isHeroActive && heroItem != null) 1f else 0f
-        if (isReduceMotion) {
-            heroExpandAnim.snapTo(target)
-        } else if (abs(heroExpandAnim.value - target) > 0.001f) {
+        if (abs(heroExpandAnim.value - target) > 0.001f) {
             heroExpandAnim.animateTo(target, animationSpec = SHOWCASE_SPRING)
         }
     }
 
     val shouldAutoRotateHero = isRouteActive &&
         isHeroActive &&
-        showHeroBanner &&
         heroItems.size > 1
+    rememberHeroAutoRotate(
+        isRunning = shouldAutoRotateHero,
+        intervalMs = HERO_AUTO_ROTATE_MS,
+        resetKey = Triple(safeHeroIndex, heroResetNonce, category),
+        onElapsed = { advanceHeroSlide() }
+    )
 
-    val accentController = LocalAdaptiveAccentController.current
-    val focusedPosterItem = remember(rows, safeActiveRow, selectedColByRowId.toMap(), isHeroActive, heroItem) {
-        if (isHeroActive) {
-            heroItem
-        } else {
-            val row = rows.getOrNull(safeActiveRow)
-            if (row != null && !row.isPlatformRow && row.items.isNotEmpty()) {
-                val cIdx = (selectedColByRowId[row.id] ?: 0).coerceIn(0, row.items.lastIndex)
-                row.items[cIdx]
-            } else {
-                null
-            }
-        }
-    }
-    LaunchedEffect(isRouteActive, focusedPosterItem?.id, focusedPosterItem?.resolvedMediaType) {
-        if (isRouteActive && focusedPosterItem != null) {
-            accentController?.requestForItem(focusedPosterItem)
+    LaunchedEffect(safeHeroIndex, heroItems) {
+        if (heroItems.size <= 1) return@LaunchedEffect
+        val nextItem = heroItems[(safeHeroIndex + 1) % heroItems.size]
+        val nextUrl = nextItem.backdropURL?.replace("/t/p/w780/", "/t/p/w1280/") ?: nextItem.posterURL
+        if (!nextUrl.isNullOrBlank()) {
+            val req = ImageRequest.Builder(context)
+                .data(nextUrl)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .size(1280, 720)
+                .scale(Scale.FILL)
+                .build()
+            context.imageLoader.enqueue(req)
         }
     }
 
@@ -280,15 +271,13 @@ internal fun TVShowcaseHomeContent(
             if (lastCategory != category) {
                 onStopHomePreviews()
                 lastCategory = category
-                heroRotation.reset()
+                heroIndex = 0
                 heroButtonsExplicitlyFocused = false
                 isHeroActive = heroItem != null
                 heroButtonIndex = 0
                 heroExpandAnim.snapTo(if (isHeroActive) 1f else 0f)
             }
             lastAppliedSnap = snapToken
-            vPosAnim.snapTo(target)
-        } else if (isReduceMotion) {
             vPosAnim.snapTo(target)
         } else if (abs(vPosAnim.value - target) > 0.0005f) {
             vPosAnim.animateTo(targetValue = target, animationSpec = SHOWCASE_SPRING)
@@ -332,7 +321,6 @@ internal fun TVShowcaseHomeContent(
     }
 
     // Restore exact row, card, and focus after returning from Details or the player.
-    // If the item no longer exists (e.g. removed from Continue Watching), focus the nearest neighbor.
     LaunchedEffect(pendingFocusRestoreKey, rows, isRouteActive, isStageAttached) {
         val restoreKey = pendingFocusRestoreKey ?: return@LaunchedEffect
         if (!isRouteActive || rows.isEmpty() || !isStageAttached) return@LaunchedEffect
@@ -347,20 +335,6 @@ internal fun TVShowcaseHomeContent(
             snapToken++
             withFrameNanos { }
             runCatching { stageFocusRequester.requestFocus() }
-        } else if (lastRestoreRowIndex >= 0) {
-            val safeRowIdx = lastRestoreRowIndex.coerceIn(0, rows.lastIndex)
-            val fallbackRow = rows[safeRowIdx]
-            if (fallbackRow.itemCount > 0) {
-                val safeColIdx = lastRestoreColIndex.coerceIn(0, fallbackRow.itemCount - 1)
-                isHeroActive = false
-                heroExpandAnim.snapTo(0f)
-                activeRowByCategory[category] = safeRowIdx
-                selectedColByRowId[fallbackRow.id] = safeColIdx
-                hasRequestedInitialFocus = true
-                snapToken++
-                withFrameNanos { }
-                runCatching { stageFocusRequester.requestFocus() }
-            }
         }
         onClearPendingFocusRestore()
     }
@@ -389,10 +363,6 @@ internal fun TVShowcaseHomeContent(
     var longPressJob by remember { mutableStateOf<Job?>(null) }
 
     fun activateCard(row: HomeRow, item: MediaItem) {
-        val rIdx = rows.indexOfFirst { it.id == row.id }.coerceAtLeast(0)
-        val cIdx = row.items.indexOfFirst { it.id == item.id && it.resolvedMediaType == item.resolvedMediaType }.coerceAtLeast(0)
-        lastRestoreRowIndex = rIdx
-        lastRestoreColIndex = cIdx
         val cardKey = showcaseCardKeyFor(row.id, item)
         if (row.isContinueWatching) {
             latestOnResume(item, cardKey)
@@ -402,10 +372,6 @@ internal fun TVShowcaseHomeContent(
     }
 
     fun activatePlatform(row: HomeRow, platform: StreamingPlatform) {
-        val rIdx = rows.indexOfFirst { it.id == row.id }.coerceAtLeast(0)
-        val cIdx = row.platforms.indexOfFirst { it.id == platform.id }.coerceAtLeast(0)
-        lastRestoreRowIndex = rIdx
-        lastRestoreColIndex = cIdx
         val cardKey = "${row.id}_platform_${platform.id}"
         latestOnOpenPlatform(platform, cardKey)
     }
@@ -456,7 +422,7 @@ internal fun TVShowcaseHomeContent(
         val viewportHInt = with(density) { viewportHeight.roundToPx() }.coerceAtLeast(1)
         val topPadPx = with(density) { topPadding.toPx() }
         val collapsedRowHPx = with(density) { (SHOWCASE_ROW_TITLE_HEIGHT + cardHeight).toPx() }
-        val platformRowHPx = with(density) { (PLATFORM_ROW_TITLE_HEIGHT + platformTileHeight + 12.dp).toPx() }
+        val platformRowHPx = with(density) { (PLATFORM_ROW_TITLE_HEIGHT + platformTileHeight + 4.dp).toPx() }
         val metaHPx = with(density) { SHOWCASE_META_HEIGHT.toPx() }
         val rowSpacingPx = with(density) { SHOWCASE_ROW_SPACING.toPx() }
         val expandedRowHInt = (collapsedRowHPx + metaHPx).roundToInt().coerceAtLeast(1)
@@ -477,81 +443,6 @@ internal fun TVShowcaseHomeContent(
             Constraints.fixed(viewportWInt, expandedRowHInt)
         }
         val isContentFocusedProvider = remember { { isContentFocused } }
-        val curActiveRow = rows.getOrNull(safeActiveRow)
-        val curActiveCol = curActiveRow?.let {
-            (selectedColByRowId[it.id] ?: 0).coerceIn(0, (it.itemCount - 1).coerceAtLeast(0))
-        } ?: 0
-        val activeCardItem = if (curActiveRow?.isPlatformRow != true) {
-            curActiveRow?.items?.getOrNull(curActiveCol)
-        } else {
-            null
-        }
-        val ambientBackdropUrl = remember(isHeroActive, curActiveRow?.id, activeCardItem?.id) {
-            if (!isHeroActive && activeCardItem != null) {
-                activeCardItem.cardBackdropURL ?: activeCardItem.backdropURL ?: activeCardItem.cardPosterURL
-            } else {
-                null
-            }
-        }
-
-        // Blurred ambient background of the selected poster that crossfades smoothly
-        Crossfade(
-            targetState = ambientBackdropUrl,
-            animationSpec = tween(
-                durationMillis = if (isReduceMotion) 0 else 480,
-                easing = FastOutSlowInEasing
-            ),
-            label = "ambientRowBackdropCrossfade",
-            modifier = Modifier.fillMaxSize()
-        ) { url ->
-            if (!url.isNullOrBlank()) {
-                val useHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                val ambientPainter = rememberAsyncImagePainter(
-                    model = ImageRequest.Builder(context)
-                        .data(url)
-                        .crossfade(false)
-                        .size(if (useHardwareBlur) 320 else 96, if (useHardwareBlur) 180 else 54)
-                        .scale(Scale.FILL)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Image(
-                        painter = ambientPainter,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (useHardwareBlur) {
-                                    Modifier.blur(26.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .graphicsLayer {
-                                val heroFade = (1f - heroExpandAnim.value.coerceIn(0f, 1f))
-                                alpha = 0.36f * heroFade
-                            }
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Black.copy(alpha = 0.56f),
-                                        0.35f to Color.Black.copy(alpha = 0.38f),
-                                        0.75f to CineObsidian.copy(alpha = 0.86f),
-                                        1.0f to CineObsidian
-                                    )
-                                )
-                            )
-                    )
-                }
-            }
-        }
 
         Box(
             modifier = Modifier
@@ -600,20 +491,12 @@ internal fun TVShowcaseHomeContent(
                                     }
                                     event.key == Key.DirectionLeft -> {
                                         heroButtonsExplicitlyFocused = true
-                                        if (heroButtonIndex > 0) {
-                                            heroButtonIndex -= 1
-                                        } else if (heroItems.size > 1) {
-                                            heroRotation.goPrevious()
-                                        }
+                                        heroButtonIndex = (heroButtonIndex - 1).coerceAtLeast(0)
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionRight -> {
                                         heroButtonsExplicitlyFocused = true
-                                        if (heroButtonIndex < 2) {
-                                            heroButtonIndex += 1
-                                        } else if (heroItems.size > 1) {
-                                            heroRotation.advanceNext()
-                                        }
+                                        heroButtonIndex = (heroButtonIndex + 1).coerceAtMost(2)
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionUp -> {
@@ -758,14 +641,6 @@ internal fun TVShowcaseHomeContent(
                     topClearance = topPadding,
                     contentBottomInset = (heroCanvasHeight - heroRowStartY + 18.dp).coerceAtLeast(24.dp),
                     isCompactHeight = viewport.isCompactHeight,
-                    isAutoRotateRunning = shouldAutoRotateHero,
-                    rotationIntervalMs = HERO_AUTO_ROTATE_MS,
-                    rotationResetKey = heroRotation.resetNonce,
-                    nextPreloadItem = heroRotation.peekNextItem(),
-                    previousPreloadItem = heroRotation.peekPreviousItem(),
-                    onAutoAdvance = { heroRotation.advanceNext() },
-                    onSwipeNext = { heroRotation.advanceNext() },
-                    onSwipePrevious = { heroRotation.goPrevious() },
                     onClickPlay = {
                         runCatching { stageFocusRequester.requestFocus() }
                         isHeroActive = true

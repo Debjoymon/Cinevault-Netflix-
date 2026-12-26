@@ -37,7 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -157,7 +157,7 @@ internal fun HomeErrorTV(
             Icon(
                 imageVector = if (isKeyMissing) Icons.Default.Key else Icons.Default.WifiOff,
                 contentDescription = null,
-                tint = cineAccent,
+                tint = CineAccentRed,
                 modifier = Modifier.size(56.dp)
             )
             Text(

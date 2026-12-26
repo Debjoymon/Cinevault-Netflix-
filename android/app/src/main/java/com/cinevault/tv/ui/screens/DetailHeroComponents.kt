@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.cinevault.tv.ui.components.CineInteractiveSurface
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
@@ -143,7 +143,7 @@ internal fun DetailHeroCircleButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val restingBg = when {
-        isActive -> cineAccent
+        isActive -> CineAccentRed
         ghostResting -> Color.Transparent
         else -> Color.Black.copy(alpha = 0.42f)
     }
@@ -154,7 +154,7 @@ internal fun DetailHeroCircleButton(
         else -> Color.White.copy(alpha = 0.94f)
     }
     val restingBorder = when {
-        isActive -> cineAccent
+        isActive -> CineAccentRed
         ghostResting -> Color.Transparent
         subtle -> Color.White.copy(alpha = 0.34f)
         else -> Color.White.copy(alpha = 0.54f)
@@ -164,7 +164,7 @@ internal fun DetailHeroCircleButton(
         onClick = onClick,
         shape = CircleShape,
         containerColor = restingBg,
-        focusedContainerColor = if (isActive) cineAccent else Color.White.copy(alpha = 0.22f),
+        focusedContainerColor = if (isActive) CineAccentRed else Color.White.copy(alpha = 0.22f),
         borderWidth = if (isFocused) 2.5.dp else if (ghostResting && !isActive) 0.dp else 1.5.dp,
         borderColor = if (isFocused) Color.White else restingBorder,
         glowColor = Color.Transparent,

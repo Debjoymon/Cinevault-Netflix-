@@ -1,7 +1,5 @@
 package com.cinevault.tv.ui.components
 
-import android.provider.Settings
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -29,7 +27,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -53,7 +50,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -67,10 +63,12 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.StreamingPlatform
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.viewmodel.HomeRow
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 val PLATFORM_ROW_TITLE_HEIGHT = 30.dp
@@ -101,15 +99,12 @@ fun StreamingPlatformRowTV(
     val platforms = row.platforms
     if (platforms.isEmpty()) return
 
-    val context = LocalContext.current
-    val view = LocalView.current
     val density = LocalDensity.current
     val safeTileHeight = tileHeight.coerceIn(60.dp, 88.dp)
     val tileWidth = (safeTileHeight * 1.18f).coerceIn(72.dp, 104.dp)
     val hPadPx = with(density) { horizontalPadding.toPx() }
     val cardWPx = with(density) { tileWidth.toPx() }
     val cardHPx = with(density) { safeTileHeight.toPx() }
-    val containerHPx = with(density) { (safeTileHeight + 12.dp).toPx() }.roundToInt().coerceAtLeast(1)
     val spacingPx = with(density) { PLATFORM_ICON_SPACING.toPx() }
     val cardWInt = cardWPx.roundToInt().coerceAtLeast(1)
     val cardHInt = cardHPx.roundToInt().coerceAtLeast(1)
@@ -119,37 +114,15 @@ fun StreamingPlatformRowTV(
     val safeSelectedCol = selectedColIndex.coerceIn(0, platforms.lastIndex)
     val activePlatform = platforms[safeSelectedCol]
 
-    val isReduceMotion = remember {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.TRANSITION_ANIMATION_SCALE,
-                1f
-            ) == 0f
-        }.getOrDefault(false)
-    }
-
     val hPosAnim = remember(row.id) { Animatable(safeSelectedCol.toFloat()) }
     var lastSnapToken by remember(row.id) { mutableIntStateOf(snapToken) }
-    var didInitialHaptic by remember(row.id) { mutableStateOf(false) }
     LaunchedEffect(safeSelectedCol, snapToken, row.id) {
         val target = safeSelectedCol.toFloat()
-        if (isReduceMotion || lastSnapToken != snapToken) {
+        if (lastSnapToken != snapToken) {
             lastSnapToken = snapToken
             hPosAnim.snapTo(target)
         } else if (abs(hPosAnim.value - target) > 0.0005f) {
             hPosAnim.animateTo(targetValue = target, animationSpec = SHOWCASE_SPRING)
-        }
-    }
-    LaunchedEffect(safeSelectedCol, isRowActive) {
-        if (!isRowActive) {
-            didInitialHaptic = false
-            return@LaunchedEffect
-        }
-        if (didInitialHaptic) {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        } else {
-            didInitialHaptic = true
         }
     }
 
@@ -162,11 +135,19 @@ fun StreamingPlatformRowTV(
         runCatching { tmdb.fetchStreamingPlatformHub(activePlatform, mediaType) }
     }
 
-    val visibleRange = 0..platforms.lastIndex
-    val visibleCols = remember(platforms.size) {
-        platforms.indices.toList()
+    val visibleRange by remember(platforms.size, isRowActive) {
+        derivedStateOf {
+            val pos = hPosAnim.value
+            val lead = if (isRowActive) 2 else 1
+            val trail = 10
+            val start = (floor(pos).toInt() - lead).coerceIn(0, platforms.lastIndex)
+            val end = (ceil(pos).toInt() + trail).coerceIn(start, platforms.lastIndex)
+            start..end
+        }
     }
-    var lastViewportWidthPx by remember { mutableIntStateOf(0) }
+    val visibleCols = remember(visibleRange.first, visibleRange.last) {
+        (visibleRange.first..visibleRange.last).toList()
+    }
     val fixedCardConstraints = remember(cardWInt, cardHInt) {
         Constraints.fixed(cardWInt, cardHInt)
     }
@@ -180,12 +161,10 @@ fun StreamingPlatformRowTV(
 
     fun hitTestPlatform(tapX: Float): Int? {
         val localX = tapX - hPadPx
+        val pos = hPosAnim.value
         val slot = cardWPx + spacingPx
-        val vw = if (lastViewportWidthPx > 0) lastViewportWidthPx.toFloat() else (hPadPx * 2f + slot * 4f)
-        val maxShift = ((platforms.size * slot - spacingPx) - (vw - hPadPx * 2f)).coerceAtLeast(0f)
-        val scrollOffset = (hPosAnim.value * slot - slot * 2f).coerceIn(0f, maxShift)
         for (idx in visibleRange) {
-            val x = idx * slot - scrollOffset
+            val x = (idx - pos) * slot
             if (localX >= x && localX <= x + cardWPx) return idx
         }
         return null
@@ -213,7 +192,7 @@ fun StreamingPlatformRowTV(
                 Icon(
                     imageVector = Icons.Default.LiveTv,
                     contentDescription = null,
-                    tint = cineAccent,
+                    tint = CineAccentRed,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
@@ -273,7 +252,8 @@ fun StreamingPlatformRowTV(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(safeTileHeight + 12.dp)
+                .height(safeTileHeight)
+                .padding(top = 4.dp)
                 .pointerInput(row.id, platforms.size) {
                     detectTapGestures(
                         onTap = { offset ->
@@ -287,17 +267,14 @@ fun StreamingPlatformRowTV(
             for (i in measurables.indices) {
                 placeables.add(measurables[i].measure(fixedCardConstraints))
             }
-            val vw = constraints.maxWidth
-            lastViewportWidthPx = vw
             val slot = cardWPx + spacingPx
-            val maxShift = ((platforms.size * slot - spacingPx) - (vw - hPadPx * 2f)).coerceAtLeast(0f)
-            val verticalOffset = ((containerHPx - cardHInt) / 2).coerceAtLeast(0)
-            layout(vw, containerHPx) {
+            val maxShift = ((platforms.size * slot - spacingPx) - (constraints.maxWidth - hPadPx * 2f)).coerceAtLeast(0f)
+            val scrollOffset = (hPosAnim.value * slot - slot * 2f).coerceIn(0f, maxShift)
+            layout(constraints.maxWidth, cardHInt) {
                 for (i in placeables.indices) {
                     val colIndex = visibleCols[i]
                     val zIdx = if (isRowActive && colIndex == safeSelectedCol) 10f else 0f
-                    placeables[i].placeRelativeWithLayer(x = 0, y = verticalOffset, zIndex = zIdx) {
-                        val scrollOffset = (hPosAnim.value * slot - slot * 2f).coerceIn(0f, maxShift)
+                    placeables[i].placeRelativeWithLayer(x = 0, y = 0, zIndex = zIdx) {
                         translationX = hPadPx + colIndex * slot - scrollOffset
                     }
                 }

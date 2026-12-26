@@ -61,11 +61,7 @@ import coil.size.Scale
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.R
 import com.cinevault.tv.model.MediaItem
-import com.cinevault.tv.ui.components.rememberItemFocusRequesters
-import com.cinevault.tv.ui.components.rememberPosterFocusMemory
-import com.cinevault.tv.ui.components.requesterFor
-import com.cinevault.tv.ui.components.stableMediaKey
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
@@ -105,15 +101,12 @@ internal fun MoreLikeThisOverlay(
     canLoadMore: Boolean = false,
     isLoadingMore: Boolean = false,
     onLoadMore: () -> Unit = {},
-    isRouteActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val activeSharedCardKey = LocalActiveSharedCardKey.current
     val listState = rememberLazyListState()
     val firstRecFocusRequester = remember { FocusRequester() }
-    val recFocusMemory = rememberPosterFocusMemory("ov_morelike_$parentMediaId")
-    val recRequesters = rememberItemFocusRequesters(parentMediaId)
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
     val columns = 2
@@ -131,8 +124,8 @@ internal fun MoreLikeThisOverlay(
             }
     }
 
-    LaunchedEffect(isRecsLoaded, recs.isNotEmpty(), recFocusMemory.hasPendingRestore) {
-        if (hasRequestedInitialFocus || recFocusMemory.hasPendingRestore || recs.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(isRecsLoaded, recs.isNotEmpty()) {
+        if (hasRequestedInitialFocus || recs.isEmpty()) return@LaunchedEffect
         for (attempt in 0 until 8) {
             withFrameNanos { }
             val ok = runCatching {
@@ -145,35 +138,6 @@ internal fun MoreLikeThisOverlay(
             }
             delay(35L)
         }
-    }
-
-    LaunchedEffect(isRouteActive, recFocusMemory.hasPendingRestore, recs.size) {
-        if (!isRouteActive || !recFocusMemory.hasPendingRestore || recs.isEmpty()) return@LaunchedEffect
-        val targetIdx = recFocusMemory.resolveTargetIndex(recs) ?: run {
-            recFocusMemory.clearPending()
-            return@LaunchedEffect
-        }
-        val targetRowIdx = targetIdx / columns
-        val targetKey = stableMediaKey(recs[targetIdx])
-        val isRowVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetRowIdx }
-        if (!isRowVisible) {
-            runCatching { listState.scrollToItem(targetRowIdx) }
-        }
-        for (attempt in 0 until 12) {
-            withFrameNanos { }
-            val req = recRequesters[targetKey]
-            val ok = if (req != null) {
-                runCatching { req.requestFocus(); true }.getOrDefault(false)
-            } else {
-                false
-            }
-            if (ok) {
-                recFocusMemory.clearPending()
-                return@LaunchedEffect
-            }
-            delay(25L)
-        }
-        recFocusMemory.clearPending()
     }
 
     val backdropRequest = remember(backdropUrl) {
@@ -484,27 +448,17 @@ internal fun MoreLikeThisOverlay(
                                     val isFirstCol = colIndex == 0
                                     val isLastCol = colIndex == row.lastIndex
 
-                                    val stableRecKey = stableMediaKey(rec)
-                                    val recIndex = rowIndex * columns + colIndex
-                                    val cardReq = if (isFirstCard) {
-                                        recRequesters[stableRecKey] = firstRecFocusRequester
-                                        firstRecFocusRequester
-                                    } else {
-                                        recRequesters.requesterFor(stableRecKey)
-                                    }
-
                                     key(stableKey) {
                                         MoreLikeThisCardTV(
                                             item = rec,
                                             cardKey = recCardKey,
-                                            staggerIndex = recIndex,
-                                            artFocusRequester = cardReq,
+                                            staggerIndex = rowIndex * columns + colIndex,
+                                            artFocusRequester = if (isFirstCard) firstRecFocusRequester else null,
                                             isFirstRow = isFirstRow,
                                             isLastRow = isLastRow,
                                             isFirstCol = isFirstCol,
                                             isLastCol = isLastCol,
                                             onClick = {
-                                                recFocusMemory.recordSelection(rec, recIndex)
                                                 activeSharedCardKey?.value = recCardKey
                                                 onOpenDetail(rec)
                                             },
@@ -527,7 +481,7 @@ internal fun MoreLikeThisOverlay(
                                     .padding(vertical = 18.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    color = cineAccent,
+                                    color = CineAccentRed,
                                     strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(26.dp)
                                 )

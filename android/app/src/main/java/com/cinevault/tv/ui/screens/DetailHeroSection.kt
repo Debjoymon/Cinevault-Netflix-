@@ -78,7 +78,7 @@ import com.cinevault.tv.R
 import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.PosterFallbackBox
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
@@ -717,7 +717,7 @@ internal fun DetailHeroSection(
                                 .fillMaxWidth(resumeProgressFraction)
                                 .height(3.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(cineAccent)
+                                .background(CineAccentRed)
                         )
                     }
                     if (!remainingTimeText.isNullOrBlank()) {

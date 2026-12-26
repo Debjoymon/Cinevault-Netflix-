@@ -68,8 +68,7 @@ import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.VideoSettingsStore
-import com.cinevault.tv.ui.theme.cineAccent
-import com.cinevault.tv.ui.theme.readableOnColor
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -692,12 +691,12 @@ private fun SubtitlePreferredLanguagesDialog(
                     var clearFocused by remember { mutableStateOf(false) }
                     Text(
                         text = "Clear",
-                        color = if (clearFocused) readableOnColor(cineAccent) else cineAccent,
+                        color = if (clearFocused) Color.White else CineAccentRed,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (clearFocused) cineAccent else Color.Transparent)
+                            .background(if (clearFocused) CineAccentRed else Color.Transparent)
                             .border(
                                 width = if (clearFocused) 2.dp else 0.dp,
                                 color = if (clearFocused) Color.White else Color.Transparent,
@@ -815,7 +814,7 @@ private fun SubtitleDialogChoiceRow(
             Icon(
                 imageVector = Icons.Default.Check,
                 contentDescription = "Selected",
-                tint = cineAccent,
+                tint = CineAccentRed,
                 modifier = Modifier.size(20.dp)
             )
         }

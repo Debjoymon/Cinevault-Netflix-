@@ -48,8 +48,7 @@ import com.cinevault.tv.player.SourceExcludeTag
 import com.cinevault.tv.player.SourceFilterConfig
 import com.cinevault.tv.player.SourceFilterStore
 import com.cinevault.tv.player.SourceSortPriority
-import com.cinevault.tv.ui.theme.cineAccent
-import com.cinevault.tv.ui.theme.readableOnColor
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -287,12 +286,12 @@ private fun SourceExcludedTagsDialog(
                     var clearFocused by remember { mutableStateOf(false) }
                     Text(
                         text = "Clear (${excludedTags.size})",
-                        color = if (clearFocused) readableOnColor(cineAccent) else cineAccent,
+                        color = if (clearFocused) Color.White else CineAccentRed,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (clearFocused) cineAccent else Color.Transparent)
+                            .background(if (clearFocused) CineAccentRed else Color.Transparent)
                             .border(
                                 width = if (clearFocused) 2.dp else 0.dp,
                                 color = if (clearFocused) Color.White else Color.Transparent,
@@ -395,12 +394,12 @@ private fun SourcePreferredLanguagesDialog(
                     var clearFocused by remember { mutableStateOf(false) }
                     Text(
                         text = "Clear",
-                        color = if (clearFocused) readableOnColor(cineAccent) else cineAccent,
+                        color = if (clearFocused) Color.White else CineAccentRed,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (clearFocused) cineAccent else Color.Transparent)
+                            .background(if (clearFocused) CineAccentRed else Color.Transparent)
                             .border(
                                 width = if (clearFocused) 2.dp else 0.dp,
                                 color = if (clearFocused) Color.White else Color.Transparent,
@@ -493,7 +492,7 @@ private fun SourceDialogChoiceRow(
             Icon(
                 imageVector = Icons.Default.Check,
                 contentDescription = "Selected",
-                tint = cineAccent,
+                tint = CineAccentRed,
                 modifier = Modifier.size(20.dp)
             )
         }

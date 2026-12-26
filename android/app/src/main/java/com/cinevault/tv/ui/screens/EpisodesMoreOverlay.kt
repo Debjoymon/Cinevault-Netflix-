@@ -69,7 +69,7 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.SeasonInfo
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.ui.components.PosterFallbackBox
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
@@ -876,7 +876,7 @@ private fun OverlayEpisodeRow(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(progressFraction.toFloat().coerceAtLeast(0.04f))
-                            .background(cineAccent)
+                            .background(CineAccentRed)
                     )
                 }
             }

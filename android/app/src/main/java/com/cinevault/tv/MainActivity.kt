@@ -13,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -533,12 +532,10 @@ fun CineVaultTVRoot(
                                     TopTab.SEARCH -> SearchScreen(
                                         onOpenDetail = ::openDetail,
                                         onOpenPerson = { navigate(TVRoute.Person(it)) },
-                                        onOpenBrowse = { navigate(TVRoute.Browse) },
-                                        isRouteActive = isRouteActive
+                                        onOpenBrowse = { navigate(TVRoute.Browse) }
                                     )
                                     TopTab.LIBRARY -> LibraryScreen(
-                                        onOpenDetail = ::openDetail,
-                                        isRouteActive = isRouteActive
+                                        onOpenDetail = ::openDetail
                                     )
                                     TopTab.SETTINGS -> SettingsScreen(isRouteActive = isRouteActive)
                                 }
@@ -622,8 +619,7 @@ fun CineVaultTVRoot(
                                         true
                                     }.getOrDefault(false)
                                 },
-                                focusContentTrigger = browseFocusTrigger,
-                                isRouteActive = isRouteActive
+                                focusContentTrigger = browseFocusTrigger
                             )
                         }
                     }
@@ -680,55 +676,47 @@ fun CineVaultTVRoot(
             }
         }
 
-        SharedTransitionLayout(
+        AnimatedContent(
+            targetState = currentRoute,
+            contentKey = ::routeStateKeyFor,
+            transitionSpec = {
+                when {
+                    targetState is TVRoute.Watch -> {
+                        // Seamless cinema dissolve from Details straight into the player's matching launch curtain.
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(190, easing = FastOutSlowInEasing))
+                    }
+                    initialState is TVRoute.Watch -> {
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(170, easing = FastOutSlowInEasing))
+                    }
+                    targetState is TVRoute.Root -> {
+                        // Returning back to Home/Root: gentle settle without relayout.
+                        fadeIn(tween(170, easing = FastOutSlowInEasing)) togetherWith
+                            (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 0.97f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
+                    }
+                    else -> {
+                        // Movie card -> Details (or Person/Browse/SeeAll): silky GPU depth bloom.
+                        (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.965f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
+                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                    }
+                }
+            },
+            label = "tvRouteNavTransition",
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-        ) {
+        ) { route ->
             CompositionLocalProvider(
-                LocalSharedTransitionScope provides this@SharedTransitionLayout
+                LocalAnimatedVisibilityScope provides this@AnimatedContent,
+                LocalActiveSharedCardKey provides activeSharedCardKey
             ) {
-                AnimatedContent(
-                    targetState = currentRoute,
-                    contentKey = ::routeStateKeyFor,
-                    transitionSpec = {
-                        when {
-                            targetState is TVRoute.Watch -> {
-                                // Seamless cinema dissolve from Details straight into the player's matching launch curtain.
-                                fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(190, easing = FastOutSlowInEasing))
-                            }
-                            initialState is TVRoute.Watch -> {
-                                fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(170, easing = FastOutSlowInEasing))
-                            }
-                            targetState is TVRoute.Root -> {
-                                // Returning back to Home/Root: gentle settle without relayout.
-                                fadeIn(tween(170, easing = FastOutSlowInEasing)) togetherWith
-                                    (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                        scaleOut(targetScale = 0.97f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
-                            }
-                            else -> {
-                                // Movie card -> Details (or Person/Browse/SeeAll): silky GPU depth bloom + shared poster zoom.
-                                (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                                    scaleIn(initialScale = 0.965f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
-                                    fadeOut(tween(150, easing = FastOutSlowInEasing))
-                            }
-                        }
-                    },
-                    label = "tvRouteNavTransition",
-                    modifier = Modifier.fillMaxSize()
-                ) { route ->
-                    CompositionLocalProvider(
-                        LocalAnimatedVisibilityScope provides this@AnimatedContent,
-                        LocalActiveSharedCardKey provides activeSharedCardKey
-                    ) {
-                        RouteContent(
-                            route = route,
-                            isRouteActive = route == currentRoute
-                        )
-                    }
-                }
+                RouteContent(
+                    route = route,
+                    isRouteActive = route == currentRoute
+                )
             }
         }
     }

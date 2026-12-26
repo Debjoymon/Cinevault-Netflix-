@@ -95,15 +95,13 @@ import androidx.compose.ui.zIndex
 import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.LocalAdaptiveAccentController
-import com.cinevault.tv.ui.theme.cineAccent
-import com.cinevault.tv.ui.theme.readableOnColor
 
 private val PosterFallbackGradient = Brush.linearGradient(
     listOf(Color(0xFF181820), Color(0xFF0C0C11))
@@ -237,11 +235,11 @@ fun CineTVButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     isPrimary: Boolean = false,
-    accentColor: Color = cineAccent,
+    accentColor: Color = CineAccentRed,
     enabled: Boolean = true
 ) {
     val container = if (isPrimary) accentColor else CineSurface
-    val primaryContent = readableOnColor(accentColor)
+    val primaryContent = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
     val content = if (isPrimary) primaryContent else CineTextPrimary
     val pillShape = RoundedCornerShape(50)
 
@@ -286,7 +284,7 @@ fun CineTVIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 46.dp,
     isActive: Boolean = false,
-    accentColor: Color = cineAccent
+    accentColor: Color = CineAccentRed
 ) {
     val bg = if (isActive) accentColor else CineSurface.copy(alpha = 0.85f)
     val activeFg = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
@@ -317,7 +315,7 @@ fun CineChip(
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = cineAccent
+    accentColor: Color = CineAccentRed
 ) {
     val pillShape = RoundedCornerShape(50)
     val selectedContentColor = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
@@ -356,7 +354,7 @@ fun CineSeasonDropdown(
     triggerModifier: Modifier = Modifier,
     triggerFocusRequester: FocusRequester? = null,
     isActive: Boolean = true,
-    accentColor: Color = cineAccent
+    accentColor: Color = CineAccentRed
 ) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
@@ -529,7 +527,7 @@ fun CineFilterDropdown(
     triggerFocusRequester: FocusRequester? = null,
     isActive: Boolean = true,
     isFiltered: Boolean = false,
-    accentColor: Color = cineAccent,
+    accentColor: Color = CineAccentRed,
     optionBadge: ((String) -> String?)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -742,9 +740,9 @@ fun PosterFallbackBox(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(cineAccent.copy(alpha = 0.16f))
+                    .background(CineAccentRed.copy(alpha = 0.16f))
             ) {
-                Icon(icon, contentDescription = null, tint = cineAccent.copy(alpha = 0.90f), modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = CineAccentRed.copy(alpha = 0.90f), modifier = Modifier.size(22.dp))
             }
             if (!title.isNullOrBlank()) {
                 Text(
@@ -810,25 +808,18 @@ fun MoviePosterCardTV(
     surfaceModifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
     cardWidth: Dp = 148.dp,
-    accentColor: Color = cineAccent,
+    accentColor: Color = CineAccentRed,
     libraryEntry: LibraryEntry? = null,
     progressItem: PlaybackProgressItem? = null,
     personalRating: Int? = null,
     showRatingBadge: Boolean = true
 ) {
     val context = LocalContext.current
-    val accentController = LocalAdaptiveAccentController.current
     val progressFraction = progressItem?.progressFraction ?: 0.0
     val isCompleted = libraryEntry?.isWatched == true || progressFraction >= 0.92
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(8.dp)
     val captionColor = if (isFocused) Color.White else CineTextPrimary
-
-    LaunchedEffect(isFocused, item.id, item.resolvedMediaType) {
-        if (isFocused) {
-            accentController?.requestForItem(item)
-        }
-    }
 
     val resolvedCardWidth = cardWidth
     val posterUrl = item.cardPosterURL
@@ -967,7 +958,7 @@ fun MoviePosterCardTV(
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(cineAccent)
+                            .background(CineAccentRed)
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Icon(Icons.Default.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
@@ -985,7 +976,7 @@ fun MoviePosterCardTV(
                             .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = cineAccent, modifier = Modifier.size(11.dp))
+                        Icon(Icons.Default.Star, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(11.dp))
                         Text(item.formattedRating, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -1018,7 +1009,7 @@ fun MoviePosterCardTV(
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressFraction.toFloat())
                                 .clip(RoundedCornerShape(50))
-                                .background(cineAccent)
+                                .background(CineAccentRed)
                         )
                     }
                 }

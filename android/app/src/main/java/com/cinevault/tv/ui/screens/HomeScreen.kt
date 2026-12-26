@@ -37,7 +37,7 @@ import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -226,7 +226,7 @@ fun HomeScreen(
                     store.removeContinueWatching(item.id)
                     pendingRemoveContinue = null
                 }) {
-                    Text("Remove", color = cineAccent)
+                    Text("Remove", color = CineAccentRed)
                 }
             },
             dismissButton = {

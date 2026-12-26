@@ -97,26 +97,14 @@ private val CineVaultMaterial3DarkScheme = androidx.compose.material3.darkColorS
 
 @Composable
 fun CineVaultTVTheme(content: @Composable () -> Unit) {
-    AdaptiveAccentProvider {
-        val adaptiveAccent = LocalCineAccent.current
-        val adaptiveOnAccent = LocalCineOnAccent.current
-        val m3Scheme = CineVaultMaterial3DarkScheme.copy(
-            primary = adaptiveAccent,
-            onPrimary = adaptiveOnAccent
+    androidx.compose.material3.MaterialTheme(
+        colorScheme = CineVaultMaterial3DarkScheme,
+        typography = CineVaultMaterial3Typography
+    ) {
+        MaterialTheme(
+            colorScheme = CineVaultDarkScheme,
+            typography = CineVaultTVTypography,
+            content = content
         )
-        val tvScheme = CineVaultDarkScheme.copy(
-            primary = adaptiveAccent,
-            onPrimary = adaptiveOnAccent
-        )
-        androidx.compose.material3.MaterialTheme(
-            colorScheme = m3Scheme,
-            typography = CineVaultMaterial3Typography
-        ) {
-            MaterialTheme(
-                colorScheme = tvScheme,
-                typography = CineVaultTVTypography,
-                content = content
-            )
-        }
     }
 }

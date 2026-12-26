@@ -21,8 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,13 +69,8 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PosterFallbackBox
-import com.cinevault.tv.ui.components.RestoreGridFocusEffect
-import com.cinevault.tv.ui.components.rememberItemFocusRequesters
-import com.cinevault.tv.ui.components.rememberPosterFocusMemory
-import com.cinevault.tv.ui.components.requesterFor
-import com.cinevault.tv.ui.components.stableMediaKey
 import com.cinevault.tv.ui.player.ExoPlayerScreen
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -90,8 +83,7 @@ import com.cinevault.tv.viewmodel.LibraryViewModel
 @Composable
 fun LibraryScreen(
     onOpenDetail: (MediaItem) -> Unit,
-    libraryViewModel: LibraryViewModel = viewModel(),
-    isRouteActive: Boolean = true
+    libraryViewModel: LibraryViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -106,33 +98,6 @@ fun LibraryScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var offlinePlayItem by remember { mutableStateOf<OfflineDownloadItem?>(null) }
     var offlineError by remember { mutableStateOf<String?>(null) }
-
-    val recentGridState = rememberLazyGridState()
-    val recentFocusMemory = rememberPosterFocusMemory("library_recent")
-    val recentRequesters = rememberItemFocusRequesters("library_recent")
-    val recentKeys = remember(uiState.recentCards) { uiState.recentCards.map { stableMediaKey(it.mediaItem) } }
-
-    val tabGridState = rememberLazyGridState()
-    val tabFocusMemory = rememberPosterFocusMemory("library_${selectedTab.name}")
-    val tabRequesters = rememberItemFocusRequesters(selectedTab.name)
-    val tabKeys = remember(uiState.filteredCards) { uiState.filteredCards.map { stableMediaKey(it.mediaItem) } }
-
-    RestoreGridFocusEffect(
-        isActive = isRouteActive && selectedTab == LibraryTabKind.RECENT,
-        memory = recentFocusMemory,
-        gridState = recentGridState,
-        itemKeys = recentKeys,
-        requesters = recentRequesters,
-        gridIndexOffset = 0
-    )
-    RestoreGridFocusEffect(
-        isActive = isRouteActive && selectedTab != LibraryTabKind.RECENT && selectedTab != LibraryTabKind.DOWNLOADS,
-        memory = tabFocusMemory,
-        gridState = tabGridState,
-        itemKeys = tabKeys,
-        requesters = tabRequesters,
-        gridIndexOffset = 0
-    )
 
     if (offlinePlayItem != null) {
         val dl = offlinePlayItem!!
@@ -296,7 +261,7 @@ fun LibraryScreen(
                                         OfflineDownloadState.DOWNLOADING -> {
                                             LinearProgressIndicator(
                                                 progress = { dl.progress.toFloat().coerceIn(0f, 1f) },
-                                                color = cineAccent,
+                                                color = CineAccentRed,
                                                 trackColor = CineObsidian,
                                                 modifier = Modifier.fillMaxWidth(0.75f)
                                             )
@@ -353,29 +318,19 @@ fun LibraryScreen(
                     }
 
                     LazyVerticalGrid(
-                        state = recentGridState,
                         columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
                         contentPadding = PaddingValues(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
                         verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(
-                            items = uiState.recentCards,
-                            key = { _, it -> it.id },
-                            contentType = { _, _ -> "recent_card" }
-                        ) { index, card ->
-                            val stableKey = stableMediaKey(card.mediaItem)
+                        items(uiState.recentCards, key = { it.id }, contentType = { "recent_card" }) { card ->
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_recent_${card.id}",
-                                focusRequester = recentRequesters.requesterFor(stableKey),
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
-                                onClick = {
-                                    recentFocusMemory.recordSelection(card.mediaItem, index)
-                                    onOpenDetail(card.mediaItem)
-                                }
+                                onClick = { onOpenDetail(card.mediaItem) }
                             )
                         }
                     }
@@ -412,30 +367,20 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyVerticalGrid(
-                        state = tabGridState,
                         columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
                         contentPadding = PaddingValues(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
                         verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(
-                            items = uiState.filteredCards,
-                            key = { _, it -> it.id },
-                            contentType = { _, _ -> "library_card" }
-                        ) { index, card ->
-                            val stableKey = stableMediaKey(card.mediaItem)
+                        items(uiState.filteredCards, key = { it.id }, contentType = { "library_card" }) { card ->
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_${selectedTab.name}_${card.id}",
-                                focusRequester = tabRequesters.requesterFor(stableKey),
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
                                 personalRating = card.personalRating,
-                                onClick = {
-                                    tabFocusMemory.recordSelection(card.mediaItem, index)
-                                    onOpenDetail(card.mediaItem)
-                                }
+                                onClick = { onOpenDetail(card.mediaItem) }
                             )
                         }
                     }
@@ -461,7 +406,7 @@ fun LibraryScreen(
                     }
                     showClearDialog = false
                 }) {
-                    Text("Clear", color = cineAccent)
+                    Text("Clear", color = CineAccentRed)
                 }
             },
             dismissButton = {
@@ -483,7 +428,7 @@ private fun LibraryEmptyTV(title: String, subtitle: String) {
                 .widthIn(max = 480.dp)
                 .padding(horizontal = 16.dp)
         ) {
-            Icon(Icons.Default.Bookmark, contentDescription = null, tint = cineAccent, modifier = Modifier.size(52.dp))
+            Icon(Icons.Default.Bookmark, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(52.dp))
             Text(title, color = CineTextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text(subtitle, color = CineTextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
         }

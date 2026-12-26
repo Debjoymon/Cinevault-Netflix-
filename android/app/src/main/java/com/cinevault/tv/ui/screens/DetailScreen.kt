@@ -26,14 +26,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -63,8 +61,6 @@ import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.LocalTVViewport
-import com.cinevault.tv.ui.theme.ProvidePosterAdaptiveAccent
-import com.cinevault.tv.ui.theme.cineAccentPalette
 import com.cinevault.tv.util.PerfLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -208,13 +204,13 @@ fun DetailScreen(
     var selectedSeason by remember(uniqueMediaKey) { mutableIntStateOf(1) }
     var episodes by remember(uniqueMediaKey) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var loadingEpisodes by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var showEpisodesMoreOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
+    var showEpisodesMoreOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
     var episodesMoreInitialPane by remember(uniqueMediaKey) {
         mutableStateOf(if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS)
     }
-    var showMoreLikeThisOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
-    var showCastCrewStudiosOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
-    var showReviewsOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
+    var showMoreLikeThisOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var showCastCrewStudiosOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var showReviewsOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     var reviews by remember(uniqueMediaKey) {
         mutableStateOf(tmdb.cachedReviews(item.id, item.resolvedMediaType).orEmpty())
@@ -900,29 +896,15 @@ fun DetailScreen(
         activeReview != null
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var pendingOverlayReturnTarget by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
 
-    // Place initial focus on Play whenever this Details page opens; avoid flashing Play when returning from an overlay.
-    LaunchedEffect(uniqueMediaKey, isRouteActive, hasActiveOverlay, pendingOverlayReturnTarget) {
-        if (!isRouteActive || hasActiveOverlay || pendingOverlayReturnTarget != null) return@LaunchedEffect
+    // Place initial focus on Play whenever this Details page opens or returns to foreground.
+    LaunchedEffect(uniqueMediaKey, isRouteActive, hasActiveOverlay) {
+        if (!isRouteActive || hasActiveOverlay) return@LaunchedEffect
         for (attempt in 0 until 15) {
             withFrameNanos { }
-            if (hasHeroFocus || pendingOverlayReturnTarget != null) break
+            if (hasHeroFocus) break
             runCatching { playFocusRequester.requestFocus() }
             delay(40L)
-        }
-    }
-
-    fun restoreHeroButton(target: String, requester: FocusRequester) {
-        pendingOverlayReturnTarget = target
-        scope.launch {
-            for (attempt in 0 until 8) {
-                withFrameNanos { }
-                val ok = runCatching { requester.requestFocus(); true }.getOrDefault(false)
-                if (ok) break
-                delay(20L)
-            }
-            pendingOverlayReturnTarget = null
         }
     }
 
@@ -931,19 +913,31 @@ fun DetailScreen(
             activeReview != null -> activeReview = null
             showReviewsOverlay -> {
                 showReviewsOverlay = false
-                restoreHeroButton("reviews", reviewsFocusRequester)
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { reviewsFocusRequester.requestFocus() }
+                }
             }
             showCastCrewStudiosOverlay -> {
                 showCastCrewStudiosOverlay = false
-                restoreHeroButton("castCrew", castCrewStudiosFocusRequester)
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { castCrewStudiosFocusRequester.requestFocus() }
+                }
             }
             showEpisodesMoreOverlay -> {
                 showEpisodesMoreOverlay = false
-                restoreHeroButton("episodesMore", episodesMoreFocusRequester)
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { episodesMoreFocusRequester.requestFocus() }
+                }
             }
             showMoreLikeThisOverlay -> {
                 showMoreLikeThisOverlay = false
-                restoreHeroButton("moreLike", moreLikeFocusRequester)
+                scope.launch {
+                    withFrameNanos { }
+                    runCatching { moreLikeFocusRequester.requestFocus() }
+                }
             }
             else -> {
                 playerHolder.stopAndDetach(detailCardKey)
@@ -956,28 +950,11 @@ fun DetailScreen(
         handleDetailBack()
     }
 
-    ProvidePosterAdaptiveAccent(
-        cacheKey = uniqueMediaKey,
-        posterUrl = item.cardPosterURL ?: item.posterURL,
-        fallbackPosterUrl = movieDetail?.backdropURL ?: showDetail?.backdropURL ?: item.backdropURL
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CineObsidian)
     ) {
-        val adaptivePalette = cineAccentPalette
-        val detailTintBrush = remember(adaptivePalette) {
-            Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to adaptivePalette.primaryColor.copy(alpha = 0.72f),
-                    0.28f to adaptivePalette.accentColor.copy(alpha = 0.18f),
-                    0.60f to adaptivePalette.secondaryColor.copy(alpha = 0.56f),
-                    1.0f to CineObsidian
-                )
-            )
-        }
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(CineObsidian)
-                .background(detailTintBrush)
-        ) {
         val viewport = LocalTVViewport.current
         val hPad = viewport.horizontalPadding
         val vPad = viewport.verticalPadding
@@ -1235,8 +1212,8 @@ fun DetailScreen(
                 canLoadMore = recsHasMore,
                 isLoadingMore = isLoadingMoreRecs,
                 onLoadMore = ::loadMoreRecs,
-                isRouteActive = isRouteActive && showMoreLikeThisOverlay,
                 onOpenDetail = { rec ->
+                    showMoreLikeThisOverlay = false
                     onOpenDetail(rec)
                 }
             )
@@ -1339,7 +1316,6 @@ fun DetailScreen(
                     }
                 }
             )
-        }
         }
     }
 }

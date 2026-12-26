@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,13 +78,8 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
-import com.cinevault.tv.ui.components.RestoreGridFocusEffect
 import com.cinevault.tv.ui.components.prefetchPosterCards
-import com.cinevault.tv.ui.components.rememberItemFocusRequesters
-import com.cinevault.tv.ui.components.rememberPosterFocusMemory
-import com.cinevault.tv.ui.components.requesterFor
-import com.cinevault.tv.ui.components.stableMediaKey
-import com.cinevault.tv.ui.theme.cineAccent
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -161,8 +155,7 @@ private val browseSorts = listOf(
 fun BrowseScreen(
     onOpenDetail: (MediaItem) -> Unit,
     onMoveToTopNav: () -> Boolean = { false },
-    focusContentTrigger: Int = 0,
-    isRouteActive: Boolean = true
+    focusContentTrigger: Int = 0
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -188,9 +181,6 @@ fun BrowseScreen(
 
     val gridState = rememberLazyGridState()
     val firstFilterFocus = remember { FocusRequester() }
-    val focusMemory = rememberPosterFocusMemory("browse")
-    val posterRequesters = rememberItemFocusRequesters("browse")
-    val resultKeys = remember(results) { results.map(::stableMediaKey) }
     val selectedHub = remember(selectedHubId) { moodGenreHubs.firstOrNull { it.id == selectedHubId } }
     val selectedLangLabel = remember(selectedLang) {
         languageOptions.firstOrNull { it.code == selectedLang }?.label
@@ -198,19 +188,10 @@ fun BrowseScreen(
     val hasActiveFilters = selectedType != "all" || selectedSort != "popular" || selectedLang != null || selectedHubId != null
 
     LaunchedEffect(focusContentTrigger) {
-        if (focusContentTrigger > 0 && !focusMemory.hasPendingRestore) {
+        if (focusContentTrigger > 0) {
             runCatching { firstFilterFocus.requestFocus() }
         }
     }
-
-    RestoreGridFocusEffect(
-        isActive = isRouteActive,
-        memory = focusMemory,
-        gridState = gridState,
-        itemKeys = resultKeys,
-        requesters = posterRequesters,
-        gridIndexOffset = 1
-    )
 
     LaunchedEffect(selectedType, selectedSort, selectedLang, selectedHubId, retryToken) {
         isLoading = true
@@ -353,7 +334,7 @@ fun BrowseScreen(
                             Icon(
                                 imageVector = Icons.Default.Explore,
                                 contentDescription = null,
-                                tint = cineAccent,
+                                tint = CineAccentRed,
                                 modifier = Modifier.size(24.dp)
                             )
                             Text(
@@ -429,7 +410,7 @@ fun BrowseScreen(
                         Icon(
                             imageVector = Icons.Default.Language,
                             contentDescription = null,
-                            tint = cineAccent,
+                            tint = CineAccentRed,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
@@ -512,7 +493,7 @@ fun BrowseScreen(
                         Icon(
                             imageVector = Icons.Default.Warning,
                             contentDescription = null,
-                            tint = cineAccent,
+                            tint = CineAccentRed,
                             modifier = Modifier.size(38.dp)
                         )
                         Text(
@@ -561,23 +542,18 @@ fun BrowseScreen(
             }
 
             else -> {
-                itemsIndexed(
+                items(
                     items = results,
-                    key = { _, it -> "browse_${it.mediaType ?: "m"}_${it.id}" },
-                    contentType = { _, it -> "browse_poster_${it.mediaType ?: "m"}" }
-                ) { index, item ->
+                    key = { "browse_${it.mediaType ?: "m"}_${it.id}" },
+                    contentType = { "browse_poster_${it.mediaType ?: "m"}" }
+                ) { item ->
                     val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
-                    val stableKey = stableMediaKey(item)
                     MoviePosterCardTV(
                         item = item,
                         cardKey = "browse_${typeKey}_${item.id}",
-                        focusRequester = posterRequesters.requesterFor(stableKey),
                         libraryEntry = entries["$typeKey:${item.id}"],
                         progressItem = progressById[item.id],
-                        onClick = {
-                            focusMemory.recordSelection(item, index)
-                            onOpenDetail(item)
-                        }
+                        onClick = { onOpenDetail(item) }
                     )
                 }
 
@@ -590,7 +566,7 @@ fun BrowseScreen(
                                 .padding(top = 12.dp, bottom = 8.dp)
                         ) {
                             CircularProgressIndicator(
-                                color = cineAccent,
+                                color = CineAccentRed,
                                 strokeWidth = 3.dp,
                                 modifier = Modifier.size(28.dp)
                             )

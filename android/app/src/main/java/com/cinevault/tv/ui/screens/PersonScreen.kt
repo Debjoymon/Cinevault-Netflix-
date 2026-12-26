@@ -62,11 +62,6 @@ import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PersonDetail
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
-import com.cinevault.tv.ui.components.RestoreGridFocusEffect
-import com.cinevault.tv.ui.components.rememberItemFocusRequesters
-import com.cinevault.tv.ui.components.rememberPosterFocusMemory
-import com.cinevault.tv.ui.components.requesterFor
-import com.cinevault.tv.ui.components.stableMediaKey
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
@@ -131,9 +126,6 @@ fun PersonScreen(
 
     val gridState = rememberLazyGridState()
     val firstGridFocusRequester = remember(personId) { FocusRequester() }
-    val focusMemory = rememberPosterFocusMemory("person_$personId")
-    val posterRequesters = rememberItemFocusRequesters(personId)
-    var lastScrolledTab by remember(personId) { mutableStateOf(selectedTab) }
     val tabFocusRequesters = remember(personId) {
         PersonCreditTab.entries.associateWith { FocusRequester() }
     }
@@ -184,19 +176,14 @@ fun PersonScreen(
         if (selectedTab in availableTabs) selectedTab else (availableTabs.firstOrNull() ?: PersonCreditTab.MOVIES)
     )
 
-    val activeItemKeys = remember(activeItems) { activeItems.map(::stableMediaKey) }
-
     LaunchedEffect(selectedTab) {
-        if (lastScrolledTab != selectedTab) {
-            lastScrolledTab = selectedTab
-            if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
-                gridState.scrollToItem(0)
-            }
+        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+            gridState.scrollToItem(0)
         }
     }
 
-    LaunchedEffect(isLoading, activeItems.isNotEmpty(), focusMemory.hasPendingRestore) {
-        if (isLoading || hasRequestedInitialFocus || focusMemory.hasPendingRestore || activeItems.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(isLoading, activeItems.isNotEmpty()) {
+        if (isLoading || hasRequestedInitialFocus || activeItems.isEmpty()) return@LaunchedEffect
         for (attempt in 0 until 8) {
             withFrameNanos { }
             val ok = runCatching {
@@ -210,15 +197,6 @@ fun PersonScreen(
             delay(35L)
         }
     }
-
-    RestoreGridFocusEffect(
-        isActive = isRouteActive && !isLoading,
-        memory = focusMemory,
-        gridState = gridState,
-        itemKeys = activeItemKeys,
-        requesters = posterRequesters,
-        gridIndexOffset = 0
-    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -570,19 +548,11 @@ fun PersonScreen(
                                     }
                                 }
 
-                                val stableKey = stableMediaKey(credit)
-                                val cardRequester = if (index == 0) {
-                                    posterRequesters[stableKey] = firstGridFocusRequester
-                                    firstGridFocusRequester
-                                } else {
-                                    posterRequesters.requesterFor(stableKey)
-                                }
-
                                 MoviePosterCardTV(
                                     item = credit,
                                     cardKey = "person_${personId}_${selectedTab.name}_${typeKey}_${credit.id}",
                                     cardWidth = cardWidth,
-                                    focusRequester = cardRequester,
+                                    focusRequester = if (index == 0) firstGridFocusRequester else null,
                                     surfaceModifier = Modifier.focusProperties {
                                         if (isFirstCol) left = activeTabRequester
                                         if (isLastCol) right = FocusRequester.Cancel
@@ -590,10 +560,7 @@ fun PersonScreen(
                                     },
                                     libraryEntry = entries["$typeKey:${credit.id}"],
                                     progressItem = progressById[credit.id],
-                                    onClick = {
-                                        focusMemory.recordSelection(credit, index)
-                                        onOpenDetail(credit)
-                                    }
+                                    onClick = { onOpenDetail(credit) }
                                 )
                             }
                         }
