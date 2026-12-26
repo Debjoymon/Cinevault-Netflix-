@@ -78,6 +78,7 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.prefetchPosterCards
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
@@ -304,21 +305,22 @@ fun BrowseScreen(
         }.joinToString(" · ")
     }
 
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
-        contentPadding = PaddingValues(
-            start = hPad,
-            end = hPad,
-            top = 12.dp,
-            bottom = viewport.verticalPadding + 8.dp
-        ),
-        horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
-        verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CineObsidian)
-    ) {
+    ProvideTVStableScroll {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
+            contentPadding = PaddingValues(
+                start = hPad,
+                end = hPad,
+                top = 12.dp,
+                bottom = viewport.verticalPadding + 8.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+            verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CineObsidian)
+        ) {
         item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
@@ -366,6 +368,7 @@ fun BrowseScreen(
 
                 // Type & Sort chips
                 LazyRow(
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.onPreviewKeyEvent { event ->
@@ -420,7 +423,10 @@ fun BrowseScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         items(
                             items = languageOptions,
                             key = { "lang_${it.code ?: "all"}" },
@@ -443,7 +449,10 @@ fun BrowseScreen(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         items(
                             items = moodGenreHubs,
                             key = { "hub_${it.id}" },
@@ -575,6 +584,7 @@ fun BrowseScreen(
                 }
             }
         }
+    }
     }
 }
 

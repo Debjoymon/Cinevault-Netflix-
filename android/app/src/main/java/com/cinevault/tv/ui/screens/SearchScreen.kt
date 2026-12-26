@@ -78,6 +78,7 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.prefetchPosterCards
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
@@ -89,15 +90,24 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private val searchGenreShortcuts = listOf(
-    Triple("35", "Comedies", "movie"),
     Triple("28", "Action", "movie"),
-    Triple("10751", "Kids & Family", "movie"),
-    Triple("27", "Horror", "movie"),
+    Triple("12", "Adventure", "movie"),
+    Triple("16", "Animation", "movie"),
+    Triple("35", "Comedies", "movie"),
+    Triple("80", "Crime", "movie"),
     Triple("99", "Documentaries", "movie"),
-    Triple("878", "Sci-Fi", "movie"),
     Triple("18", "Dramas", "movie"),
+    Triple("14", "Fantasy", "movie"),
+    Triple("36", "History", "movie"),
+    Triple("27", "Horror", "movie"),
+    Triple("10751", "Kids & Family", "movie"),
+    Triple("10402", "Music", "movie"),
+    Triple("9648", "Mystery", "movie"),
+    Triple("10749", "Romance", "movie"),
+    Triple("878", "Sci-Fi", "movie"),
     Triple("53", "Thrillers", "movie"),
-    Triple("16", "Animation", "movie")
+    Triple("10752", "War", "movie"),
+    Triple("37", "Western", "movie")
 )
 
 private val keyboardRows = listOf(
@@ -119,8 +129,7 @@ private const val SEARCH_POSTER_H = 513
 @Composable
 fun SearchScreen(
     onOpenDetail: (MediaItem) -> Unit,
-    onOpenPerson: (Int) -> Unit,
-    onOpenBrowse: () -> Unit = {}
+    onOpenPerson: (Int) -> Unit
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -456,12 +465,6 @@ fun SearchScreen(
                     }
                 )
 
-                PlainSearchLinkRow(
-                    text = "Browse Categories",
-                    isSelected = false,
-                    onClick = onOpenBrowse
-                )
-
                 if (recentSearches.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -572,50 +575,52 @@ fun SearchScreen(
                     }
                 }
                 else -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(viewport.searchColumns),
-                        contentPadding = PaddingValues(top = 2.dp, bottom = viewport.verticalPadding),
-                        horizontalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
-                        verticalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(
-                            items = results,
-                            key = { "${it.mediaType ?: "m"}-${it.id}" },
-                            contentType = { "search_poster_${it.mediaType ?: "item"}" }
-                        ) { item ->
-                            SearchPosterTile(
-                                item = item,
-                                onClick = {
-                                    if (item.resolvedMediaType == MediaType.PERSON) {
-                                        onOpenPerson(item.id)
-                                    } else {
-                                        if (query.trim().isNotEmpty()) {
-                                            store.addRecentSearch(query.trim())
+                    ProvideTVStableScroll {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(viewport.searchColumns),
+                            contentPadding = PaddingValues(top = 2.dp, bottom = viewport.verticalPadding),
+                            horizontalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
+                            verticalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(
+                                items = results,
+                                key = { "${it.mediaType ?: "m"}-${it.id}" },
+                                contentType = { "search_poster_${it.mediaType ?: "item"}" }
+                            ) { item ->
+                                SearchPosterTile(
+                                    item = item,
+                                    onClick = {
+                                        if (item.resolvedMediaType == MediaType.PERSON) {
+                                            onOpenPerson(item.id)
+                                        } else {
+                                            if (query.trim().isNotEmpty()) {
+                                                store.addRecentSearch(query.trim())
+                                            }
+                                            onOpenDetail(item)
                                         }
-                                        onOpenDetail(item)
                                     }
-                                }
-                            )
-                        }
-                        if (isLoadingMore) {
-                            item(
-                                key = "search_loading_more",
-                                span = { GridItemSpan(maxLineSpan) },
-                                contentType = "search_footer"
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 14.dp)
+                                )
+                            }
+                            if (isLoadingMore) {
+                                item(
+                                    key = "search_loading_more",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = "search_footer"
                                 ) {
-                                    CircularProgressIndicator(
-                                        color = CineAccentRed,
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(26.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 14.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = CineAccentRed,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

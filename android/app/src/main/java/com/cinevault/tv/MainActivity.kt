@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Person
@@ -133,6 +135,7 @@ enum class TopTab(
     HOME("Home", Icons.Default.Home, Icons.Outlined.Home),
     SHOWS("Shows", Icons.Default.Tv, Icons.Outlined.Tv),
     MOVIES("Movies", Icons.Default.Movie, Icons.Outlined.Movie),
+    CATEGORIES("Categories", Icons.Default.Explore, Icons.Outlined.Explore),
     LIBRARY("My List", Icons.Default.Bookmark, Icons.Outlined.BookmarkBorder)
 }
 
@@ -489,6 +492,10 @@ fun CineVaultTVRoot(
                                     homeFocusTrigger++
                                     return true
                                 }
+                                if (activeTab == TopTab.CATEGORIES) {
+                                    browseFocusTrigger++
+                                    return true
+                                }
                                 return false
                             }
 
@@ -531,8 +538,12 @@ fun CineVaultTVRoot(
                                     )
                                     TopTab.SEARCH -> SearchScreen(
                                         onOpenDetail = ::openDetail,
-                                        onOpenPerson = { navigate(TVRoute.Person(it)) },
-                                        onOpenBrowse = { navigate(TVRoute.Browse) }
+                                        onOpenPerson = { navigate(TVRoute.Person(it)) }
+                                    )
+                                    TopTab.CATEGORIES -> BrowseScreen(
+                                        onOpenDetail = ::openDetail,
+                                        onMoveToTopNav = { requestTopNavFocus(TopTab.CATEGORIES) },
+                                        focusContentTrigger = browseFocusTrigger
                                     )
                                     TopTab.LIBRARY -> LibraryScreen(
                                         onOpenDetail = ::openDetail
@@ -595,7 +606,7 @@ fun CineVaultTVRoot(
 
                     is TVRoute.Browse -> Column(modifier = Modifier.fillMaxSize()) {
                         CineTopNavBarTV(
-                            activeTab = null,
+                            activeTab = TopTab.CATEGORIES,
                             overHeroBackdrop = false,
                             tabFocusRequesters = navTabFocusRequesters,
                             onTabAttachmentChanged = { tab, attached ->
@@ -615,7 +626,7 @@ fun CineVaultTVRoot(
                                 onOpenDetail = ::openDetail,
                                 onMoveToTopNav = {
                                     runCatching {
-                                        navTabFocusRequesters.getValue(TopTab.HOME).requestFocus()
+                                        navTabFocusRequesters.getValue(TopTab.CATEGORIES).requestFocus()
                                         true
                                     }.getOrDefault(false)
                                 },
@@ -766,7 +777,7 @@ private fun CineTopNavBarTV(
     val avatarRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val centerTabs = remember {
-        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.LIBRARY)
+        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.CATEGORIES, TopTab.LIBRARY)
     }
     val scrimBrush = remember {
         Brush.verticalGradient(
@@ -971,7 +982,7 @@ private fun CineTopNavBarTV(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .height(42.dp)
-                                .padding(horizontal = 24.dp)
+                                .padding(horizontal = if (viewport.isCompactWidth) 14.dp else 20.dp)
                         ) {
                             Text(
                                 text = tab.label,

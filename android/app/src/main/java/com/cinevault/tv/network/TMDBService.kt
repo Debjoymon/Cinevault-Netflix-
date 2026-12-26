@@ -1144,9 +1144,10 @@ class TMDBService(
     suspend fun resolveWatchRegionForPlatform(platform: StreamingPlatform): String {
         platformRegionCache.get(platform.id)?.let { return it }
         val preferred = defaultWatchRegion()
-        if (preferred == "US") {
-            platformRegionCache.put(platform.id, "US")
-            return "US"
+        val fallbackRegion = platform.defaultRegion.uppercase(Locale.US)
+        if (preferred == fallbackRegion) {
+            platformRegionCache.put(platform.id, fallbackRegion)
+            return fallbackRegion
         }
         return coalesceInFlight("platform_region:${platform.id}:$preferred") {
             platformRegionCache.get(platform.id)?.let { return@coalesceInFlight it }
@@ -1157,10 +1158,10 @@ class TMDBService(
                     page = 1,
                     watchProviderIds = platform.providerIds,
                     watchRegion = preferred,
-                    monetizationTypes = "flatrate"
+                    monetizationTypes = platform.monetizationTypes
                 )
             }.getOrNull()
-            val chosen = if (probe != null && probe.items.size >= 6) preferred else "US"
+            val chosen = if (probe != null && probe.items.size >= 6) preferred else fallbackRegion
             platformRegionCache.put(platform.id, chosen)
             chosen
         }
@@ -1273,7 +1274,7 @@ class TMDBService(
                             page = pageToLoad,
                             watchProviderIds = platform.providerIds,
                             watchRegion = region,
-                            monetizationTypes = "flatrate",
+                            monetizationTypes = platform.monetizationTypes,
                             minVoteAverage = spec.minVoteAverage
                         )
                     }.getOrNull()
@@ -1319,7 +1320,7 @@ class TMDBService(
         page = page,
         watchProviderIds = platform.providerIds,
         watchRegion = region,
-        monetizationTypes = "flatrate",
+        monetizationTypes = platform.monetizationTypes,
         minVoteAverage = spec.minVoteAverage
     )
 

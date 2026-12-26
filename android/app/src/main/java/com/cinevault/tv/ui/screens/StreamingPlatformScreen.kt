@@ -107,6 +107,7 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.CinematicHeroBanner
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
@@ -313,7 +314,7 @@ fun StreamingPlatformScreen(
                 page = 1,
                 watchProviderIds = platform.providerIds,
                 watchRegion = region,
-                monetizationTypes = "flatrate"
+                monetizationTypes = platform.monetizationTypes
             )
             gridItems = paged.items
             gridPage = paged.page
@@ -349,7 +350,7 @@ fun StreamingPlatformScreen(
                     page = nextPage,
                     watchProviderIds = platform.providerIds,
                     watchRegion = regionSnap,
-                    monetizationTypes = "flatrate"
+                    monetizationTypes = platform.monetizationTypes
                 )
                 if (selectedMediaType == typeSnap && selectedGenreId == genreSnap?.id && effectiveGridSort == sortSnap) {
                     val existingKeys = gridItems.mapTo(HashSet(gridItems.size)) { "${it.mediaType ?: "m"}:${it.id}" }
@@ -640,19 +641,20 @@ fun StreamingPlatformScreen(
             }
         } else {
             // Filtered / Browse-All Infinite-Scroll Poster Grid
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
-                contentPadding = PaddingValues(
-                    start = hPad,
-                    end = hPad,
-                    top = 18.dp,
-                    bottom = viewport.verticalPadding + 16.dp
-                ),
-                horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
-                verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
+            ProvideTVStableScroll {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
+                    contentPadding = PaddingValues(
+                        start = hPad,
+                        end = hPad,
+                        top = 18.dp,
+                        bottom = viewport.verticalPadding + 16.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+                    verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
                 item(
                     key = "platform_grid_header",
                     span = { GridItemSpan(maxLineSpan) },
@@ -770,6 +772,7 @@ fun StreamingPlatformScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -935,7 +938,7 @@ private fun PlatformHeaderAndFilters(
 
         // Row 1: Media Type (All / Movies / TV Shows) + View/Sort Mode (Hub / Popular / New / Top Rated)
         LazyRow(
-            contentPadding = PaddingValues(vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -989,7 +992,7 @@ private fun PlatformHeaderAndFilters(
                 modifier = Modifier.size(16.dp)
             )
             LazyRow(
-                contentPadding = PaddingValues(vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)

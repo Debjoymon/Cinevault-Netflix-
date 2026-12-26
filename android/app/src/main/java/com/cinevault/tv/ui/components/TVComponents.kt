@@ -9,20 +9,24 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
@@ -769,6 +773,48 @@ val TVStartBringIntoViewSpec = object : BringIntoViewSpec {
         val targetPadding = 42f
         return offset - targetPadding
     }
+}
+
+/**
+ * Disables Android stretch overscroll and provides a zero-jitter BringIntoViewSpec
+ * so D-pad left/right navigation across already-visible TV grid rows and filter LazyRows
+ * never triggers micro-scrolling or screen shake.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ProvideTVStableScroll(
+    edgePadding: Dp = 14.dp,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val bringIntoViewSpec = remember(density, edgePadding) {
+        val edgePadPx = with(density) { edgePadding.toPx() }
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(
+                offset: Float,
+                size: Float,
+                containerSize: Float
+            ): Float {
+                val trailingEdge = offset + size
+                if (offset >= 0f && trailingEdge <= containerSize) {
+                    return 0f
+                }
+                val safeStart = edgePadPx.coerceAtMost(containerSize * 0.12f)
+                val safeEnd = (containerSize - safeStart).coerceAtLeast(safeStart)
+                return when {
+                    size >= (safeEnd - safeStart) -> offset
+                    offset < 0f -> offset - safeStart
+                    trailingEdge > containerSize -> trailingEdge - safeEnd
+                    else -> 0f
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(
+        LocalOverscrollFactory provides null,
+        LocalBringIntoViewSpec provides bringIntoViewSpec,
+        content = content
+    )
 }
 
 fun prefetchPosterCards(
