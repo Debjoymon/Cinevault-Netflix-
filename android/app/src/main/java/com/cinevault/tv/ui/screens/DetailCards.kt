@@ -65,7 +65,7 @@ import com.cinevault.tv.LocalSharedTransitionScope
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.PosterFallbackBox
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineCard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -255,7 +255,7 @@ internal fun MoreLikeThisCardTV(
                         .width(3.5.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(1.dp))
-                        .background(CineAccentRed)
+                        .background(cineAccent)
                 )
 
                 if (topRightText != null) {

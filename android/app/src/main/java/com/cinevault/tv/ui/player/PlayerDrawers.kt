@@ -69,7 +69,7 @@ import com.cinevault.tv.ui.components.CineFilterDropdown
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -150,7 +150,7 @@ internal fun EpisodesDrawerDialog(
                     Icon(
                         imageVector = Icons.Default.VideoLibrary,
                         contentDescription = null,
-                        tint = CineAccentRed,
+                        tint = cineAccent,
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
@@ -187,7 +187,7 @@ internal fun EpisodesDrawerDialog(
                     selectedSeason = browsingSeason,
                     onSelectSeason = onSelectSeason,
                     isActive = true,
-                    accentColor = CineAccentRed
+                    accentColor = cineAccent
                 )
             }
 
@@ -202,7 +202,7 @@ internal fun EpisodesDrawerDialog(
                             .weight(1f)
                     ) {
                         CircularProgressIndicator(
-                            color = CineAccentRed,
+                            color = cineAccent,
                             strokeWidth = 3.dp,
                             modifier = Modifier.size(32.dp)
                         )
@@ -263,7 +263,7 @@ internal fun EpisodeDrawerRowItem(
     val borderColor by animateColorAsState(
         targetValue = when {
             isFocused -> Color.White
-            isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
+            isPlayingNow -> cineAccent.copy(alpha = 0.85f)
             else -> CineBorder
         },
         animationSpec = tween(durationMillis = 160),
@@ -293,8 +293,8 @@ internal fun EpisodeDrawerRowItem(
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
-        containerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.14f) else CineCard,
-        focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.22f) else CineSurface,
+        containerColor = if (isPlayingNow) cineAccent.copy(alpha = 0.14f) else CineCard,
+        focusedContainerColor = if (isPlayingNow) cineAccent.copy(alpha = 0.22f) else CineSurface,
         borderWidth = borderWidth,
         borderColor = borderColor,
         glowColor = Color.White,
@@ -352,7 +352,7 @@ internal fun EpisodeDrawerRowItem(
                             .align(Alignment.BottomStart)
                             .padding(4.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(CineAccentRed)
+                            .background(cineAccent)
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -813,14 +813,14 @@ internal fun SourceDrawerRowItem(
     }
 
     val containerColor = when {
-        isFocused && isPlayingNow -> CineAccentRed.copy(alpha = 0.24f)
+        isFocused && isPlayingNow -> cineAccent.copy(alpha = 0.24f)
         isFocused -> CineSurface
-        isPlayingNow -> CineAccentRed.copy(alpha = 0.14f)
+        isPlayingNow -> cineAccent.copy(alpha = 0.14f)
         else -> CineCard
     }
     val borderColor = when {
         isFocused -> Color.White
-        isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
+        isPlayingNow -> cineAccent.copy(alpha = 0.85f)
         else -> CineBorder
     }
     val borderWidth = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp
@@ -856,7 +856,7 @@ internal fun SourceDrawerRowItem(
                         maxLines = 1,
                         modifier = Modifier
                             .clip(SOURCE_BADGE_SHAPE)
-                            .background(CineAccentRed)
+                            .background(cineAccent)
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }

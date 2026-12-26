@@ -61,7 +61,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.R
 import com.cinevault.tv.model.TitleReview
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -431,7 +431,7 @@ internal fun ReviewsOverlay(
                                     .padding(vertical = 16.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    color = CineAccentRed,
+                                    color = cineAccent,
                                     strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(26.dp)
                                 )

@@ -63,7 +63,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -157,7 +157,7 @@ internal fun SettingsCategoryRow(
                 .width(3.dp)
                 .height(26.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(if (isSelected) CineAccentRed else Color.Transparent)
+                .background(if (isSelected) cineAccent else Color.Transparent)
         )
         Icon(
             imageVector = category.icon,
@@ -218,7 +218,7 @@ internal fun CompanionConnectionDetails(
         Text(text = "SECURITY PIN FOR PHONE", color = CineTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text(
             text = pin,
-            color = CineAccentRed,
+            color = cineAccent,
             fontSize = 30.sp,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = FontFamily.Monospace,
@@ -478,7 +478,7 @@ internal fun SettingsSwitchRow(
                 enabled = enabled,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = CineAccentRed,
+                    checkedTrackColor = cineAccent,
                     uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
                     uncheckedTrackColor = CineSurface,
                     uncheckedBorderColor = CineBorder
@@ -602,7 +602,7 @@ internal fun <T> SettingsChoiceDialog(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = CineAccentRed,
+                                tint = cineAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

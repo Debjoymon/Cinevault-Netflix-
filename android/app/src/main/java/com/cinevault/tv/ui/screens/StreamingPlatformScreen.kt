@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -35,8 +36,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -82,10 +85,17 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.CinematicHeroBanner
+import com.cinevault.tv.ui.components.HERO_DEFAULT_ROTATE_INTERVAL_MS
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PosterFocusMemory
+import com.cinevault.tv.ui.components.RestoreGridFocusEffect
 import com.cinevault.tv.ui.components.prefetchPosterCards
-import com.cinevault.tv.ui.components.rememberHeroAutoRotate
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.components.rememberHeroRotationState
+import com.cinevault.tv.ui.components.rememberItemFocusRequesters
+import com.cinevault.tv.ui.components.rememberPosterFocusMemory
+import com.cinevault.tv.ui.components.requesterFor
+import com.cinevault.tv.ui.components.stableMediaKey
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -179,6 +189,10 @@ fun StreamingPlatformScreen(
     val hubListState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val initialFocusRequester = remember { FocusRequester() }
+    val hubFocusMemory = rememberPosterFocusMemory("plat_hub_${platform.id}")
+    val gridFocusMemory = rememberPosterFocusMemory("plat_grid_${platform.id}")
+    val gridRequesters = rememberItemFocusRequesters(platform.id)
+    val gridKeys = remember(gridItems) { gridItems.map(::stableMediaKey) }
     var hasRequestedInitialFocus by remember(platform.id) { mutableStateOf(false) }
 
     LaunchedEffect(platform.id) {
@@ -187,14 +201,23 @@ fun StreamingPlatformScreen(
         resolvedRegion = tmdb.resolveWatchRegionForPlatform(platform)
     }
 
-    LaunchedEffect(isRouteActive, hasRequestedInitialFocus) {
-        if (isRouteActive && !hasRequestedInitialFocus) {
+    LaunchedEffect(isRouteActive, hasRequestedInitialFocus, hubFocusMemory.hasPendingRestore, gridFocusMemory.hasPendingRestore) {
+        if (isRouteActive && !hasRequestedInitialFocus && !hubFocusMemory.hasPendingRestore && !gridFocusMemory.hasPendingRestore) {
             withFrameNanos { }
             if (runCatching { initialFocusRequester.requestFocus(); true }.getOrDefault(false)) {
                 hasRequestedInitialFocus = true
             }
         }
     }
+
+    RestoreGridFocusEffect(
+        isActive = isRouteActive && isGridMode,
+        memory = gridFocusMemory,
+        gridState = gridState,
+        itemKeys = gridKeys,
+        requesters = gridRequesters,
+        gridIndexOffset = 1
+    )
 
     // Load Hub curated rows when in Hub mode (or on media type change)
     LaunchedEffect(platform.id, selectedMediaType, retryNonce) {
@@ -377,22 +400,24 @@ fun StreamingPlatformScreen(
             .flatMap { it.items }
             .distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
             .filter { !it.backdropURL.isNullOrBlank() || !it.posterURL.isNullOrBlank() }
-            .take(6)
+            .take(10)
     }
-    var platformHeroIndex by remember(platform.id, selectedMediaType) { mutableIntStateOf(0) }
-    val safePlatformHeroIndex = if (heroItems.isEmpty()) 0 else platformHeroIndex.coerceIn(0, heroItems.lastIndex)
-    val spotlightItem = heroItems.getOrNull(safePlatformHeroIndex)
-
-    rememberHeroAutoRotate(
-        isRunning = isRouteActive && !isGridMode && heroItems.size > 1,
-        intervalMs = 7000L,
-        resetKey = Pair(safePlatformHeroIndex, selectedMediaType),
-        onElapsed = {
-            if (heroItems.size > 1) {
-                platformHeroIndex = (safePlatformHeroIndex + 1) % heroItems.size
-            }
-        }
+    val platformHeroItemKey = "platform_hero_banner_${platform.id}_$selectedMediaType"
+    val platformHeroRotation = rememberHeroRotationState(
+        items = heroItems,
+        resetKey = "${platform.id}:$selectedMediaType"
     )
+    val safePlatformHeroIndex = platformHeroRotation.safeIndex
+    val spotlightItem = platformHeroRotation.currentItem
+    val isPlatformHeroVisible by remember(platformHeroItemKey) {
+        derivedStateOf {
+            hubListState.layoutInfo.visibleItemsInfo.any { it.key == platformHeroItemKey }
+        }
+    }
+    val isPlatformHeroAutoRotateRunning = isRouteActive &&
+        !isGridMode &&
+        isPlatformHeroVisible &&
+        heroItems.size > 1
 
     val headerGradient = remember(platform.id) {
         Brush.verticalGradient(
@@ -486,7 +511,7 @@ fun StreamingPlatformScreen(
 
                     else -> {
                         if (spotlightItem != null) {
-                            item(key = "platform_hero_banner_${platform.id}_$selectedMediaType", contentType = "spotlight") {
+                            item(key = platformHeroItemKey, contentType = "spotlight") {
                                 val heroKey = "${spotlightItem.resolvedMediaType.rawValue}:${spotlightItem.id}"
                                 val heroFrameShape = RoundedCornerShape(16.dp)
                                 Box(
@@ -511,6 +536,14 @@ fun StreamingPlatformScreen(
                                         contentBottomInset = 24.dp,
                                         isCompactHeight = viewport.isCompactHeight,
                                         allowNativeFocus = true,
+                                        isAutoRotateRunning = isPlatformHeroAutoRotateRunning,
+                                        rotationIntervalMs = HERO_DEFAULT_ROTATE_INTERVAL_MS,
+                                        rotationResetKey = platformHeroRotation.resetNonce,
+                                        nextPreloadItem = platformHeroRotation.peekNextItem(),
+                                        previousPreloadItem = platformHeroRotation.peekPreviousItem(),
+                                        onAutoAdvance = { platformHeroRotation.advanceNext() },
+                                        onSwipeNext = { platformHeroRotation.advanceNext() },
+                                        onSwipePrevious = { platformHeroRotation.goPrevious() },
                                         onClickPlay = {
                                             onOpenWatch(spotlightItem.toWatchTarget(progressByKey[heroKey]))
                                         },
@@ -526,13 +559,19 @@ fun StreamingPlatformScreen(
                             }
                         }
 
-                        items(
+                        itemsIndexed(
                             items = hubRows,
-                            key = { "platform_row_${platform.id}_${selectedMediaType}_${it.spec.id}" },
-                            contentType = { "platform_horizontal_row" }
-                        ) { row ->
+                            key = { _, it -> "platform_row_${platform.id}_${selectedMediaType}_${it.spec.id}" },
+                            contentType = { _, _ -> "platform_horizontal_row" }
+                        ) { rowIdx, row ->
+                            val rowHeaderOffset = if (spotlightItem != null) 2 else 1
                             PlatformHorizontalRow(
                                 row = row,
+                                rowIndex = rowIdx,
+                                hubListIndex = rowIdx + rowHeaderOffset,
+                                isRouteActive = isRouteActive && !isGridMode,
+                                hubListState = hubListState,
+                                focusMemory = hubFocusMemory,
                                 accentColor = accentColor,
                                 hPad = hPad,
                                 cardWidth = (viewport.gridCardMinWidth * 0.94f).coerceIn(124.dp, 162.dp),
@@ -641,19 +680,24 @@ fun StreamingPlatformScreen(
                     }
 
                     else -> {
-                        items(
+                        itemsIndexed(
                             items = gridItems,
-                            key = { "pgrid_${platform.id}_${it.mediaType ?: "m"}_${it.id}" },
-                            contentType = { "poster_card" }
-                        ) { item ->
+                            key = { _, it -> "pgrid_${platform.id}_${it.mediaType ?: "m"}_${it.id}" },
+                            contentType = { _, _ -> "poster_card" }
+                        ) { index, item ->
                             val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                            val stableKey = stableMediaKey(item)
                             MoviePosterCardTV(
                                 item = item,
                                 cardKey = "pgrid_${platform.id}_${typeKey}_${item.id}",
+                                focusRequester = gridRequesters.requesterFor(stableKey),
                                 accentColor = accentColor,
                                 libraryEntry = entries["$typeKey:${item.id}"],
                                 progressItem = progressById[item.id],
-                                onClick = { onOpenDetail(item) }
+                                onClick = {
+                                    gridFocusMemory.recordSelection(item, index)
+                                    onOpenDetail(item)
+                                }
                             )
                         }
 
@@ -902,6 +946,11 @@ private fun PlatformHeaderAndFilters(
 @Composable
 private fun PlatformHorizontalRow(
     row: StreamingPlatformRow,
+    rowIndex: Int,
+    hubListIndex: Int,
+    isRouteActive: Boolean,
+    hubListState: androidx.compose.foundation.lazy.LazyListState,
+    focusMemory: PosterFocusMemory,
     accentColor: Color,
     hPad: Dp,
     cardWidth: Dp,
@@ -912,8 +961,52 @@ private fun PlatformHorizontalRow(
     onOpenDetail: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
-    val rowListState = rememberLazyListState()
+    val savedScroll = focusMemory.rowScrollPositions[row.spec.id]
+    val rowListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedScroll?.first ?: 0,
+        initialFirstVisibleItemScrollOffset = savedScroll?.second ?: 0
+    )
+    val rowRequesters = rememberItemFocusRequesters(row.spec.id)
     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+
+    DisposableEffect(row.spec.id, rowListState) {
+        onDispose {
+            focusMemory.saveRowScroll(row.spec.id, rowListState)
+        }
+    }
+
+    LaunchedEffect(isRouteActive, focusMemory.hasPendingRestore, row.items.size) {
+        if (!isRouteActive || !focusMemory.hasPendingRestore) return@LaunchedEffect
+        if (focusMemory.lastRowKey != row.spec.id) return@LaunchedEffect
+        val targetIdx = focusMemory.resolveTargetIndex(row.items) ?: run {
+            focusMemory.clearPending()
+            return@LaunchedEffect
+        }
+        val targetKey = stableMediaKey(row.items[targetIdx])
+        val isRowVisible = hubListState.layoutInfo.visibleItemsInfo.any { it.index == hubListIndex }
+        if (!isRowVisible) {
+            runCatching { hubListState.scrollToItem(hubListIndex) }
+        }
+        val isCardVisible = rowListState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+        if (!isCardVisible) {
+            runCatching { rowListState.scrollToItem(targetIdx) }
+        }
+        for (attempt in 0 until 12) {
+            withFrameNanos { }
+            val req = rowRequesters[targetKey]
+            val ok = if (req != null) {
+                runCatching { req.requestFocus(); true }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (ok) {
+                focusMemory.clearPending()
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(25L)
+        }
+        focusMemory.clearPending()
+    }
 
     // Automatic horizontal infinite scroll + lookahead poster prefetching
     LaunchedEffect(rowListState, row.items, row.canLoadMore, isLoadingMore) {
@@ -982,15 +1075,21 @@ private fun PlatformHorizontalRow(
                 contentType = { _, _ -> "platform_poster" }
             ) { index, item ->
                 val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                val stableKey = stableMediaKey(item)
                 Box(modifier = Modifier.width(cardWidth)) {
                     MoviePosterCardTV(
                         item = item,
                         cardKey = "prow_${row.spec.id}_${typeKey}_${item.id}",
                         cardWidth = cardWidth,
+                        focusRequester = rowRequesters.requesterFor(stableKey),
                         accentColor = accentColor,
                         libraryEntry = entries["$typeKey:${item.id}"],
                         progressItem = progressById[item.id],
-                        onClick = { onOpenDetail(item) }
+                        onClick = {
+                            focusMemory.saveRowScroll(row.spec.id, rowListState)
+                            focusMemory.recordSelection(item, index, rowKey = row.spec.id, rowIndex = rowIndex)
+                            onOpenDetail(item)
+                        }
                     )
                     if (row.spec.isRanked) {
                         Box(
@@ -1051,7 +1150,7 @@ private fun PlatformStateMessage(
         Icon(
             imageVector = Icons.Default.Warning,
             contentDescription = null,
-            tint = CineAccentRed,
+            tint = cineAccent,
             modifier = Modifier.size(38.dp)
         )
         Text(

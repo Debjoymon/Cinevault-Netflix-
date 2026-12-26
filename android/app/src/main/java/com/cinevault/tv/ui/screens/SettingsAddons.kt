@@ -67,7 +67,7 @@ import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.tvFocusHighlight
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineSurface
@@ -145,7 +145,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.Key, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Key, contentDescription = null, tint = cineAccent, modifier = Modifier.size(20.dp))
                     Text("TMDB API Key (Native OkHttp)", color = CineTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 SettingsStatusChip(
@@ -177,7 +177,7 @@ internal fun LazyListScope.settingsAddonsSection(
                         unfocusedTextColor = CineTextPrimary,
                         focusedBorderColor = Color.White,
                         unfocusedBorderColor = CineBorder,
-                        cursorColor = CineAccentRed
+                        cursorColor = cineAccent
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -266,7 +266,7 @@ internal fun LazyListScope.settingsAddonsSection(
                 }
 
                 if (isTesting) {
-                    CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.size(22.dp))
+                    CircularProgressIndicator(color = cineAccent, modifier = Modifier.size(22.dp))
                 }
             }
 
@@ -303,7 +303,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.Extension, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Extension, contentDescription = null, tint = cineAccent, modifier = Modifier.size(20.dp))
                     Text("Install stream manifest", color = CineTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 val enabledCount = streamAddonsList.count { it.enabled }
@@ -335,7 +335,7 @@ internal fun LazyListScope.settingsAddonsSection(
                         unfocusedTextColor = CineTextPrimary,
                         focusedBorderColor = Color.White,
                         unfocusedBorderColor = CineBorder,
-                        cursorColor = CineAccentRed
+                        cursorColor = cineAccent
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -439,7 +439,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = cineAccent, modifier = Modifier.size(20.dp))
                     Text("Install subtitle manifest", color = CineTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 val activeCount = subtitleAddonsList.count { it.enabled }
@@ -471,7 +471,7 @@ internal fun LazyListScope.settingsAddonsSection(
                         unfocusedTextColor = CineTextPrimary,
                         focusedBorderColor = Color.White,
                         unfocusedBorderColor = CineBorder,
-                        cursorColor = CineAccentRed
+                        cursorColor = cineAccent
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -610,7 +610,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = CineAccentRed, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = cineAccent, modifier = Modifier.size(20.dp))
                     Text("Phone / Browser Companion Setup", color = CineTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 SettingsStatusChip(label = statusLabel, tone = statusTone)
@@ -644,7 +644,7 @@ internal fun LazyListScope.settingsAddonsSection(
 
             val statusDotColor = when {
                 companionState.isRunning -> Color(0xFF4CAF50)
-                companionState.isStarting -> CineAccentRed
+                companionState.isStarting -> cineAccent
                 companionState.errorMessage != null -> Color(0xFFCF6679)
                 else -> Color(0xFF757575)
             }
@@ -800,7 +800,7 @@ private fun InstalledAddonItemRow(
             onCheckedChange = { onToggle() },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = CineAccentRed,
+                checkedTrackColor = cineAccent,
                 uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
                 uncheckedTrackColor = CineSurface,
                 uncheckedBorderColor = CineBorder

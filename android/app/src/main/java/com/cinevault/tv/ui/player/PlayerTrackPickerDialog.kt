@@ -72,7 +72,7 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineSurface
@@ -269,14 +269,14 @@ internal fun AudioSubtitleSwitcherDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(CineAccentRed.copy(alpha = 0.14f))
-                                        .border(1.dp, CineAccentRed.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .background(cineAccent.copy(alpha = 0.14f))
+                                        .border(1.dp, cineAccent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                                         .padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Info,
                                         contentDescription = null,
-                                        tint = CineAccentRed,
+                                        tint = cineAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
@@ -446,7 +446,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                         .padding(12.dp)
                                 ) {
                                     CircularProgressIndicator(
-                                        color = CineAccentRed,
+                                        color = cineAccent,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -704,8 +704,8 @@ internal fun TrackRowItem(
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
-        containerColor = if (isSelected) CineAccentRed.copy(alpha = 0.16f) else CineCard,
-        focusedContainerColor = if (isSelected) CineAccentRed.copy(alpha = 0.26f) else CineSurface,
+        containerColor = if (isSelected) cineAccent.copy(alpha = 0.16f) else CineCard,
+        focusedContainerColor = if (isSelected) cineAccent.copy(alpha = 0.26f) else CineSurface,
         borderWidth = borderWidth,
         borderColor = borderColor,
         glowColor = Color.White,
@@ -748,7 +748,7 @@ internal fun TrackRowItem(
             }
             if (isLoading) {
                 CircularProgressIndicator(
-                    color = CineAccentRed,
+                    color = cineAccent,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(18.dp)
                 )
@@ -756,7 +756,7 @@ internal fun TrackRowItem(
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Selected",
-                    tint = CineAccentRed,
+                    tint = cineAccent,
                     modifier = Modifier.size(20.dp)
                 )
             } else if (!isSupported) {

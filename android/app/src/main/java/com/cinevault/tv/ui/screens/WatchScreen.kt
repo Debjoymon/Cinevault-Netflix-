@@ -94,13 +94,14 @@ import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.player.ExoPlayerScreen
-import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.ProvidePosterAdaptiveAccent
+import com.cinevault.tv.ui.theme.cineAccent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -134,9 +135,33 @@ private fun buildWatchSourceIndex(filterResult: FilteredSourcesResult): WatchSou
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WatchScreen(
+    target: WatchTarget,
+    onBack: () -> Unit,
+    isRouteActive: Boolean = true
+) {
+    val posterUrl = remember(target.posterPath, target.backdropURL) {
+        target.posterPath?.takeIf { it.isNotBlank() }?.let { path ->
+            if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/w500$path"
+        } ?: target.backdropURL
+    }
+    ProvidePosterAdaptiveAccent(
+        cacheKey = "${target.mediaType.rawValue}:${target.tmdbId}",
+        posterUrl = posterUrl,
+        fallbackPosterUrl = target.backdropURL
+    ) {
+        WatchScreenContent(
+            target = target,
+            onBack = onBack,
+            isRouteActive = isRouteActive
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WatchScreenContent(
     target: WatchTarget,
     onBack: () -> Unit,
     isRouteActive: Boolean = true
@@ -753,7 +778,7 @@ fun WatchScreen(
                     backdropUrl = target.backdropURL
                         ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
                     logoUrl = target.logoURL,
-                    accentColor = CineAccentRed
+                    accentColor = cineAccent
                 )
             }
         }
@@ -797,7 +822,7 @@ fun WatchScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         playerSubtitleLabel?.let {
-                            Text(it, color = CineAccentRed, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(it, color = cineAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -955,7 +980,7 @@ fun WatchScreen(
                                 .background(CineCard)
                                 .padding(20.dp)
                         ) {
-                            CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.size(28.dp))
+                            CircularProgressIndicator(color = cineAccent, modifier = Modifier.size(28.dp))
                             Text("Querying ${enabledAddons.size} addon(s)...", color = CineTextSecondary, fontSize = 15.sp)
                         }
                     }
@@ -1188,7 +1213,7 @@ private fun WatchStreamRow(
                             maxLines = 1,
                             modifier = Modifier
                                 .clip(WATCH_STREAM_BADGE_SHAPE)
-                                .background(CineAccentRed)
+                                .background(cineAccent)
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -1266,7 +1291,7 @@ private fun WatchStreamRow(
             Icon(
                 imageVector = Icons.Default.PlayCircle,
                 contentDescription = "Play in ExoPlayer",
-                tint = if (streamFocused) Color.White else CineAccentRed,
+                tint = if (streamFocused) Color.White else cineAccent,
                 modifier = Modifier.size(34.dp)
             )
         }
@@ -1381,7 +1406,17 @@ private fun NetflixLaunchOverlay(
                 .align(Alignment.Center)
                 .padding(horizontal = 64.dp)
         ) {
-            // Sleek Netflix-style crimson rotating arc
+            // Sleek adaptive-accent rotating arc
+            val spinnerAccent = cineAccent
+            val spinnerBrush = remember(spinnerAccent) {
+                Brush.sweepGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.55f to spinnerAccent.copy(alpha = 0.35f),
+                        1.0f to spinnerAccent
+                    )
+                )
+            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(spinnerSize)
@@ -1400,13 +1435,7 @@ private fun NetflixLaunchOverlay(
                         style = Stroke(width = strokePx)
                     )
                     drawArc(
-                        brush = Brush.sweepGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.55f to CineAccentRed.copy(alpha = 0.35f),
-                                1.0f to CineAccentRed
-                            )
-                        ),
+                        brush = spinnerBrush,
                         startAngle = 0f,
                         sweepAngle = 290f,
                         useCenter = false,

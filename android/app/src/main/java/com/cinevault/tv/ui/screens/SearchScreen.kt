@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,8 +79,13 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.components.RestoreGridFocusEffect
 import com.cinevault.tv.ui.components.prefetchPosterCards
-import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.components.rememberItemFocusRequesters
+import com.cinevault.tv.ui.components.rememberPosterFocusMemory
+import com.cinevault.tv.ui.components.requesterFor
+import com.cinevault.tv.ui.components.stableMediaKey
+import com.cinevault.tv.ui.theme.cineAccent
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
@@ -120,7 +126,8 @@ private const val SEARCH_POSTER_H = 513
 fun SearchScreen(
     onOpenDetail: (MediaItem) -> Unit,
     onOpenPerson: (Int) -> Unit,
-    onOpenBrowse: () -> Unit = {}
+    onOpenBrowse: () -> Unit = {},
+    isRouteActive: Boolean = true
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -146,10 +153,24 @@ fun SearchScreen(
     var searchError by remember { mutableStateOf<String?>(null) }
 
     val initialKeyRequester = remember { FocusRequester() }
+    val focusMemory = rememberPosterFocusMemory("search")
+    val posterRequesters = rememberItemFocusRequesters("search")
+    val resultKeys = remember(results) { results.map(::stableMediaKey) }
 
     LaunchedEffect(Unit) {
-        runCatching { initialKeyRequester.requestFocus() }
+        if (!focusMemory.hasPendingRestore) {
+            runCatching { initialKeyRequester.requestFocus() }
+        }
     }
+
+    RestoreGridFocusEffect(
+        isActive = isRouteActive,
+        memory = focusMemory,
+        gridState = gridState,
+        itemKeys = resultKeys,
+        requesters = posterRequesters,
+        gridIndexOffset = 0
+    )
 
     LaunchedEffect(query, category, selectedGenre) {
         val trimmed = query.trim()
@@ -518,7 +539,7 @@ fun SearchScreen(
                 )
                 if (isSearching) {
                     CircularProgressIndicator(
-                        color = CineAccentRed,
+                        color = cineAccent,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(18.dp)
                     )
@@ -528,7 +549,7 @@ fun SearchScreen(
             when {
                 isSearching && results.isEmpty() -> {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        CircularProgressIndicator(color = CineAccentRed)
+                        CircularProgressIndicator(color = cineAccent)
                     }
                 }
                 searchError != null -> {
@@ -540,7 +561,7 @@ fun SearchScreen(
                             Icon(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = CineAccentRed,
+                                tint = cineAccent,
                                 modifier = Modifier.size(38.dp)
                             )
                             Text(
@@ -580,14 +601,17 @@ fun SearchScreen(
                         verticalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(
+                        itemsIndexed(
                             items = results,
-                            key = { "${it.mediaType ?: "m"}-${it.id}" },
-                            contentType = { "search_poster_${it.mediaType ?: "item"}" }
-                        ) { item ->
+                            key = { _, it -> "${it.mediaType ?: "m"}-${it.id}" },
+                            contentType = { _, it -> "search_poster_${it.mediaType ?: "item"}" }
+                        ) { index, item ->
+                            val stableKey = stableMediaKey(item)
                             SearchPosterTile(
                                 item = item,
+                                focusRequester = posterRequesters.requesterFor(stableKey),
                                 onClick = {
+                                    focusMemory.recordSelection(item, index)
                                     if (item.resolvedMediaType == MediaType.PERSON) {
                                         onOpenPerson(item.id)
                                     } else {
@@ -612,7 +636,7 @@ fun SearchScreen(
                                         .padding(vertical = 14.dp)
                                 ) {
                                     CircularProgressIndicator(
-                                        color = CineAccentRed,
+                                        color = cineAccent,
                                         strokeWidth = 2.5.dp,
                                         modifier = Modifier.size(26.dp)
                                     )
@@ -761,6 +785,7 @@ private fun PlainSearchLinkRow(
 @Composable
 private fun SearchPosterTile(
     item: MediaItem,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -784,6 +809,7 @@ private fun SearchPosterTile(
 
     Box(
         modifier = Modifier
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
             .clip(shape)
