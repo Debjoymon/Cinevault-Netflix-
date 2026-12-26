@@ -67,8 +67,6 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.viewmodel.HomeRow
 import kotlinx.coroutines.delay
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 val PLATFORM_ROW_TITLE_HEIGHT = 30.dp
@@ -135,19 +133,12 @@ fun StreamingPlatformRowTV(
         runCatching { tmdb.fetchStreamingPlatformHub(activePlatform, mediaType) }
     }
 
-    val visibleRange by remember(platforms.size, isRowActive) {
-        derivedStateOf {
-            val pos = hPosAnim.value
-            val lead = if (isRowActive) 2 else 1
-            val trail = 10
-            val start = (floor(pos).toInt() - lead).coerceIn(0, platforms.lastIndex)
-            val end = (ceil(pos).toInt() + trail).coerceIn(start, platforms.lastIndex)
-            start..end
-        }
+    // Keep all platform tiles composed because scrollOffset is clamped to the viewport width;
+    // culling by focus index would hide left-side platforms that are still on screen.
+    val visibleCols = remember(platforms.size) {
+        platforms.indices.toList()
     }
-    val visibleCols = remember(visibleRange.first, visibleRange.last) {
-        (visibleRange.first..visibleRange.last).toList()
-    }
+    val viewportWidthRef = remember { FloatArray(1) }
     val fixedCardConstraints = remember(cardWInt, cardHInt) {
         Constraints.fixed(cardWInt, cardHInt)
     }
@@ -160,12 +151,14 @@ fun StreamingPlatformRowTV(
     val latestOnTap by rememberUpdatedState(onTapPlatform)
 
     fun hitTestPlatform(tapX: Float): Int? {
-        val localX = tapX - hPadPx
-        val pos = hPosAnim.value
+        val viewportWidth = viewportWidthRef[0]
+        if (viewportWidth <= 0f) return null
         val slot = cardWPx + spacingPx
-        for (idx in visibleRange) {
-            val x = (idx - pos) * slot
-            if (localX >= x && localX <= x + cardWPx) return idx
+        val maxShift = ((platforms.size * slot - spacingPx) - (viewportWidth - hPadPx * 2f)).coerceAtLeast(0f)
+        val scrollOffset = (hPosAnim.value * slot - slot * 2f).coerceIn(0f, maxShift)
+        for (idx in platforms.indices) {
+            val x = hPadPx + idx * slot - scrollOffset
+            if (tapX >= x && tapX <= x + cardWPx) return idx
         }
         return null
     }
@@ -269,12 +262,13 @@ fun StreamingPlatformRowTV(
             }
             val slot = cardWPx + spacingPx
             val maxShift = ((platforms.size * slot - spacingPx) - (constraints.maxWidth - hPadPx * 2f)).coerceAtLeast(0f)
-            val scrollOffset = (hPosAnim.value * slot - slot * 2f).coerceIn(0f, maxShift)
+            viewportWidthRef[0] = constraints.maxWidth.toFloat()
             layout(constraints.maxWidth, cardHInt) {
                 for (i in placeables.indices) {
                     val colIndex = visibleCols[i]
                     val zIdx = if (isRowActive && colIndex == safeSelectedCol) 10f else 0f
                     placeables[i].placeRelativeWithLayer(x = 0, y = 0, zIndex = zIdx) {
+                        val scrollOffset = (hPosAnim.value * slot - slot * 2f).coerceIn(0f, maxShift)
                         translationX = hPadPx + colIndex * slot - scrollOffset
                     }
                 }
