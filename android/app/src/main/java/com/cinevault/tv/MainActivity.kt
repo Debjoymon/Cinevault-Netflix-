@@ -670,6 +670,7 @@ fun CineVaultTVRoot(
                         onBack = ::popBack,
                         onOpenDetail = ::openDetail,
                         onOpenWatch = { navigate(TVRoute.Watch(it)) },
+                        sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
                         isRouteActive = isRouteActive
                     )
                 }
