@@ -11,16 +11,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +44,7 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SeeAllScreen(
     title: String,
@@ -48,6 +60,36 @@ fun SeeAllScreen(
     val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
     val viewport = LocalTVViewport.current
     val hPad = viewport.horizontalPadding
+
+    val gridState = rememberLazyGridState()
+    var lastFocusedKey by rememberSaveable(title) { mutableStateOf<String?>(null) }
+    val targetCardFocus = remember(title) { FocusRequester() }
+    val backFocus = remember(title) { FocusRequester() }
+    var hasRestoredFocus by remember(title) { mutableStateOf(false) }
+
+    val targetIndex = remember(items, lastFocusedKey) {
+        val key = lastFocusedKey
+        if (key != null) {
+            items.indexOfFirst { "${it.mediaType ?: "m"}-${it.id}" == key }.takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+    }
+
+    LaunchedEffect(isRouteActive, items.size) {
+        if (!isRouteActive || hasRestoredFocus) return@LaunchedEffect
+        hasRestoredFocus = true
+        if (items.isNotEmpty()) {
+            if (targetIndex > 0) {
+                gridState.scrollToItem(targetIndex)
+            }
+            withFrameNanos { }
+            runCatching { targetCardFocus.requestFocus() }
+        } else {
+            withFrameNanos { }
+            runCatching { backFocus.requestFocus() }
+        }
+    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(if (viewport.isCompactHeight) 14.dp else 18.dp),
@@ -65,7 +107,8 @@ fun SeeAllScreen(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back",
                 size = 46.dp,
-                onClick = onBack
+                onClick = onBack,
+                modifier = Modifier.focusRequester(backFocus)
             )
             Text(
                 text = title,
@@ -76,24 +119,35 @@ fun SeeAllScreen(
         }
 
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
             contentPadding = PaddingValues(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
             verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRestorer()
         ) {
-            items(
+            itemsIndexed(
                 items = items,
-                key = { "${it.mediaType ?: "m"}-${it.id}" },
-                contentType = { "poster_grid_item" }
-            ) { item ->
+                key = { _, it -> "${it.mediaType ?: "m"}-${it.id}" },
+                contentType = { _, _ -> "poster_grid_item" }
+            ) { index, item ->
+                val itemKey = "${item.mediaType ?: "m"}-${item.id}"
                 val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
                 MoviePosterCardTV(
                     item = item,
                     cardKey = "seeall_${title}_${typeKey}_${item.id}",
+                    focusRequester = if (index == targetIndex) targetCardFocus else null,
+                    surfaceModifier = Modifier.onFocusChanged {
+                        if (it.hasFocus) lastFocusedKey = itemKey
+                    },
                     libraryEntry = entries["$typeKey:${item.id}"],
                     progressItem = progressById[item.id],
-                    onClick = { onOpenDetail(item) }
+                    onClick = {
+                        lastFocusedKey = itemKey
+                        onOpenDetail(item)
+                    }
                 )
             }
         }

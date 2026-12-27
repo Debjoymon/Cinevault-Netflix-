@@ -558,11 +558,43 @@ fun ExoPlayerScreen(
         }
     }
 
+    var pendingControlsReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
+
+    fun dismissTrackPickerAndRestoreFocus() {
+        showTrackPicker = false
+        if (engine.audioPlaybackError.value == null) {
+            pendingControlsReturnFocus = audioSubsFocusRequester
+            engine.showControlsTemporarily()
+        }
+    }
+
+    fun dismissEpisodePickerAndRestoreFocus() {
+        showEpisodePicker = false
+        pendingControlsReturnFocus = episodesFocusRequester
+        engine.showControlsTemporarily()
+    }
+
+    fun dismissSourcePickerAndRestoreFocus() {
+        showSourcePicker = false
+        pendingControlsReturnFocus = sourcesFocusRequester
+        engine.showControlsTemporarily()
+    }
+
     LaunchedEffect(showControls, showTrackPicker, showEpisodePicker, showSourcePicker, audioPlaybackError != null) {
         if (audioPlaybackError != null || showTrackPicker || showEpisodePicker || showSourcePicker) return@LaunchedEffect
         if (showControls) {
-            runCatching { playPauseFocusRequester.requestFocus() }
+            val target = pendingControlsReturnFocus ?: playPauseFocusRequester
+            pendingControlsReturnFocus = null
+            withFrameNanos { }
+            val focused = runCatching {
+                target.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused && target !== playPauseFocusRequester) {
+                runCatching { playPauseFocusRequester.requestFocus() }
+            }
         } else {
+            pendingControlsReturnFocus = null
             runCatching { rootFocusRequester.requestFocus() }
         }
     }
@@ -576,17 +608,9 @@ fun ExoPlayerScreen(
 
     BackHandler(enabled = isRouteActive) {
         when {
-            showSourcePicker -> {
-                showSourcePicker = false
-                engine.showControlsTemporarily()
-                runCatching { sourcesFocusRequester.requestFocus() }
-            }
-            showEpisodePicker -> {
-                showEpisodePicker = false
-                engine.showControlsTemporarily()
-                runCatching { episodesFocusRequester.requestFocus() }
-            }
-            showTrackPicker -> showTrackPicker = false
+            showSourcePicker -> dismissSourcePickerAndRestoreFocus()
+            showEpisodePicker -> dismissEpisodePickerAndRestoreFocus()
+            showTrackPicker -> dismissTrackPickerAndRestoreFocus()
             showPauseInfo -> {
                 engine.dismissPauseInfo()
                 engine.showControlsTemporarily(keepVisibleIfPaused = true)
@@ -617,9 +641,7 @@ fun ExoPlayerScreen(
 
                 if (showSourcePicker) {
                     if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
-                        showSourcePicker = false
-                        engine.showControlsTemporarily()
-                        runCatching { sourcesFocusRequester.requestFocus() }
+                        dismissSourcePickerAndRestoreFocus()
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false
@@ -627,9 +649,7 @@ fun ExoPlayerScreen(
 
                 if (showEpisodePicker) {
                     if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
-                        showEpisodePicker = false
-                        engine.showControlsTemporarily()
-                        runCatching { episodesFocusRequester.requestFocus() }
+                        dismissEpisodePickerAndRestoreFocus()
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false
@@ -637,7 +657,7 @@ fun ExoPlayerScreen(
 
                 if (showTrackPicker) {
                     if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
-                        showTrackPicker = false
+                        dismissTrackPickerAndRestoreFocus()
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false
@@ -1578,13 +1598,7 @@ fun ExoPlayerScreen(
                 onSelectDecoderMode = { mode ->
                     reloadWithAudioSettings(mode, audioPassthroughEnabled)
                 },
-                onDismiss = {
-                    showTrackPicker = false
-                    if (engine.audioPlaybackError.value == null) {
-                        engine.showControlsTemporarily()
-                        runCatching { audioSubsFocusRequester.requestFocus() }
-                    }
-                }
+                onDismiss = { dismissTrackPickerAndRestoreFocus() }
             )
         }
 
@@ -1600,19 +1614,14 @@ fun ExoPlayerScreen(
                 isLoading = isLoadingDrawerEpisodes,
                 onSelectSeason = { season -> onSelectDrawerSeason?.invoke(season) },
                 onSelectEpisode = { episode ->
-                    showEpisodePicker = false
                     if (episode.seasonNumber != currentSeason || episode.episodeNumber != currentEpisode) {
+                        showEpisodePicker = false
                         onSelectEpisode?.invoke(episode)
                     } else {
-                        engine.showControlsTemporarily()
-                        runCatching { episodesFocusRequester.requestFocus() }
+                        dismissEpisodePickerAndRestoreFocus()
                     }
                 },
-                onDismiss = {
-                    showEpisodePicker = false
-                    engine.showControlsTemporarily()
-                    runCatching { episodesFocusRequester.requestFocus() }
-                }
+                onDismiss = { dismissEpisodePickerAndRestoreFocus() }
             )
         }
 
@@ -1620,22 +1629,19 @@ fun ExoPlayerScreen(
         if (showSourcePicker && canOpenSourcePicker) {
             val handleSelectDrawerSource: (ParsedStream) -> Unit = remember(engine, streamUrl, onSelectSource) {
                 { selected: ParsedStream ->
-                    showSourcePicker = false
                     val posSeconds = engine.currentPositionMs() / 1000.0
                     if (selected.url != null && selected.url != streamUrl) {
+                        showSourcePicker = false
                         onSelectSource?.invoke(selected, posSeconds)
                     } else {
-                        engine.showControlsTemporarily()
-                        runCatching { sourcesFocusRequester.requestFocus() }
+                        dismissSourcePickerAndRestoreFocus()
                     }
                     Unit
                 }
             }
             val handleDismissSourceDrawer: () -> Unit = remember(engine) {
                 {
-                    showSourcePicker = false
-                    engine.showControlsTemporarily()
-                    runCatching { sourcesFocusRequester.requestFocus() }
+                    dismissSourcePickerAndRestoreFocus()
                     Unit
                 }
             }

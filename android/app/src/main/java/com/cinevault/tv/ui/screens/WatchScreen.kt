@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -57,10 +58,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -134,7 +141,7 @@ private fun buildWatchSourceIndex(filterResult: FilteredSourcesResult): WatchSou
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun WatchScreen(
     target: WatchTarget,
@@ -263,6 +270,10 @@ fun WatchScreen(
     var isLoadingDrawerEpisodes by remember(target.id) { mutableStateOf(false) }
     var switchingEpisodeLabel by remember(target.id) { mutableStateOf<String?>(null) }
     var drawerLoadJob by remember(target.id) { mutableStateOf<Job?>(null) }
+    val sourceListState = rememberLazyListState()
+    var lastFocusedStreamId by rememberSaveable(target.id) { mutableStateOf<String?>(null) }
+    val targetStreamFocus = remember(target.id) { FocusRequester() }
+    var wasPlayerMounted by remember(target.id) { mutableStateOf(false) }
 
     val initialSourceIndex = remember(target.id) {
         initialCachedFilterResult?.let { buildWatchSourceIndex(it) } ?: WatchSourceIndex()
@@ -476,6 +487,16 @@ fun WatchScreen(
         playbackError == null &&
         (isAutoSelectingFirstSource || (autoLaunchedSession && isPlayerMounted))
     val bgPrimary = CineObsidian
+
+    LaunchedEffect(isPlayerMounted, isRouteActive, filteredStreams.size) {
+        if (isPlayerMounted) {
+            wasPlayerMounted = true
+        } else if (wasPlayerMounted && isRouteActive && lastFocusedStreamId != null) {
+            wasPlayerMounted = false
+            withFrameNanos { }
+            runCatching { targetStreamFocus.requestFocus() }
+        }
+    }
 
     BackHandler(enabled = isRouteActive && showNetflixLaunchCurtain) {
         didAutoLaunchInitial = true
@@ -771,9 +792,12 @@ fun WatchScreen(
             .padding(horizontal = hPad, vertical = vPad)
     ) {
         LazyColumn(
+            state = sourceListState,
             verticalArrangement = Arrangement.spacedBy(18.dp),
             contentPadding = PaddingValues(bottom = 32.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRestorer()
         ) {
             item(key = "header") {
                 Row(
@@ -904,7 +928,10 @@ fun WatchScreen(
                         val epNums = remember(episodes) {
                             if (episodes.isEmpty()) (1..24).toList() else episodes.map { it.episodeNumber }
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.focusRestorer()
+                        ) {
                             items(epNums, key = { it }, contentType = { "episode_chip" }) { ep ->
                                 CineChip(
                                     text = "E$ep",
@@ -1036,7 +1063,10 @@ fun WatchScreen(
                     }
                     if (availableResolutions.isNotEmpty()) {
                         item(key = "res_filters", contentType = "filter_row") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.focusRestorer()
+                            ) {
                                 items(resOptions, key = { it }, contentType = { "resolution_chip" }) { res ->
                                     CineChip(
                                         text = res,
@@ -1049,7 +1079,10 @@ fun WatchScreen(
                     }
                     if (availableLanguages.isNotEmpty()) {
                         item(key = "lang_filters", contentType = "filter_row") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.focusRestorer()
+                            ) {
                                 items(langOptions, key = { it }, contentType = { "language_chip" }) { lang ->
                                     CineChip(
                                         text = lang,
@@ -1079,7 +1112,14 @@ fun WatchScreen(
                         WatchStreamRow(
                             stream = stream,
                             isDownloaded = isCompleted,
+                            rowFocusModifier = if (stream.id == lastFocusedStreamId) {
+                                Modifier.focusRequester(targetStreamFocus)
+                            } else {
+                                Modifier
+                            },
+                            onFocused = { lastFocusedStreamId = stream.id },
                             onPlay = {
+                                lastFocusedStreamId = stream.id
                                 playbackError = null
                                 val saved = store.savedProgress(
                                     tmdbId = target.tmdbId,
@@ -1131,7 +1171,9 @@ private fun WatchStreamRow(
     stream: ParsedStream,
     isDownloaded: Boolean,
     onPlay: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    rowFocusModifier: Modifier = Modifier,
+    onFocused: () -> Unit = {}
 ) {
     var streamFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -1152,7 +1194,7 @@ private fun WatchStreamRow(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
+            modifier = rowFocusModifier
                 .weight(1f)
                 .clip(WATCH_STREAM_CARD_SHAPE)
                 .background(if (streamFocused) CineSurface else CineCard)
@@ -1161,7 +1203,10 @@ private fun WatchStreamRow(
                     color = if (streamFocused) Color.White else CineBorder,
                     shape = WATCH_STREAM_CARD_SHAPE
                 )
-                .onFocusChanged { streamFocused = it.hasFocus }
+                .onFocusChanged {
+                    streamFocused = it.hasFocus
+                    if (it.hasFocus) onFocused()
+                }
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,

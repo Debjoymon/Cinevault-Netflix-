@@ -46,10 +46,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -67,6 +69,7 @@ import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.tvFocusHighlight
+import com.cinevault.tv.ui.components.tvTextFieldFocusEscape
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -161,6 +164,7 @@ internal fun LazyListScope.settingsAddonsSection(
             ) {
                 var keyFieldFocused by remember { mutableStateOf(false) }
                 val fieldShape = RoundedCornerShape(12.dp)
+                val keyboardController = LocalSoftwareKeyboardController.current
                 OutlinedTextField(
                     value = keyInput,
                     onValueChange = { keyInput = it },
@@ -168,7 +172,12 @@ internal fun LazyListScope.settingsAddonsSection(
                     singleLine = true,
                     shape = fieldShape,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardController?.hide()
+                            focusManager.moveFocus(FocusDirection.Right)
+                        }
+                    ),
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = CineSurface,
@@ -181,6 +190,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     ),
                     modifier = Modifier
                         .weight(1f)
+                        .tvTextFieldFocusEscape()
                         .tvFocusHighlight(
                             isFocused = keyFieldFocused,
                             shape = fieldShape,
@@ -320,6 +330,7 @@ internal fun LazyListScope.settingsAddonsSection(
             ) {
                 var addonFieldFocused by remember { mutableStateOf(false) }
                 val addonFieldShape = RoundedCornerShape(12.dp)
+                val keyboardController = LocalSoftwareKeyboardController.current
                 OutlinedTextField(
                     value = addonUrlInput,
                     onValueChange = { addonUrlInput = it },
@@ -327,7 +338,12 @@ internal fun LazyListScope.settingsAddonsSection(
                     singleLine = true,
                     shape = addonFieldShape,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardController?.hide()
+                            focusManager.moveFocus(FocusDirection.Right)
+                        }
+                    ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = CineSurface,
                         unfocusedContainerColor = CineSurface,
@@ -339,6 +355,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     ),
                     modifier = Modifier
                         .weight(1f)
+                        .tvTextFieldFocusEscape()
                         .tvFocusHighlight(
                             isFocused = addonFieldFocused,
                             shape = addonFieldShape,
@@ -456,6 +473,7 @@ internal fun LazyListScope.settingsAddonsSection(
             ) {
                 var subAddonFieldFocused by remember { mutableStateOf(false) }
                 val subAddonFieldShape = RoundedCornerShape(12.dp)
+                val keyboardController = LocalSoftwareKeyboardController.current
                 OutlinedTextField(
                     value = subAddonUrlInput,
                     onValueChange = { subAddonUrlInput = it },
@@ -463,7 +481,12 @@ internal fun LazyListScope.settingsAddonsSection(
                     singleLine = true,
                     shape = subAddonFieldShape,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardController?.hide()
+                            focusManager.moveFocus(FocusDirection.Right)
+                        }
+                    ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = CineSurface,
                         unfocusedContainerColor = CineSurface,
@@ -475,6 +498,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     ),
                     modifier = Modifier
                         .weight(1f)
+                        .tvTextFieldFocusEscape()
                         .tvFocusHighlight(
                             isFocused = subAddonFieldFocused,
                             shape = subAddonFieldShape,
@@ -815,6 +839,11 @@ private fun InstalledAddonItemRow(
                     restingElevation = 0.dp,
                     isPill = true,
                     pulseGlow = false
+                )
+                .border(
+                    width = if (switchFocused) 2.dp else 0.dp,
+                    color = if (switchFocused) Color.White else Color.Transparent,
+                    shape = RoundedCornerShape(50)
                 )
                 .onFocusChanged { switchFocused = it.isFocused }
         )

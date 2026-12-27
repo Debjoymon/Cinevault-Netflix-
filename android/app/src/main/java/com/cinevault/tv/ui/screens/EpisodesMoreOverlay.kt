@@ -37,14 +37,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -105,6 +108,7 @@ internal enum class EpisodesMorePane {
     TRAILERS
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun EpisodesMoreOverlay(
     title: String,
@@ -131,15 +135,41 @@ internal fun EpisodesMoreOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var activePane by remember(initialPane) { mutableStateOf(initialPane) }
+    var activePaneName by rememberSaveable(tmdbId, initialPane.name) { mutableStateOf(initialPane.name) }
+    val activePane = remember(activePaneName, initialPane) {
+        EpisodesMorePane.entries.firstOrNull { it.name == activePaneName } ?: initialPane
+    }
+    var lastFocusedEpisodeKey by rememberSaveable(tmdbId) { mutableStateOf<String?>(null) }
+    var lastFocusedTrailerId by rememberSaveable(tmdbId) { mutableStateOf<String?>(null) }
     val episodeListState = rememberLazyListState()
     val trailerListState = rememberLazyListState()
 
-    val firstEpisodeFocusRequester = remember { FocusRequester() }
-    val firstTrailerFocusRequester = remember { FocusRequester() }
+    val targetEpisodeFocusRequester = remember { FocusRequester() }
+    val targetTrailerFocusRequester = remember { FocusRequester() }
     val trailersRailFocusRequester = remember { FocusRequester() }
     val seasonRailFocusRequesters = remember(seasonNumbers) {
         seasonNumbers.associateWith { FocusRequester() }
+    }
+
+    val targetEpisodeIndex = remember(episodes, lastFocusedEpisodeKey, activeProgress) {
+        if (episodes.isEmpty()) 0
+        else {
+            val savedIdx = lastFocusedEpisodeKey?.let { key ->
+                episodes.indexOfFirst { "${it.seasonNumber}_${it.episodeNumber}" == key }
+            }?.takeIf { it >= 0 }
+            val progressIdx = if (savedIdx == null && activeProgress != null) {
+                episodes.indexOfFirst {
+                    it.seasonNumber == activeProgress.season && it.episodeNumber == activeProgress.episode
+                }.takeIf { it >= 0 }
+            } else {
+                null
+            }
+            savedIdx ?: progressIdx ?: 0
+        }
+    }
+    val targetTrailerIndex = remember(videos, lastFocusedTrailerId) {
+        if (videos.isEmpty()) 0
+        else lastFocusedTrailerId?.let { id -> videos.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
     }
 
     val activeRailFocusRequester = when (activePane) {
@@ -161,13 +191,19 @@ internal fun EpisodesMoreOverlay(
 
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
-    // Request initial focus once on overlay open so switching seasons doesn't yank focus off the rail.
+    // Request initial focus once on overlay open (restoring last focused episode/trailer) so switching seasons doesn't yank focus off the rail.
     LaunchedEffect(activePane, loadingEpisodes, episodes.isNotEmpty(), videos.isNotEmpty()) {
         if (hasRequestedInitialFocus) return@LaunchedEffect
         val targetRequester = when {
             activePane == EpisodesMorePane.EPISODES && loadingEpisodes -> return@LaunchedEffect
-            activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty() -> firstEpisodeFocusRequester
-            activePane == EpisodesMorePane.TRAILERS && videos.isNotEmpty() -> firstTrailerFocusRequester
+            activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty() -> {
+                episodeListState.scrollToItem(targetEpisodeIndex.coerceIn(0, episodes.lastIndex))
+                targetEpisodeFocusRequester
+            }
+            activePane == EpisodesMorePane.TRAILERS && videos.isNotEmpty() -> {
+                trailerListState.scrollToItem(targetTrailerIndex.coerceIn(0, videos.lastIndex))
+                targetTrailerFocusRequester
+            }
             else -> activeRailFocusRequester
         }
         for (attempt in 0 until 8) {
@@ -374,7 +410,9 @@ internal fun EpisodesMoreOverlay(
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(top = 34.dp, bottom = 16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRestorer()
                 ) {
                     if (isTV && seasonNumbers.isNotEmpty()) {
                         val isSingleSeason = seasonNumbers.size == 1
@@ -393,9 +431,9 @@ internal fun EpisodesMoreOverlay(
                             val countText = count?.let { "$it episode${if (it == 1) "" else "s"}" }.orEmpty()
                             val railRequester = seasonRailFocusRequesters.getValue(seasonNum)
                             val rightTarget = if (activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty()) {
-                                firstEpisodeFocusRequester
+                                targetEpisodeFocusRequester
                             } else if (videos.isNotEmpty()) {
-                                firstTrailerFocusRequester
+                                targetTrailerFocusRequester
                             } else {
                                 FocusRequester.Cancel
                             }
@@ -407,7 +445,7 @@ internal fun EpisodesMoreOverlay(
                                 countText = countText,
                                 isSelected = isSelected,
                                 onClick = {
-                                    activePane = EpisodesMorePane.EPISODES
+                                    activePaneName = EpisodesMorePane.EPISODES.name
                                     if (selectedSeason != seasonNum) {
                                         onSelectSeason(seasonNum)
                                     }
@@ -434,7 +472,7 @@ internal fun EpisodesMoreOverlay(
                                 label = "Trailers & More",
                                 countText = countText,
                                 isSelected = isSelected,
-                                onClick = { activePane = EpisodesMorePane.TRAILERS },
+                                onClick = { activePaneName = EpisodesMorePane.TRAILERS.name },
                                 modifier = Modifier
                                     .focusRequester(trailersRailFocusRequester)
                                     .focusProperties {
@@ -442,9 +480,9 @@ internal fun EpisodesMoreOverlay(
                                         if (isLastRailItem) down = FocusRequester.Cancel
                                         left = FocusRequester.Cancel
                                         right = if (activePane == EpisodesMorePane.TRAILERS) {
-                                            firstTrailerFocusRequester
+                                            targetTrailerFocusRequester
                                         } else if (episodes.isNotEmpty()) {
-                                            firstEpisodeFocusRequester
+                                            targetEpisodeFocusRequester
                                         } else {
                                             FocusRequester.Cancel
                                         }
@@ -468,9 +506,9 @@ internal fun EpisodesMoreOverlay(
                                     down = FocusRequester.Cancel
                                     left = FocusRequester.Cancel
                                     right = if (activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty()) {
-                                        firstEpisodeFocusRequester
+                                        targetEpisodeFocusRequester
                                     } else if (videos.isNotEmpty()) {
-                                        firstTrailerFocusRequester
+                                        targetTrailerFocusRequester
                                     } else {
                                         FocusRequester.Cancel
                                     }
@@ -542,11 +580,13 @@ internal fun EpisodesMoreOverlay(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .focusRestorer()
                         ) {
                             itemsIndexed(
                                 items = episodes,
                                 key = { _, ep -> "ov_ep_${ep.seasonNumber}_${ep.episodeNumber}" }
                             ) { index, ep ->
+                                val epKey = "${ep.seasonNumber}_${ep.episodeNumber}"
                                 val epProgress = if (
                                     activeProgress?.season == ep.seasonNumber &&
                                     activeProgress.episode == ep.episodeNumber
@@ -564,12 +604,16 @@ internal fun EpisodesMoreOverlay(
                                     progressFraction = epProgress,
                                     isWatched = isShowWatched || watchedEpisodeKeys.contains("$tmdbId:S${ep.seasonNumber}E${ep.episodeNumber}"),
                                     thumbWidth = thumbWidth,
-                                    onClick = { onPlayEpisode(ep, epProgress) },
+                                    onClick = {
+                                        lastFocusedEpisodeKey = epKey
+                                        onPlayEpisode(ep, epProgress)
+                                    },
                                     modifier = Modifier
                                         .then(
-                                            if (index == 0) Modifier.focusRequester(firstEpisodeFocusRequester)
+                                            if (index == targetEpisodeIndex) Modifier.focusRequester(targetEpisodeFocusRequester)
                                             else Modifier
                                         )
+                                        .onFocusChanged { if (it.hasFocus) lastFocusedEpisodeKey = epKey }
                                         .focusProperties {
                                             if (index == 0) up = FocusRequester.Cancel
                                             if (index == episodes.lastIndex) down = FocusRequester.Cancel
@@ -604,6 +648,7 @@ internal fun EpisodesMoreOverlay(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .focusRestorer()
                         ) {
                             itemsIndexed(
                                 items = videos,
@@ -625,12 +670,16 @@ internal fun EpisodesMoreOverlay(
                                     durationText = null,
                                     progressFraction = 0.0,
                                     thumbWidth = thumbWidth,
-                                    onClick = { onPlayVideo(video) },
+                                    onClick = {
+                                        lastFocusedTrailerId = video.id
+                                        onPlayVideo(video)
+                                    },
                                     modifier = Modifier
                                         .then(
-                                            if (index == 0) Modifier.focusRequester(firstTrailerFocusRequester)
+                                            if (index == targetTrailerIndex) Modifier.focusRequester(targetTrailerFocusRequester)
                                             else Modifier
                                         )
+                                        .onFocusChanged { if (it.hasFocus) lastFocusedTrailerId = video.id }
                                         .focusProperties {
                                             if (index == 0) up = FocusRequester.Cancel
                                             if (index == videos.lastIndex) down = FocusRequester.Cancel

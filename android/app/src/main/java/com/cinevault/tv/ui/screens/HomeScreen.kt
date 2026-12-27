@@ -17,11 +17,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +40,7 @@ import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
+import com.cinevault.tv.ui.components.tvDialogButtonFocusHighlight
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -92,6 +96,7 @@ fun HomeScreen(
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
 
     var pendingRemoveContinue by remember { mutableStateOf<PlaybackProgressItem?>(null) }
+    var dialogRestoreFocusTrigger by remember { mutableIntStateOf(0) }
 
     val trailerRepository = app.trailerRepository
     val localTrailerPlayerHolder = if (sharedTrailerPlayerHolder == null) {
@@ -179,7 +184,7 @@ fun HomeScreen(
                     autoplayPreviews = autoplayPreviews,
                     networkConnected = networkConnected,
                     isRouteActive = isRouteActive,
-                    focusContentTrigger = focusContentTrigger,
+                    focusContentTrigger = focusContentTrigger + dialogRestoreFocusTrigger,
                     suppressInitialFocus = suppressInitialFocus,
                     trailerRepository = trailerRepository,
                     trailerPlayerHolder = trailerPlayerHolder,
@@ -214,23 +219,43 @@ fun HomeScreen(
     }
 
     pendingRemoveContinue?.let { item ->
+        val cancelFocus = remember(item.id) { FocusRequester() }
+        LaunchedEffect(item.id) {
+            withFrameNanos { }
+            runCatching { cancelFocus.requestFocus() }
+        }
         AlertDialog(
-            onDismissRequest = { pendingRemoveContinue = null },
+            onDismissRequest = {
+                pendingRemoveContinue = null
+                dialogRestoreFocusTrigger++
+            },
             containerColor = CineCard,
             titleContentColor = CineTextPrimary,
             textContentColor = CineTextSecondary,
             title = { Text("Remove from Continue Watching?") },
             text = { Text("Remove ${item.title} from your Continue Watching row?") },
             confirmButton = {
-                TextButton(onClick = {
-                    store.removeContinueWatching(item.id)
-                    pendingRemoveContinue = null
-                }) {
+                TextButton(
+                    onClick = {
+                        store.removeContinueWatching(item.id)
+                        pendingRemoveContinue = null
+                        dialogRestoreFocusTrigger++
+                    },
+                    modifier = Modifier.tvDialogButtonFocusHighlight()
+                ) {
                     Text("Remove", color = CineAccentRed)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRemoveContinue = null }) {
+                TextButton(
+                    onClick = {
+                        pendingRemoveContinue = null
+                        dialogRestoreFocusTrigger++
+                    },
+                    modifier = Modifier
+                        .focusRequester(cancelFocus)
+                        .tvDialogButtonFocusHighlight()
+                ) {
                     Text("Cancel", color = Color.White)
                 }
             }

@@ -31,7 +31,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,11 +60,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -144,6 +146,7 @@ private val platformBrowseModes = listOf(
     "top_rated" to "Top Rated"
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun StreamingPlatformScreen(
     platform: StreamingPlatform,
@@ -187,7 +190,7 @@ fun StreamingPlatformScreen(
         }
     }
 
-    var selectedMediaType by remember(platform.id, initialMediaType) {
+    var selectedMediaType by rememberSaveable(platform.id, initialMediaType) {
         mutableStateOf(
             when (initialMediaType) {
                 "movie", "tv" -> initialMediaType
@@ -195,8 +198,10 @@ fun StreamingPlatformScreen(
             }
         )
     }
-    var selectedGenreId by remember(platform.id) { mutableStateOf<String?>(null) }
-    var browseMode by remember(platform.id) { mutableStateOf("hub") }
+    var selectedGenreId by rememberSaveable(platform.id) { mutableStateOf<String?>(null) }
+    var browseMode by rememberSaveable(platform.id) { mutableStateOf("hub") }
+    var lastLoadedGridFilterKey by rememberSaveable(platform.id) { mutableStateOf("") }
+    var lastFocusedGridKey by rememberSaveable(platform.id) { mutableStateOf<String?>(null) }
     var retryNonce by remember(platform.id) { mutableIntStateOf(0) }
 
     var providerLogoUrl by remember(platform.id) { mutableStateOf<String?>(null) }
@@ -229,7 +234,9 @@ fun StreamingPlatformScreen(
 
     val gridState = rememberLazyGridState()
     val initialFocusRequester = remember { FocusRequester() }
+    val targetGridCardFocus = remember(platform.id) { FocusRequester() }
     var hasRequestedInitialFocus by remember(platform.id) { mutableStateOf(false) }
+    var hasRestoredGridCardFocus by remember(platform.id) { mutableStateOf(false) }
 
     // Persistent hub showcase stage state across DetailScreen navigation
     var hubActiveRow by rememberSaveable(platform.id, selectedMediaType) { mutableIntStateOf(0) }
@@ -261,7 +268,7 @@ fun StreamingPlatformScreen(
     }
 
     LaunchedEffect(isRouteActive, hasRequestedInitialFocus, isGridMode) {
-        if (isRouteActive && !hasRequestedInitialFocus && isGridMode) {
+        if (isRouteActive && !hasRequestedInitialFocus && isGridMode && lastFocusedGridKey == null) {
             withFrameNanos { }
             if (runCatching { initialFocusRequester.requestFocus(); true }.getOrDefault(false)) {
                 hasRequestedInitialFocus = true
@@ -299,6 +306,13 @@ fun StreamingPlatformScreen(
     // Load Filtered / Full Catalogue infinite grid when Genre or Sort mode is active
     LaunchedEffect(platform.id, isGridMode, selectedMediaType, selectedGenreId, effectiveGridSort, retryNonce) {
         if (!isGridMode) return@LaunchedEffect
+        val filterKey = "$selectedMediaType|${selectedGenreId.orEmpty()}|$effectiveGridSort"
+        val filterChanged = lastLoadedGridFilterKey.isNotEmpty() && lastLoadedGridFilterKey != filterKey
+        lastLoadedGridFilterKey = filterKey
+        if (filterChanged) {
+            lastFocusedGridKey = null
+        }
+
         isGridLoading = true
         isGridLoadingMore = false
         gridError = null
@@ -319,7 +333,7 @@ fun StreamingPlatformScreen(
             gridItems = paged.items
             gridPage = paged.page
             gridCanLoadMore = paged.hasMore
-            if (gridState.firstVisibleItemIndex > 0) {
+            if (filterChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
         } catch (e: CancellationException) {
@@ -330,6 +344,24 @@ fun StreamingPlatformScreen(
             gridError = e.localizedMessage ?: "Unable to load filtered titles."
         }
         isGridLoading = false
+    }
+
+    LaunchedEffect(isRouteActive, isGridMode, isGridLoading, gridItems.size) {
+        if (!isRouteActive || !isGridMode || isGridLoading || hasRestoredGridCardFocus || gridItems.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val targetKey = lastFocusedGridKey ?: return@LaunchedEffect
+        val targetIdx = gridItems.indexOfFirst { item ->
+            val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+            "${typeKey}_${item.id}" == targetKey
+        }
+        if (targetIdx >= 0) {
+            hasRestoredGridCardFocus = true
+            hasRequestedInitialFocus = true
+            gridState.scrollToItem(targetIdx + 1)
+            withFrameNanos { }
+            runCatching { targetGridCardFocus.requestFocus() }
+        }
     }
 
     fun loadMoreGridPage() {
@@ -653,7 +685,9 @@ fun StreamingPlatformScreen(
                     ),
                     horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
                     verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRestorer()
                 ) {
                 item(
                     key = "platform_grid_header",
@@ -735,19 +769,27 @@ fun StreamingPlatformScreen(
                     }
 
                     else -> {
-                        items(
+                        itemsIndexed(
                             items = gridItems,
-                            key = { "pgrid_${platform.id}_${it.mediaType ?: "m"}_${it.id}" },
-                            contentType = { "poster_card" }
-                        ) { item ->
+                            key = { _, it -> "pgrid_${platform.id}_${it.mediaType ?: "m"}_${it.id}" },
+                            contentType = { _, _ -> "poster_card" }
+                        ) { _, item ->
                             val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                            val gridFocusKey = "${typeKey}_${item.id}"
                             MoviePosterCardTV(
                                 item = item,
                                 cardKey = "pgrid_${platform.id}_${typeKey}_${item.id}",
                                 accentColor = accentColor,
+                                focusRequester = if (gridFocusKey == lastFocusedGridKey) targetGridCardFocus else null,
+                                surfaceModifier = Modifier.onFocusChanged {
+                                    if (it.hasFocus) lastFocusedGridKey = gridFocusKey
+                                },
                                 libraryEntry = entries["$typeKey:${item.id}"],
                                 progressItem = progressById[item.id],
-                                onClick = { onOpenDetail(item) }
+                                onClick = {
+                                    lastFocusedGridKey = gridFocusKey
+                                    onOpenDetail(item)
+                                }
                             )
                         }
 
@@ -903,6 +945,7 @@ private fun PlatformBrandBar(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PlatformHeaderAndFilters(
     platform: StreamingPlatform,
@@ -940,7 +983,8 @@ private fun PlatformHeaderAndFilters(
         LazyRow(
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.focusRestorer()
         ) {
             items(platformMediaTypeFilters, key = { "ptype_${it.first}" }) { (id, label) ->
                 CineChip(
@@ -995,7 +1039,9 @@ private fun PlatformHeaderAndFilters(
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRestorer()
             ) {
                 item(key = "pgenre_all") {
                     CineChip(
@@ -1020,6 +1066,7 @@ private fun PlatformHeaderAndFilters(
 
 
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PlatformShowcaseStage(
     platform: StreamingPlatform,
@@ -1065,7 +1112,10 @@ private fun PlatformShowcaseStage(
     val viewport = LocalTVViewport.current
     val stageFocusRequester = remember { FocusRequester() }
     val topBarFocusRequester = remember { FocusRequester() }
+    val genresChipFocusRequester = remember { FocusRequester() }
     val genreBarFocusRequester = remember { FocusRequester() }
+    var wasGenreDrawerOpen by remember { mutableStateOf(false) }
+    var closeDrawerToStage by remember { mutableStateOf(false) }
 
     val homeRows = remember(hubRows, platform.id, selectedMediaType) {
         hubRows.map { r ->
@@ -1113,11 +1163,22 @@ private fun PlatformShowcaseStage(
 
     LaunchedEffect(isGenreDrawerOpen) {
         if (isGenreDrawerOpen) {
+            wasGenreDrawerOpen = true
+            closeDrawerToStage = false
             withFrameNanos { }
             runCatching { genreBarFocusRequester.requestFocus() }
-        } else if (isRouteActive) {
-            withFrameNanos { }
-            runCatching { stageFocusRequester.requestFocus() }
+        } else if (wasGenreDrawerOpen) {
+            wasGenreDrawerOpen = false
+            val moveToStage = closeDrawerToStage
+            closeDrawerToStage = false
+            if (isRouteActive) {
+                withFrameNanos { }
+                if (moveToStage) {
+                    runCatching { stageFocusRequester.requestFocus() }
+                } else {
+                    runCatching { genresChipFocusRequester.requestFocus() }
+                }
+            }
         }
     }
 
@@ -1514,6 +1575,7 @@ private fun PlatformShowcaseStage(
                     hasActiveFilter = hasActiveFilter,
                     isGenreDrawerOpen = isGenreDrawerOpen,
                     topBarFocusRequester = topBarFocusRequester,
+                    genresChipFocusRequester = genresChipFocusRequester,
                     onBack = onBack,
                     onSelectMediaType = onSelectMediaType,
                     onToggleGenreDrawer = onToggleGenreDrawer,
@@ -1541,16 +1603,18 @@ private fun PlatformShowcaseStage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(CineObsidian.copy(alpha = 0.94f))
+                        .focusRestorer()
                         .onPreviewKeyEvent { event ->
                             when (event.key) {
                                 Key.DirectionUp -> {
                                     if (event.type == KeyEventType.KeyDown) {
-                                        runCatching { topBarFocusRequester.requestFocus() }
+                                        runCatching { genresChipFocusRequester.requestFocus() }
                                     }
                                     true
                                 }
                                 Key.DirectionDown -> {
                                     if (event.type == KeyEventType.KeyDown) {
+                                        closeDrawerToStage = true
                                         onToggleGenreDrawer()
                                     }
                                     true
@@ -1582,6 +1646,7 @@ private fun PlatformShowcaseStage(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PlatformShowcaseTopBar(
     platform: StreamingPlatform,
@@ -1591,6 +1656,7 @@ private fun PlatformShowcaseTopBar(
     hasActiveFilter: Boolean,
     isGenreDrawerOpen: Boolean,
     topBarFocusRequester: FocusRequester,
+    genresChipFocusRequester: FocusRequester? = null,
     onBack: () -> Unit,
     onSelectMediaType: (String) -> Unit,
     onToggleGenreDrawer: () -> Unit,
@@ -1678,7 +1744,8 @@ private fun PlatformShowcaseTopBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.focusRestorer()
         ) {
             for ((id, label) in platformMediaTypeFilters) {
                 CineChip(
@@ -1693,7 +1760,12 @@ private fun PlatformShowcaseTopBar(
                 text = if (isGenreDrawerOpen) "Genres ▴" else "Genres ▾",
                 isSelected = isGenreDrawerOpen,
                 accentColor = accentColor,
-                onClick = onToggleGenreDrawer
+                onClick = onToggleGenreDrawer,
+                modifier = if (genresChipFocusRequester != null) {
+                    Modifier.focusRequester(genresChipFocusRequester)
+                } else {
+                    Modifier
+                }
             )
             CineChip(
                 text = "Explore",

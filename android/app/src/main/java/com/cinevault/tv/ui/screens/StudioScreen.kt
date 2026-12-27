@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,13 +40,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -101,6 +106,7 @@ private val StudioBackdropOverlay = Brush.verticalGradient(
     )
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun StudioScreen(
     company: ProductionCompany,
@@ -123,10 +129,12 @@ fun StudioScreen(
     val continueWatching by store.continueWatching.collectAsState()
     val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
 
-    var selectedType by remember(company.id, isNetwork) {
+    var selectedType by rememberSaveable(company.id, isNetwork) {
         mutableStateOf(if (isNetwork) "tv" else "all")
     }
-    var selectedSort by remember(company.id, isNetwork) { mutableStateOf("popular") }
+    var selectedSort by rememberSaveable(company.id, isNetwork) { mutableStateOf("popular") }
+    var lastLoadedFilterKey by rememberSaveable(company.id, isNetwork) { mutableStateOf("") }
+    var lastFocusedMediaKey by rememberSaveable(company.id, isNetwork) { mutableStateOf<String?>(null) }
     var results by remember(company.id, isNetwork) { mutableStateOf<List<MediaItem>>(emptyList()) }
     var currentPage by remember(company.id, isNetwork) { mutableIntStateOf(1) }
     var canLoadMore by remember(company.id, isNetwork) { mutableStateOf(false) }
@@ -137,12 +145,21 @@ fun StudioScreen(
 
     val gridState = rememberLazyGridState()
     val backFocusRequester = remember(company.id) { FocusRequester() }
+    val targetCardFocus = remember(company.id) { FocusRequester() }
+    var hasRestoredFocus by remember(company.id) { mutableStateOf(false) }
 
     val availableTypes = remember(isNetwork) {
         if (isNetwork) listOf("tv" to "TV Shows") else studioMediaTypes
     }
 
     LaunchedEffect(company.id, isNetwork, selectedType, selectedSort, reloadNonce) {
+        val filterKey = "$selectedType|$selectedSort"
+        val filterChanged = lastLoadedFilterKey.isNotEmpty() && lastLoadedFilterKey != filterKey
+        lastLoadedFilterKey = filterKey
+        if (filterChanged) {
+            lastFocusedMediaKey = null
+        }
+
         isLoading = true
         isLoadingMore = false
         errorMessage = null
@@ -159,7 +176,7 @@ fun StudioScreen(
             results = paged.items
             currentPage = paged.page
             canLoadMore = paged.hasMore
-            if (gridState.firstVisibleItemIndex > 0) {
+            if (filterChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
         } catch (e: CancellationException) {
@@ -225,8 +242,32 @@ fun StudioScreen(
             }
     }
 
-    LaunchedEffect(isRouteActive) {
-        if (isRouteActive) {
+    val targetResultIndex = remember(results, lastFocusedMediaKey) {
+        val key = lastFocusedMediaKey
+        if (key != null) {
+            results.indexOfFirst { "${it.mediaType ?: "m"}-${it.id}" == key }.takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+    }
+
+    LaunchedEffect(isRouteActive, isLoading, results.size) {
+        if (!isRouteActive || isLoading || hasRestoredFocus) return@LaunchedEffect
+        hasRestoredFocus = true
+        if (results.isNotEmpty()) {
+            if (lastFocusedMediaKey != null) {
+                gridState.scrollToItem(targetResultIndex + 1)
+            }
+            withFrameNanos { }
+            val focused = runCatching {
+                targetCardFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                runCatching { backFocusRequester.requestFocus() }
+            }
+        } else {
+            withFrameNanos { }
             runCatching { backFocusRequester.requestFocus() }
         }
     }
@@ -302,7 +343,9 @@ fun StudioScreen(
             ),
             horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
             verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRestorer()
         ) {
             item(
                 key = "studio_header",
@@ -385,7 +428,8 @@ fun StudioScreen(
                     ) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.focusRestorer()
                         ) {
                             if (availableTypes.size > 1) {
                                 items(availableTypes, key = { "stype_${it.first}" }) { (id, label) ->
@@ -494,18 +538,26 @@ fun StudioScreen(
                 }
 
                 else -> {
-                    items(
+                    itemsIndexed(
                         items = results,
-                        key = { "studio_${company.id}_${it.mediaType ?: "m"}_${it.id}" },
-                        contentType = { "poster_card" }
-                    ) { media ->
+                        key = { _, it -> "studio_${company.id}_${it.mediaType ?: "m"}_${it.id}" },
+                        contentType = { _, _ -> "poster_card" }
+                    ) { index, media ->
+                        val mediaKey = "${media.mediaType ?: "m"}-${media.id}"
                         val typeKey = if (media.resolvedMediaType == MediaType.TV) "tv" else "movie"
                         MoviePosterCardTV(
                             item = media,
                             cardKey = "studio_${company.id}_${typeKey}_${media.id}",
+                            focusRequester = if (index == targetResultIndex) targetCardFocus else null,
+                            surfaceModifier = Modifier.onFocusChanged {
+                                if (it.hasFocus) lastFocusedMediaKey = mediaKey
+                            },
                             libraryEntry = entries["$typeKey:${media.id}"],
                             progressItem = progressById[media.id],
-                            onClick = { onOpenDetail(media) },
+                            onClick = {
+                                lastFocusedMediaKey = mediaKey
+                                onOpenDetail(media)
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

@@ -34,15 +34,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -88,6 +91,7 @@ private val ReviewsTopBottomScrim = Brush.verticalGradient(
 private val REVIEWS_CARD_SHAPE = RoundedCornerShape(8.dp)
 private val REVIEWS_GOLD = Color(0xFFF5C518)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun ReviewsOverlay(
     title: String,
@@ -100,6 +104,7 @@ internal fun ReviewsOverlay(
     logoUrl: String?,
     reviews: List<TitleReview>,
     onSelectReview: (TitleReview) -> Unit,
+    isReaderOpen: Boolean = false,
     canLoadMore: Boolean = false,
     isLoadingMore: Boolean = false,
     onLoadMore: () -> Unit = {},
@@ -107,9 +112,17 @@ internal fun ReviewsOverlay(
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    val firstReviewFocusRequester = remember { FocusRequester() }
+    val targetReviewFocusRequester = remember { FocusRequester() }
+    var lastFocusedReviewId by rememberSaveable(title) { mutableStateOf<String?>(null) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
+    var wasReaderOpen by remember { mutableStateOf(isReaderOpen) }
     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+
+    val targetReviewIndex = remember(reviews, lastFocusedReviewId) {
+        if (reviews.isEmpty()) 0
+        else lastFocusedReviewId?.let { id -> reviews.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 } ?: 0
+    }
 
     LaunchedEffect(listState, reviews.size, canLoadMore, isLoadingMore) {
         if (!canLoadMore || isLoadingMore || reviews.isEmpty()) return@LaunchedEffect
@@ -122,12 +135,16 @@ internal fun ReviewsOverlay(
             }
     }
 
-    LaunchedEffect(reviews.isNotEmpty()) {
-        if (hasRequestedInitialFocus || reviews.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(reviews.isNotEmpty(), isReaderOpen) {
+        val returningFromReader = wasReaderOpen && !isReaderOpen
+        wasReaderOpen = isReaderOpen
+        if (isReaderOpen || reviews.isEmpty()) return@LaunchedEffect
+        if (hasRequestedInitialFocus && !returningFromReader) return@LaunchedEffect
+        listState.scrollToItem(targetReviewIndex.coerceIn(0, reviews.lastIndex))
         for (attempt in 0 until 8) {
             withFrameNanos { }
             val ok = runCatching {
-                firstReviewFocusRequester.requestFocus()
+                targetReviewFocusRequester.requestFocus()
                 true
             }.getOrDefault(false)
             if (ok) {
@@ -402,6 +419,7 @@ internal fun ReviewsOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .focusRestorer()
                 ) {
                     itemsIndexed(
                         items = reviews,
@@ -410,10 +428,14 @@ internal fun ReviewsOverlay(
                     ) { index, review ->
                         OverlayReviewCard(
                             review = review,
-                            onClick = { onSelectReview(review) },
+                            onClick = {
+                                lastFocusedReviewId = review.id
+                                onSelectReview(review)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(if (index == 0) Modifier.focusRequester(firstReviewFocusRequester) else Modifier)
+                                .then(if (index == targetReviewIndex) Modifier.focusRequester(targetReviewFocusRequester) else Modifier)
+                                .onFocusChanged { if (it.hasFocus) lastFocusedReviewId = review.id }
                                 .focusProperties {
                                     if (index == 0) up = FocusRequester.Cancel
                                     if (index == reviews.lastIndex && !canLoadMore && !isLoadingMore) down = FocusRequester.Cancel

@@ -37,13 +37,17 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -85,6 +89,7 @@ private val MoreLikeTopBottomScrim = Brush.verticalGradient(
     )
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun MoreLikeThisOverlay(
     parentMediaId: Int,
@@ -106,12 +111,23 @@ internal fun MoreLikeThisOverlay(
     val context = LocalContext.current
     val activeSharedCardKey = LocalActiveSharedCardKey.current
     val listState = rememberLazyListState()
-    val firstRecFocusRequester = remember { FocusRequester() }
+    val targetRecFocusRequester = remember { FocusRequester() }
+    var lastFocusedRecKey by rememberSaveable(parentMediaId) { mutableStateOf<String?>(null) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
     val columns = 2
     val recRows = remember(recs) { recs.chunked(columns) }
     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+
+    val targetRecIndex = remember(recs, lastFocusedRecKey) {
+        if (recs.isEmpty()) 0
+        else lastFocusedRecKey?.let { key ->
+            recs.indexOfFirst { "ov_rec_${parentMediaId}_${it.resolvedMediaType.rawValue}_${it.id}" == key }
+        }?.takeIf { it >= 0 } ?: 0
+    }
+    val targetStableKey = remember(recs, targetRecIndex) {
+        recs.getOrNull(targetRecIndex)?.let { "ov_rec_${parentMediaId}_${it.resolvedMediaType.rawValue}_${it.id}" }
+    }
 
     LaunchedEffect(listState, recRows.size, canLoadMore, isLoadingMore) {
         if (!canLoadMore || isLoadingMore || recRows.isEmpty()) return@LaunchedEffect
@@ -126,10 +142,11 @@ internal fun MoreLikeThisOverlay(
 
     LaunchedEffect(isRecsLoaded, recs.isNotEmpty()) {
         if (hasRequestedInitialFocus || recs.isEmpty()) return@LaunchedEffect
+        listState.scrollToItem((targetRecIndex / columns).coerceIn(0, recRows.lastIndex.coerceAtLeast(0)))
         for (attempt in 0 until 8) {
             withFrameNanos { }
             val ok = runCatching {
-                firstRecFocusRequester.requestFocus()
+                targetRecFocusRequester.requestFocus()
                 true
             }.getOrDefault(false)
             if (ok) {
@@ -418,6 +435,7 @@ internal fun MoreLikeThisOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .focusRestorer()
                 ) {
                     itemsIndexed(
                         items = recRows,
@@ -442,7 +460,7 @@ internal fun MoreLikeThisOverlay(
                                 row.forEachIndexed { colIndex, rec ->
                                     val stableKey = "ov_rec_${parentMediaId}_${rec.resolvedMediaType.rawValue}_${rec.id}"
                                     val recCardKey = "detail_$stableKey"
-                                    val isFirstCard = rowIndex == 0 && colIndex == 0
+                                    val isTargetCard = stableKey == targetStableKey
                                     val isFirstRow = rowIndex == 0
                                     val isLastRow = rowIndex == recRows.lastIndex && !canLoadMore && !isLoadingMore
                                     val isFirstCol = colIndex == 0
@@ -453,16 +471,19 @@ internal fun MoreLikeThisOverlay(
                                             item = rec,
                                             cardKey = recCardKey,
                                             staggerIndex = rowIndex * columns + colIndex,
-                                            artFocusRequester = if (isFirstCard) firstRecFocusRequester else null,
+                                            artFocusRequester = if (isTargetCard) targetRecFocusRequester else null,
                                             isFirstRow = isFirstRow,
                                             isLastRow = isLastRow,
                                             isFirstCol = isFirstCol,
                                             isLastCol = isLastCol,
                                             onClick = {
+                                                lastFocusedRecKey = stableKey
                                                 activeSharedCardKey?.value = recCardKey
                                                 onOpenDetail(rec)
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .onFocusChanged { if (it.hasFocus) lastFocusedRecKey = stableKey }
                                         )
                                     }
                                 }

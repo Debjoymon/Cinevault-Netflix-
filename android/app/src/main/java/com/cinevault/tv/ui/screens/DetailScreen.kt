@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -201,16 +202,21 @@ fun DetailScreen(
     var loadError by remember(uniqueMediaKey) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    var selectedSeason by remember(uniqueMediaKey) { mutableIntStateOf(1) }
+    var selectedSeason by rememberSaveable(uniqueMediaKey) { mutableIntStateOf(1) }
+    var hasInitializedSeason by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
     var episodes by remember(uniqueMediaKey) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var loadingEpisodes by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var showEpisodesMoreOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var episodesMoreInitialPane by remember(uniqueMediaKey) {
-        mutableStateOf(if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS)
+    var showEpisodesMoreOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
+    var episodesMoreInitialPaneName by rememberSaveable(uniqueMediaKey) {
+        mutableStateOf((if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS).name)
     }
-    var showMoreLikeThisOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var showCastCrewStudiosOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var showReviewsOverlay by remember(uniqueMediaKey) { mutableStateOf(false) }
+    val episodesMoreInitialPane = remember(episodesMoreInitialPaneName) {
+        EpisodesMorePane.entries.firstOrNull { it.name == episodesMoreInitialPaneName }
+            ?: if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS
+    }
+    var showMoreLikeThisOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
+    var showCastCrewStudiosOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
+    var showReviewsOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
 
     var reviews by remember(uniqueMediaKey) {
         mutableStateOf(tmdb.cachedReviews(item.id, item.resolvedMediaType).orEmpty())
@@ -283,12 +289,16 @@ fun DetailScreen(
                 crew = bundle.crew
                 trailer = bundle.trailer
                 allVideos = bundle.videos
-                val firstSeason = activeProgress?.season
-                    ?: bundle.detail.seasons?.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
-                    ?: 1
-                selectedSeason = firstSeason
+                val targetSeason = if (hasInitializedSeason) {
+                    selectedSeason
+                } else {
+                    hasInitializedSeason = true
+                    (activeProgress?.season
+                        ?: bundle.detail.seasons?.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
+                        ?: 1).also { selectedSeason = it }
+                }
                 loadingEpisodes = true
-                episodes = runCatching { tmdb.fetchSeasonEpisodes(item.id, firstSeason) }.getOrDefault(emptyList())
+                episodes = runCatching { tmdb.fetchSeasonEpisodes(item.id, targetSeason) }.getOrDefault(emptyList())
                 loadingEpisodes = false
             }
         } catch (e: CancellationException) {
@@ -896,14 +906,32 @@ fun DetailScreen(
         activeReview != null
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var lastFocusedHeroSlot by rememberSaveable(uniqueMediaKey) { mutableStateOf("play") }
 
-    // Place initial focus on Play whenever this Details page opens or returns to foreground.
+    // Restore focus to the last focused hero action (defaulting to Play) whenever this Details page opens or returns.
     LaunchedEffect(uniqueMediaKey, isRouteActive, hasActiveOverlay) {
         if (!isRouteActive || hasActiveOverlay) return@LaunchedEffect
+        val targetRequester = when (lastFocusedHeroSlot) {
+            "add" -> addFocusRequester
+            "like" -> likeFocusRequester
+            "watched" -> watchedFocusRequester
+            "mute" -> if (hasMuteButton) muteFocusRequester else playFocusRequester
+            "cast" -> castCrewStudiosFocusRequester
+            "episodes" -> if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else playFocusRequester
+            "moreLike" -> moreLikeFocusRequester
+            "reviews" -> reviewsFocusRequester
+            else -> playFocusRequester
+        }
         for (attempt in 0 until 15) {
             withFrameNanos { }
             if (hasHeroFocus) break
-            runCatching { playFocusRequester.requestFocus() }
+            val ok = runCatching {
+                targetRequester.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!ok && targetRequester != playFocusRequester) {
+                runCatching { playFocusRequester.requestFocus() }
+            }
             delay(40L)
         }
     }
@@ -1130,11 +1158,13 @@ fun DetailScreen(
             moreLikeFocusRequester = moreLikeFocusRequester,
             reviewsFocusRequester = reviewsFocusRequester,
             onHeroFocusChanged = { focused -> hasHeroFocus = focused },
+            onHeroSlotFocused = { slot -> lastFocusedHeroSlot = slot },
             onToggleWatchlist = { store.toggleWatchlist(item) },
             onToggleFavorite = { store.toggleFavorite(item) },
             onToggleWatched = { store.toggleWatched(item) },
             onToggleMute = { layoutStore.setTrailerMuted(!isMuted) },
             onPlayClick = {
+                lastFocusedHeroSlot = "play"
                 launchWatch(
                     season = heroPlayPlan.season,
                     episode = heroPlayPlan.episode,
@@ -1143,16 +1173,20 @@ fun DetailScreen(
                 )
             },
             onCastCrewStudiosClick = {
+                lastFocusedHeroSlot = "cast"
                 showCastCrewStudiosOverlay = true
             },
             onEpisodesOrTrailersClick = {
-                episodesMoreInitialPane = if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS
+                lastFocusedHeroSlot = "episodes"
+                episodesMoreInitialPaneName = (if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS).name
                 showEpisodesMoreOverlay = true
             },
             onMoreLikeThisClick = {
+                lastFocusedHeroSlot = "moreLike"
                 showMoreLikeThisOverlay = true
             },
             onReviewsClick = {
+                lastFocusedHeroSlot = "reviews"
                 showReviewsOverlay = true
             },
             onRetryLoad = if (loadError != null && movieDetail == null && showDetail == null) {
@@ -1213,7 +1247,6 @@ fun DetailScreen(
                 isLoadingMore = isLoadingMoreRecs,
                 onLoadMore = ::loadMoreRecs,
                 onOpenDetail = { rec ->
-                    showMoreLikeThisOverlay = false
                     onOpenDetail(rec)
                 }
             )
@@ -1235,6 +1268,7 @@ fun DetailScreen(
                 backdropUrl = resolvedArt,
                 logoUrl = resolvedLogo,
                 reviews = reviews,
+                isReaderOpen = activeReview != null,
                 canLoadMore = reviewsHasMore,
                 isLoadingMore = isLoadingMoreReviews,
                 onLoadMore = ::loadMoreReviews,
@@ -1294,7 +1328,6 @@ fun DetailScreen(
                     }
                 },
                 onPlayEpisode = { ep, epProgress ->
-                    showEpisodesMoreOverlay = false
                     launchWatch(
                         season = ep.seasonNumber,
                         episode = ep.episodeNumber,
@@ -1310,6 +1343,7 @@ fun DetailScreen(
                     showEpisodesMoreOverlay = false
                     manualTrailerVideo = video
                     layoutStore.setTrailerMuted(false)
+                    lastFocusedHeroSlot = "play"
                     scope.launch {
                         withFrameNanos { }
                         runCatching { playFocusRequester.requestFocus() }

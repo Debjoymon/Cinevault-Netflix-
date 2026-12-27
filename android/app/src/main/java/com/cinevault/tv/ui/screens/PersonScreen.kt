@@ -33,14 +33,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -94,6 +97,7 @@ private val PersonBackdropVerticalScrim = Brush.verticalGradient(
     )
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PersonScreen(
     personId: Int,
@@ -119,13 +123,16 @@ fun PersonScreen(
     var errorMessage by remember(personId) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
-    var selectedTab by remember(personId) { mutableStateOf(PersonCreditTab.MOVIES) }
-    var hasInitializedTab by remember(personId) { mutableStateOf(false) }
+    var selectedTabName by rememberSaveable(personId) { mutableStateOf(PersonCreditTab.MOVIES.name) }
+    val selectedTab = PersonCreditTab.entries.firstOrNull { it.name == selectedTabName } ?: PersonCreditTab.MOVIES
+    var hasInitializedTab by rememberSaveable(personId) { mutableStateOf(false) }
+    var lastScrolledTabName by rememberSaveable(personId) { mutableStateOf("") }
+    var lastFocusedCreditKey by rememberSaveable(personId) { mutableStateOf<String?>(null) }
     var hasRequestedInitialFocus by remember(personId) { mutableStateOf(false) }
-    var isFirstGridItemComposed by remember(personId, selectedTab) { mutableStateOf(false) }
+    var isTargetGridItemComposed by remember(personId, selectedTab) { mutableStateOf(false) }
 
     val gridState = rememberLazyGridState()
-    val firstGridFocusRequester = remember(personId) { FocusRequester() }
+    val targetGridFocusRequester = remember(personId) { FocusRequester() }
     val tabFocusRequesters = remember(personId) {
         PersonCreditTab.entries.associateWith { FocusRequester() }
     }
@@ -140,14 +147,14 @@ fun PersonScreen(
             showCredits = bundle.shows
             directingCredits = bundle.directing
             if (!hasInitializedTab) {
-                selectedTab = when {
+                selectedTabName = when {
                     bundle.person.knownForDepartment.equals("Directing", ignoreCase = true) &&
                         bundle.directing.isNotEmpty() -> PersonCreditTab.DIRECTING
                     bundle.movies.isNotEmpty() -> PersonCreditTab.MOVIES
                     bundle.shows.isNotEmpty() -> PersonCreditTab.SHOWS
                     bundle.directing.isNotEmpty() -> PersonCreditTab.DIRECTING
                     else -> PersonCreditTab.MOVIES
-                }
+                }.name
                 hasInitializedTab = true
             }
         } catch (e: Exception) {
@@ -172,22 +179,37 @@ fun PersonScreen(
         }
     }
 
+    val targetCreditIndex = remember(activeItems, selectedTab, lastFocusedCreditKey) {
+        val key = lastFocusedCreditKey
+        if (key != null) {
+            activeItems.indexOfFirst { "${selectedTab.name}_${it.mediaType ?: "m"}_${it.id}" == key }
+                .takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+    }
+
     val activeTabRequester = tabFocusRequesters.getValue(
         if (selectedTab in availableTabs) selectedTab else (availableTabs.firstOrNull() ?: PersonCreditTab.MOVIES)
     )
 
     LaunchedEffect(selectedTab) {
-        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+        val tabChanged = lastScrolledTabName.isNotEmpty() && lastScrolledTabName != selectedTab.name
+        lastScrolledTabName = selectedTab.name
+        if (tabChanged && (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)) {
             gridState.scrollToItem(0)
         }
     }
 
     LaunchedEffect(isLoading, activeItems.isNotEmpty()) {
         if (isLoading || hasRequestedInitialFocus || activeItems.isEmpty()) return@LaunchedEffect
+        if (targetCreditIndex > 0) {
+            gridState.scrollToItem(targetCreditIndex)
+        }
         for (attempt in 0 until 8) {
             withFrameNanos { }
             val ok = runCatching {
-                firstGridFocusRequester.requestFocus()
+                targetGridFocusRequester.requestFocus()
                 true
             }.getOrDefault(false)
             if (ok) {
@@ -476,6 +498,7 @@ fun PersonScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 26.dp)
+                                    .focusRestorer()
                             ) {
                                 availableTabs.forEachIndexed { index, tab ->
                                     val count = when (tab) {
@@ -490,15 +513,15 @@ fun PersonScreen(
                                         isSelected = isSelected,
                                         onFocused = {
                                             if (selectedTab != tab) {
-                                                selectedTab = tab
+                                                selectedTabName = tab.name
                                             }
                                         },
                                         onClick = {
                                             if (selectedTab != tab) {
-                                                selectedTab = tab
+                                                selectedTabName = tab.name
                                             }
-                                            if (isFirstGridItemComposed) {
-                                                runCatching { firstGridFocusRequester.requestFocus() }
+                                            if (isTargetGridItemComposed) {
+                                                runCatching { targetGridFocusRequester.requestFocus() }
                                             }
                                         },
                                         modifier = Modifier
@@ -508,7 +531,7 @@ fun PersonScreen(
                                                 if (index == availableTabs.lastIndex) down = FocusRequester.Cancel
                                                 left = FocusRequester.Cancel
                                                 right = when {
-                                                    isFirstGridItemComposed -> firstGridFocusRequester
+                                                    isTargetGridItemComposed -> targetGridFocusRequester
                                                     activeItems.isNotEmpty() -> FocusRequester.Default
                                                     else -> FocusRequester.Cancel
                                                 }
@@ -530,21 +553,23 @@ fun PersonScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .focusRestorer()
                         ) {
                             itemsIndexed(
                                 items = activeItems,
                                 key = { _, credit -> "${selectedTab.name}_${credit.mediaType ?: "m"}_${credit.id}" },
                                 contentType = { _, _ -> "person_credit_card" }
                             ) { index, credit ->
+                                val creditKey = "${selectedTab.name}_${credit.mediaType ?: "m"}_${credit.id}"
                                 val typeKey = if (credit.resolvedMediaType == MediaType.TV) "tv" else "movie"
                                 val isFirstCol = index % columns == 0
                                 val isLastCol = index % columns == columns - 1 || index == activeItems.lastIndex
                                 val isFirstRow = index < columns
 
-                                if (index == 0) {
-                                    DisposableEffect(Unit) {
-                                        isFirstGridItemComposed = true
-                                        onDispose { isFirstGridItemComposed = false }
+                                if (index == targetCreditIndex) {
+                                    DisposableEffect(targetCreditIndex) {
+                                        isTargetGridItemComposed = true
+                                        onDispose { isTargetGridItemComposed = false }
                                     }
                                 }
 
@@ -552,15 +577,22 @@ fun PersonScreen(
                                     item = credit,
                                     cardKey = "person_${personId}_${selectedTab.name}_${typeKey}_${credit.id}",
                                     cardWidth = cardWidth,
-                                    focusRequester = if (index == 0) firstGridFocusRequester else null,
-                                    surfaceModifier = Modifier.focusProperties {
-                                        if (isFirstCol) left = activeTabRequester
-                                        if (isLastCol) right = FocusRequester.Cancel
-                                        if (isFirstRow) up = FocusRequester.Cancel
-                                    },
+                                    focusRequester = if (index == targetCreditIndex) targetGridFocusRequester else null,
+                                    surfaceModifier = Modifier
+                                        .onFocusChanged {
+                                            if (it.hasFocus) lastFocusedCreditKey = creditKey
+                                        }
+                                        .focusProperties {
+                                            if (isFirstCol) left = activeTabRequester
+                                            if (isLastCol) right = FocusRequester.Cancel
+                                            if (isFirstRow) up = FocusRequester.Cancel
+                                        },
                                     libraryEntry = entries["$typeKey:${credit.id}"],
                                     progressItem = progressById[credit.id],
-                                    onClick = { onOpenDetail(credit) }
+                                    onClick = {
+                                        lastFocusedCreditKey = creditKey
+                                        onOpenDetail(credit)
+                                    }
                                 )
                             }
                         }

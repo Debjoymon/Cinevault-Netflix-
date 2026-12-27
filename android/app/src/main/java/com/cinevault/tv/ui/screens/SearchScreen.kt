@@ -46,13 +46,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -129,6 +133,7 @@ private val SEARCH_CARD_CORNER = 6.dp
 private const val SEARCH_POSTER_W = 342
 private const val SEARCH_POSTER_H = 513
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SearchScreen(
     onOpenDetail: (MediaItem) -> Unit,
@@ -143,10 +148,12 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
 
-    var query by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("all") }
-    var selectedGenre by remember { mutableStateOf<String?>(null) }
-    var selectedGenreLabel by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf("all") }
+    var selectedGenre by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedGenreLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastLoadedCriteria by rememberSaveable { mutableStateOf("") }
+    var lastFocusedResultKey by rememberSaveable { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendations by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var recommendationsPage by remember { mutableIntStateOf(1) }
@@ -158,13 +165,25 @@ fun SearchScreen(
     var searchError by remember { mutableStateOf<String?>(null) }
 
     val initialKeyRequester = remember { FocusRequester() }
+    val targetResultFocus = remember { FocusRequester() }
+    var hasRestoredResultFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        runCatching { initialKeyRequester.requestFocus() }
+        if (lastFocusedResultKey == null) {
+            withFrameNanos { }
+            runCatching { initialKeyRequester.requestFocus() }
+        }
     }
 
     LaunchedEffect(query, category, selectedGenre) {
         val trimmed = query.trim()
+        val criteriaKey = "$trimmed|$category|${selectedGenre.orEmpty()}"
+        val criteriaChanged = lastLoadedCriteria.isNotEmpty() && lastLoadedCriteria != criteriaKey
+        lastLoadedCriteria = criteriaKey
+        if (criteriaChanged) {
+            lastFocusedResultKey = null
+        }
+
         val isDefault = trimmed.isEmpty() && category == "all" && selectedGenre == null
         isLoadingMore = false
         if (isDefault) {
@@ -193,7 +212,7 @@ fun SearchScreen(
                 }
                 isSearching = false
             }
-            if (gridState.firstVisibleItemIndex > 0) {
+            if (criteriaChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
             return@LaunchedEffect
@@ -215,7 +234,7 @@ fun SearchScreen(
             results = paged.items
             currentPage = paged.page
             canLoadMore = paged.hasMore
-            if (gridState.firstVisibleItemIndex > 0) {
+            if (criteriaChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
         } catch (e: CancellationException) {
@@ -226,6 +245,18 @@ fun SearchScreen(
             searchError = e.localizedMessage ?: "Search failed."
         }
         isSearching = false
+    }
+
+    LaunchedEffect(isSearching, results.size) {
+        if (hasRestoredResultFocus || isSearching || results.isEmpty()) return@LaunchedEffect
+        val targetKey = lastFocusedResultKey ?: return@LaunchedEffect
+        val targetIdx = results.indexOfFirst { "${it.mediaType ?: "m"}-${it.id}" == targetKey }
+        if (targetIdx >= 0) {
+            hasRestoredResultFocus = true
+            gridState.scrollToItem(targetIdx)
+            withFrameNanos { }
+            runCatching { targetResultFocus.requestFocus() }
+        }
     }
 
     fun loadNextPage() {
@@ -356,6 +387,7 @@ fun SearchScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(KEY_DIVIDER)
+                    .focusRestorer()
             ) {
                 // Top row: EXACTLY 2 wide equal keys (Space bar icon + Backspace icon)
                 Row(
@@ -411,7 +443,9 @@ fun SearchScreen(
             // Plain left-aligned genre/category shortcuts (zero icons, zero borders, zero pill clutter)
             Column(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRestorer()
             ) {
                 if (query.isNotEmpty()) {
                     PlainSearchLinkRow(
@@ -585,16 +619,26 @@ fun SearchScreen(
                             contentPadding = PaddingValues(top = 2.dp, bottom = viewport.verticalPadding),
                             horizontalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
                             verticalArrangement = Arrangement.spacedBy((viewport.gridSpacing * 0.65f).coerceIn(8.dp, 14.dp)),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusRestorer()
                         ) {
                             items(
                                 items = results,
                                 key = { "${it.mediaType ?: "m"}-${it.id}" },
                                 contentType = { "search_poster_${it.mediaType ?: "item"}" }
                             ) { item ->
+                                val itemKey = "${item.mediaType ?: "m"}-${item.id}"
                                 SearchPosterTile(
                                     item = item,
+                                    modifier = if (itemKey == lastFocusedResultKey) {
+                                        Modifier.focusRequester(targetResultFocus)
+                                    } else {
+                                        Modifier
+                                    },
+                                    onFocused = { lastFocusedResultKey = itemKey },
                                     onClick = {
+                                        lastFocusedResultKey = itemKey
                                         if (item.resolvedMediaType == MediaType.PERSON) {
                                             onOpenPerson(item.id)
                                         } else {
@@ -769,7 +813,9 @@ private fun PlainSearchLinkRow(
 @Composable
 private fun SearchPosterTile(
     item: MediaItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val trailerPlayerHolder = LocalTrailerPreviewPlayerHolder.current
@@ -795,7 +841,7 @@ private fun SearchPosterTile(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
             .clip(shape)
@@ -807,7 +853,10 @@ private fun SearchPosterTile(
                     Modifier
                 }
             )
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged {
+                isFocused = it.hasFocus
+                if (it.hasFocus) onFocused()
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

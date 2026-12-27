@@ -23,10 +23,21 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
@@ -152,6 +163,80 @@ fun Modifier.tvFocusHighlight(
 }
 
 /**
+ * Prevents single-line text fields on Android TV from trapping D-pad focus and ensures
+ * Back closes the on-screen keyboard first before dismissing a dialog or navigating away.
+ */
+@Composable
+fun Modifier.tvTextFieldFocusEscape(
+    allowVerticalEscape: Boolean = true,
+    onHorizontalEscape: ((FocusDirection) -> Boolean)? = null
+): Modifier {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+
+    return this.onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val imeVisible = ViewCompat.getRootWindowInsets(view)
+            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        when (event.key) {
+            Key.Back, Key.Escape -> {
+                if (imeVisible) {
+                    keyboardController?.hide()
+                    true
+                } else {
+                    false
+                }
+            }
+            Key.DirectionDown -> {
+                if (allowVerticalEscape) {
+                    if (imeVisible) keyboardController?.hide()
+                    focusManager.moveFocus(FocusDirection.Down)
+                    true
+                } else {
+                    false
+                }
+            }
+            Key.DirectionUp -> {
+                if (allowVerticalEscape) {
+                    if (imeVisible) keyboardController?.hide()
+                    focusManager.moveFocus(FocusDirection.Up)
+                    true
+                } else {
+                    false
+                }
+            }
+            Key.DirectionLeft -> onHorizontalEscape?.invoke(FocusDirection.Left) ?: false
+            Key.DirectionRight -> onHorizontalEscape?.invoke(FocusDirection.Right) ?: false
+            else -> false
+        }
+    }
+}
+
+/**
+ * Adds a crisp white TV D-pad focus outline and subtle contrast wash to Material3 dialog buttons
+ * without altering their resting visual design.
+ */
+@Composable
+fun Modifier.tvDialogButtonFocusHighlight(
+    shape: Shape = RoundedCornerShape(50)
+): Modifier {
+    var isFocused by remember { mutableStateOf(false) }
+    return this
+        .onFocusChanged { isFocused = it.hasFocus }
+        .then(
+            if (isFocused) {
+                Modifier
+                    .clip(shape)
+                    .background(Color.White.copy(alpha = 0.16f), shape)
+                    .border(2.dp, Color.White, shape)
+            } else {
+                Modifier
+            }
+        )
+}
+
+/**
  * Universal interactive surface supporting mouse clicks, touch taps, long-press,
  * and Android TV D-pad focus + Enter/DPAD_CENTER events.
  */
@@ -168,6 +253,7 @@ fun CineInteractiveSurface(
     borderWidth: Dp = 1.dp,
     borderColor: Color = CineBorder,
     focusedBorderWidth: Dp = 2.5.dp,
+    focusedBorderColor: Color? = null,
     glowColor: Color = Color.Transparent,
     focusedScale: Float = 1.05f,
     focusedElevation: Dp = 0.dp,
@@ -184,7 +270,15 @@ fun CineInteractiveSurface(
     val effectiveFocused = isFocused && enabled
     val activeBgColor = if (effectiveFocused) focusedContainerColor else containerColor
     val activeBorderWidth = if (effectiveFocused) focusedBorderWidth else borderWidth
-    val activeBorderColor = if (effectiveFocused) Color.White else borderColor
+    val activeBorderColor = if (effectiveFocused) {
+        focusedBorderColor ?: if (activeBgColor.alpha > 0.7f && activeBgColor.luminance() > 0.78f) {
+            CineAccentRed
+        } else {
+            Color.White
+        }
+    } else {
+        borderColor
+    }
 
     Box(
         modifier = modifier

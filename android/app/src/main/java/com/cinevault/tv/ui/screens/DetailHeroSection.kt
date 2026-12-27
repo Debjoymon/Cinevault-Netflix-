@@ -53,12 +53,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -133,7 +135,7 @@ internal enum class SourcePreviewState {
     NONE
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun DetailHeroSection(
     heroHeight: Dp,
@@ -187,6 +189,7 @@ internal fun DetailHeroSection(
     moreLikeFocusRequester: FocusRequester,
     reviewsFocusRequester: FocusRequester,
     onHeroFocusChanged: (Boolean) -> Unit,
+    onHeroSlotFocused: (String) -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleWatched: () -> Unit,
@@ -623,7 +626,9 @@ internal fun DetailHeroSection(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(top = if (isShortHero) 2.dp else 4.dp)
+                modifier = Modifier
+                    .padding(top = if (isShortHero) 2.dp else 4.dp)
+                    .focusRestorer()
             ) {
                 DetailHeroCircleButton(
                     icon = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
@@ -634,6 +639,7 @@ internal fun DetailHeroSection(
                     onClick = onToggleWatchlist,
                     modifier = Modifier
                         .focusRequester(addFocusRequester)
+                        .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("add") }
                         .focusProperties {
                             up = FocusRequester.Cancel
                             left = FocusRequester.Cancel
@@ -651,6 +657,7 @@ internal fun DetailHeroSection(
                     onClick = onToggleFavorite,
                     modifier = Modifier
                         .focusRequester(likeFocusRequester)
+                        .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("like") }
                         .focusProperties {
                             up = FocusRequester.Cancel
                             left = addFocusRequester
@@ -668,6 +675,7 @@ internal fun DetailHeroSection(
                     onClick = onToggleWatched,
                     modifier = Modifier
                         .focusRequester(watchedFocusRequester)
+                        .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("watched") }
                         .focusProperties {
                             up = FocusRequester.Cancel
                             left = likeFocusRequester
@@ -687,6 +695,7 @@ internal fun DetailHeroSection(
                         onClick = onToggleMute,
                         modifier = Modifier
                             .focusRequester(muteFocusRequester)
+                            .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("mute") }
                             .focusProperties {
                                 up = FocusRequester.Cancel
                                 left = watchedFocusRequester
@@ -745,6 +754,7 @@ internal fun DetailHeroSection(
                     modifier = Modifier
                         .width(heroActionWidth)
                         .focusRequester(playFocusRequester)
+                        .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("play") }
                         .focusProperties {
                             up = addFocusRequester
                             left = FocusRequester.Cancel
@@ -761,6 +771,7 @@ internal fun DetailHeroSection(
                     modifier = Modifier
                         .width(heroActionWidth)
                         .focusRequester(castCrewStudiosFocusRequester)
+                        .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("cast") }
                         .focusProperties {
                             up = playFocusRequester
                             left = FocusRequester.Cancel
@@ -778,6 +789,7 @@ internal fun DetailHeroSection(
                         modifier = Modifier
                             .width(heroActionWidth)
                             .focusRequester(episodesMoreFocusRequester)
+                            .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("episodes") }
                             .focusProperties {
                                 up = castCrewStudiosFocusRequester
                                 left = FocusRequester.Cancel
@@ -795,6 +807,7 @@ internal fun DetailHeroSection(
                     modifier = Modifier
                         .width(heroActionWidth)
                         .focusRequester(moreLikeFocusRequester)
+                        .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("moreLike") }
                         .focusProperties {
                             up = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else castCrewStudiosFocusRequester
                             left = FocusRequester.Cancel
@@ -811,6 +824,7 @@ internal fun DetailHeroSection(
                     modifier = Modifier
                         .width(heroActionWidth)
                         .focusRequester(reviewsFocusRequester)
+                        .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("reviews") }
                         .focusProperties {
                             up = moreLikeFocusRequester
                             left = FocusRequester.Cancel

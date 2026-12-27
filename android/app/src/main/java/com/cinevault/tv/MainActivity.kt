@@ -80,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -118,6 +119,7 @@ import com.cinevault.tv.ui.screens.SettingsScreen
 import com.cinevault.tv.ui.screens.StreamingPlatformScreen
 import com.cinevault.tv.ui.screens.StudioScreen
 import com.cinevault.tv.ui.screens.WatchScreen
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -891,6 +893,7 @@ private fun CineTopNavBarTV(
                 }
             }
             .onFocusChanged { onFocusChanged(it.hasFocus) }
+            .focusRestorer()
             .focusGroup()
     ) {
         Box(
@@ -916,8 +919,9 @@ private fun CineTopNavBarTV(
                     containerColor = if (settingsSelected) Color.White else Color.Transparent,
                     focusedContainerColor = if (settingsSelected) Color.White else Color.Transparent,
                     borderWidth = if (avatarFocused) 2.dp else 0.dp,
-                    borderColor = if (avatarFocused) Color.White else Color.Transparent,
+                    borderColor = if (avatarFocused) (if (settingsSelected) CineAccentRed else Color.White) else Color.Transparent,
                     focusedBorderWidth = 2.dp,
+                    focusedBorderColor = if (settingsSelected) CineAccentRed else Color.White,
                     glowColor = Color.Transparent,
                     focusedScale = 1.06f,
                     focusedElevation = 0.dp,

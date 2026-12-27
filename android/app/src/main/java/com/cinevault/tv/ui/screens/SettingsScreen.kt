@@ -29,11 +29,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -59,8 +63,10 @@ import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SettingsScreen(
     isRouteActive: Boolean = true,
@@ -180,8 +186,13 @@ fun SettingsScreen(
         }
     }
 
-    var selectedCategory by remember { mutableStateOf(SettingsCategory.APPEARANCE) }
+    var selectedCategoryName by rememberSaveable { mutableStateOf(SettingsCategory.APPEARANCE.name) }
+    val selectedCategory = remember(selectedCategoryName) {
+        SettingsCategory.entries.firstOrNull { it.name == selectedCategoryName } ?: SettingsCategory.APPEARANCE
+    }
     val detailListState = rememberLazyListState()
+    var lastScrolledCategoryName by rememberSaveable { mutableStateOf(selectedCategoryName) }
+    val licencesRowFocus = remember { FocusRequester() }
 
     val activeCategory: SettingsCategory = selectedCategory
     val categorySubtitle: (SettingsCategory) -> String = { cat ->
@@ -219,7 +230,10 @@ fun SettingsScreen(
     var isDetailFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeCategory) {
-        detailListState.scrollToItem(0)
+        if (lastScrolledCategoryName != activeCategory.name) {
+            lastScrolledCategoryName = activeCategory.name
+            detailListState.scrollToItem(0)
+        }
     }
 
     BackHandler(enabled = isRouteActive && isDetailFocused && !showLicencesDialog) {
@@ -244,6 +258,7 @@ fun SettingsScreen(
                     .width(sidebarWidth)
                     .fillMaxHeight()
                     .background(Color(0xFF0A0A0A))
+                    .focusRestorer()
                     .focusGroup()
                     .padding(start = sidePad, end = 16.dp, top = 20.dp, bottom = vPad)
             ) {
@@ -263,7 +278,7 @@ fun SettingsScreen(
                             if (selectedCategory == category) {
                                 focusManager.moveFocus(FocusDirection.Right)
                             } else {
-                                selectedCategory = category
+                                selectedCategoryName = category.name
                             }
                         },
                         modifier = Modifier.focusRequester(categoryRequesters.getValue(category))
@@ -290,6 +305,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .focusRestorer()
                     .focusGroup()
                     .onFocusChanged { isDetailFocused = it.hasFocus }
             ) {
@@ -396,6 +412,7 @@ fun SettingsScreen(
 
         if (activeCategory == SettingsCategory.ABOUT) {
             settingsAboutSection(
+                licencesFocusRequester = licencesRowFocus,
                 onShowLicences = { showLicencesDialog = true }
             )
         }
@@ -403,7 +420,15 @@ fun SettingsScreen(
         }
 
         if (showLicencesDialog) {
-            OpenSourceLicencesDialog(onDismiss = { showLicencesDialog = false })
+            OpenSourceLicencesDialog(
+                onDismiss = {
+                    showLicencesDialog = false
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { licencesRowFocus.requestFocus() }
+                    }
+                }
+            )
         }
     }
 }

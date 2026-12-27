@@ -4,8 +4,12 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 
 internal fun LazyListScope.settingsAboutSection(
+    licencesFocusRequester: FocusRequester,
     onShowLicences: () -> Unit
 ) {
     item(key = "about_engine_header") {
@@ -77,7 +81,8 @@ internal fun LazyListScope.settingsAboutSection(
             description = "View licence notices and FFmpeg LGPLv2.1 build details",
             value = "${OPEN_SOURCE_LICENCES.size} notices",
             icon = Icons.Default.Info,
-            onClick = onShowLicences
+            onClick = onShowLicences,
+            modifier = Modifier.focusRequester(licencesFocusRequester)
         )
     }
 }

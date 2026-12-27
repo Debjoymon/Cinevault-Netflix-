@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
@@ -34,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -75,6 +77,7 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.launch
 
 internal fun LazyListScope.settingsPlaybackSection(
     audioStore: AudioSettingsStore,
@@ -101,12 +104,15 @@ internal fun LazyListScope.settingsPlaybackSection(
 
         item(key = "playback_hdr_to_sdr") {
             var showHdrDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "HDR / Dolby Vision to SDR",
                 description = hdrToSdrMode.description,
                 value = hdrToSdrMode.shortLabel,
                 icon = Icons.Default.Brightness6,
-                onClick = { showHdrDialog = true }
+                onClick = { showHdrDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showHdrDialog) {
                 SettingsChoiceDialog(
@@ -121,7 +127,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = hdrToSdrMode,
                     onSelect = { mode -> videoStore.setHdrToSdrMode(mode) },
-                    onDismiss = { showHdrDialog = false }
+                    onDismiss = {
+                        showHdrDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
@@ -132,12 +144,15 @@ internal fun LazyListScope.settingsPlaybackSection(
 
         item(key = "playback_audio_decoder") {
             var showDecoderDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "Audio decoder",
                 description = audioDecoderMode.description,
                 value = audioDecoderMode.shortLabel,
                 icon = Icons.Default.Audiotrack,
-                onClick = { showDecoderDialog = true }
+                onClick = { showDecoderDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showDecoderDialog) {
                 SettingsChoiceDialog(
@@ -152,7 +167,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = audioDecoderMode,
                     onSelect = { mode -> audioStore.setDecoderMode(mode) },
-                    onDismiss = { showDecoderDialog = false }
+                    onDismiss = {
+                        showDecoderDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
@@ -211,11 +232,14 @@ internal fun LazyListScope.settingsPlaybackSection(
         if (libassEnabled) {
             item(key = "playback_libass_render_mode") {
                 var showRenderDialog by remember { mutableStateOf(false) }
+                val rowFocus = remember { FocusRequester() }
+                val scope = rememberCoroutineScope()
                 SettingsRow(
                     title = "Render mode",
                     description = libassRenderMode.description,
                     value = libassRenderMode.shortLabel,
-                    onClick = { showRenderDialog = true }
+                    onClick = { showRenderDialog = true },
+                    modifier = Modifier.focusRequester(rowFocus)
                 )
                 if (showRenderDialog) {
                     SettingsChoiceDialog(
@@ -230,7 +254,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                         },
                         selectedValue = libassRenderMode,
                         onSelect = { mode -> subtitleStore.setRenderMode(mode) },
-                        onDismiss = { showRenderDialog = false }
+                        onDismiss = {
+                            showRenderDialog = false
+                            scope.launch {
+                                withFrameNanos { }
+                                runCatching { rowFocus.requestFocus() }
+                            }
+                        }
                     )
                 }
             }
@@ -259,6 +289,8 @@ internal fun LazyListScope.settingsPlaybackSection(
 
         item(key = "playback_sub_preferred_languages") {
             var showLangDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             val subLangSummary = when {
                 preferredSubLanguages.isNotEmpty() -> {
                     val chain = preferredSubLanguages.joinToString(" → ") { SubtitleLanguageHelper.displayName(it) }
@@ -278,7 +310,8 @@ internal fun LazyListScope.settingsPlaybackSection(
                 title = "Preferred subtitle language",
                 description = subLangSummary,
                 value = subLangValue,
-                onClick = { showLangDialog = true }
+                onClick = { showLangDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showLangDialog) {
                 SubtitlePreferredLanguagesDialog(
@@ -287,7 +320,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                     onSetMode = { rememberLast -> subtitleStore.setPreferredLanguagesMode(rememberLast) },
                     onToggleLanguage = { code -> subtitleStore.togglePreferredLanguage(code) },
                     onClear = { subtitleStore.clearPreferredLanguages() },
-                    onDismiss = { showLangDialog = false }
+                    onDismiss = {
+                        showLangDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
@@ -321,6 +360,8 @@ internal fun LazyListScope.settingsPlaybackSection(
 
         item(key = "playback_sub_text_size") {
             var showSizeDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             val sizePresets = remember(subtitleStyleConfig.fontSizePercent) {
                 val base = listOf(
                     60 to "60% Tiny",
@@ -347,7 +388,8 @@ internal fun LazyListScope.settingsPlaybackSection(
                 title = "Text size",
                 description = "Scale factor applied to subtitle captions",
                 value = "${subtitleStyleConfig.fontSizePercent}%",
-                onClick = { showSizeDialog = true }
+                onClick = { showSizeDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showSizeDialog) {
                 SettingsChoiceDialog(
@@ -355,13 +397,21 @@ internal fun LazyListScope.settingsPlaybackSection(
                     options = sizePresets,
                     selectedValue = subtitleStyleConfig.fontSizePercent,
                     onSelect = { pct -> subtitleStore.setFontSizePercent(pct) },
-                    onDismiss = { showSizeDialog = false }
+                    onDismiss = {
+                        showSizeDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
 
         item(key = "playback_sub_vertical_pos") {
             var showPosDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             val posPresets = remember(subtitleStyleConfig.verticalPositionPercent) {
                 val base = listOf(
                     2 to "2% Very Low",
@@ -384,7 +434,8 @@ internal fun LazyListScope.settingsPlaybackSection(
                 title = "Vertical position",
                 description = "Distance from the bottom of the video frame",
                 value = "${subtitleStyleConfig.verticalPositionPercent}% from bottom",
-                onClick = { showPosDialog = true }
+                onClick = { showPosDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showPosDialog) {
                 SettingsChoiceDialog(
@@ -392,17 +443,26 @@ internal fun LazyListScope.settingsPlaybackSection(
                     options = posPresets,
                     selectedValue = subtitleStyleConfig.verticalPositionPercent,
                     onSelect = { pos -> subtitleStore.setVerticalPositionPercent(pos) },
-                    onDismiss = { showPosDialog = false }
+                    onDismiss = {
+                        showPosDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
 
         item(key = "playback_sub_text_color") {
             var showTextColorDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "Text color",
                 value = subtitleStyleConfig.textPreset.label,
-                onClick = { showTextColorDialog = true }
+                onClick = { showTextColorDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showTextColorDialog) {
                 SettingsChoiceDialog(
@@ -412,17 +472,26 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = subtitleStyleConfig.textColorId,
                     onSelect = { id -> subtitleStore.setTextColor(id) },
-                    onDismiss = { showTextColorDialog = false }
+                    onDismiss = {
+                        showTextColorDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
 
         item(key = "playback_sub_text_opacity") {
             var showTextOpacityDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "Text opacity",
                 value = "${subtitleStyleConfig.textOpacityPercent}%",
-                onClick = { showTextOpacityDialog = true }
+                onClick = { showTextOpacityDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showTextOpacityDialog) {
                 SettingsChoiceDialog(
@@ -432,13 +501,21 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = subtitleStyleConfig.textOpacityPercent,
                     onSelect = { op -> subtitleStore.setTextOpacityPercent(op) },
-                    onDismiss = { showTextOpacityDialog = false }
+                    onDismiss = {
+                        showTextOpacityDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
 
         item(key = "playback_sub_bg_color") {
             var showBgColorDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "Background color",
                 value = if (subtitleStyleConfig.backgroundOpacityPercent == 0) {
@@ -446,7 +523,8 @@ internal fun LazyListScope.settingsPlaybackSection(
                 } else {
                     subtitleStyleConfig.backgroundPreset.label
                 },
-                onClick = { showBgColorDialog = true }
+                onClick = { showBgColorDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showBgColorDialog) {
                 SettingsChoiceDialog(
@@ -456,13 +534,21 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = subtitleStyleConfig.backgroundColorId,
                     onSelect = { id -> subtitleStore.setBackgroundColor(id) },
-                    onDismiss = { showBgColorDialog = false }
+                    onDismiss = {
+                        showBgColorDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
 
         item(key = "playback_sub_bg_opacity") {
             var showBgOpacityDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "Background opacity",
                 value = if (subtitleStyleConfig.backgroundOpacityPercent == 0) {
@@ -470,7 +556,8 @@ internal fun LazyListScope.settingsPlaybackSection(
                 } else {
                     "${subtitleStyleConfig.backgroundOpacityPercent}%"
                 },
-                onClick = { showBgOpacityDialog = true }
+                onClick = { showBgOpacityDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showBgOpacityDialog) {
                 SettingsChoiceDialog(
@@ -480,17 +567,26 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = subtitleStyleConfig.backgroundOpacityPercent,
                     onSelect = { op -> subtitleStore.setBackgroundOpacityPercent(op) },
-                    onDismiss = { showBgOpacityDialog = false }
+                    onDismiss = {
+                        showBgOpacityDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
 
         item(key = "playback_sub_edge_style") {
             var showEdgeStyleDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "Edge style",
                 value = subtitleStyleConfig.edgeStyle.label,
-                onClick = { showEdgeStyleDialog = true }
+                onClick = { showEdgeStyleDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showEdgeStyleDialog) {
                 SettingsChoiceDialog(
@@ -500,7 +596,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = subtitleStyleConfig.edgeStyle,
                     onSelect = { edge -> subtitleStore.setEdgeStyle(edge) },
-                    onDismiss = { showEdgeStyleDialog = false }
+                    onDismiss = {
+                        showEdgeStyleDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
@@ -508,10 +610,13 @@ internal fun LazyListScope.settingsPlaybackSection(
         if (subtitleStyleConfig.edgeStyle != SubtitleEdgeStyle.NONE) {
             item(key = "playback_sub_edge_color") {
                 var showEdgeColorDialog by remember { mutableStateOf(false) }
+                val rowFocus = remember { FocusRequester() }
+                val scope = rememberCoroutineScope()
                 SettingsRow(
                     title = "Edge outline color",
                     value = subtitleStyleConfig.edgePreset.label,
-                    onClick = { showEdgeColorDialog = true }
+                    onClick = { showEdgeColorDialog = true },
+                    modifier = Modifier.focusRequester(rowFocus)
                 )
                 if (showEdgeColorDialog) {
                     SettingsChoiceDialog(
@@ -521,7 +626,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                         },
                         selectedValue = subtitleStyleConfig.edgeColorId,
                         onSelect = { id -> subtitleStore.setEdgeColor(id) },
-                        onDismiss = { showEdgeColorDialog = false }
+                        onDismiss = {
+                            showEdgeColorDialog = false
+                            scope.launch {
+                                withFrameNanos { }
+                                runCatching { rowFocus.requestFocus() }
+                            }
+                        }
                     )
                 }
             }
@@ -529,10 +640,13 @@ internal fun LazyListScope.settingsPlaybackSection(
 
         item(key = "playback_sub_font") {
             var showFontDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
             SettingsRow(
                 title = "Font style",
                 value = subtitleStyleConfig.fontOption.label,
-                onClick = { showFontDialog = true }
+                onClick = { showFontDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
             )
             if (showFontDialog) {
                 SettingsChoiceDialog(
@@ -542,7 +656,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     selectedValue = subtitleStyleConfig.fontOption,
                     onSelect = { opt -> subtitleStore.setFontOption(opt) },
-                    onDismiss = { showFontDialog = false }
+                    onDismiss = {
+                        showFontDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
                 )
             }
         }
@@ -651,9 +771,33 @@ private fun SubtitlePreferredLanguagesDialog(
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val rememberLastRequester = remember { FocusRequester() }
     val initialRequester = remember { FocusRequester() }
+    val initialFocusKey = remember {
+        val firstPref = preferredSubLanguages.firstOrNull()
+        when {
+            firstPref != null && SUBTITLE_LANGUAGE_OPTIONS.any { it.code.equals(firstPref, ignoreCase = true) } ->
+                "lang_${SUBTITLE_LANGUAGE_OPTIONS.first { it.code.equals(firstPref, ignoreCase = true) }.code}"
+            subtitlesOffByDefault -> "mode_off"
+            else -> "mode_remember"
+        }
+    }
+    val initialScrollIndex = remember(initialFocusKey) {
+        when {
+            initialFocusKey == "mode_remember" -> 0
+            initialFocusKey == "mode_off" -> 1
+            else -> {
+                val code = initialFocusKey.removePrefix("lang_")
+                val idx = SUBTITLE_LANGUAGE_OPTIONS.indexOfFirst { it.code == code }
+                if (idx >= 0) idx + 2 else 0
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
+        listState.scrollToItem(initialScrollIndex)
         withFrameNanos { }
         runCatching { initialRequester.requestFocus() }
     }
@@ -703,13 +847,21 @@ private fun SubtitlePreferredLanguagesDialog(
                                 shape = RoundedCornerShape(6.dp)
                             )
                             .onFocusChanged { clearFocused = it.hasFocus }
-                            .clickable { onClear() }
+                            .clickable {
+                                onClear()
+                                scope.launch {
+                                    listState.scrollToItem(0)
+                                    withFrameNanos { }
+                                    runCatching { rememberLastRequester.requestFocus() }
+                                }
+                            }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
 
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -721,7 +873,9 @@ private fun SubtitlePreferredLanguagesDialog(
                         description = "Keeps whichever subtitle track you chose last in the player",
                         isSelected = preferredSubLanguages.isEmpty() && !subtitlesOffByDefault,
                         onClick = { onSetMode(true) },
-                        modifier = Modifier.focusRequester(initialRequester)
+                        modifier = Modifier
+                            .focusRequester(rememberLastRequester)
+                            .then(if (initialFocusKey == "mode_remember") Modifier.focusRequester(initialRequester) else Modifier)
                     )
                 }
                 item(key = "sub_mode_off") {
@@ -729,7 +883,8 @@ private fun SubtitlePreferredLanguagesDialog(
                         label = "Off (Manual)",
                         description = "Subtitles stay off until you enable them in the player",
                         isSelected = preferredSubLanguages.isEmpty() && subtitlesOffByDefault,
-                        onClick = { onSetMode(false) }
+                        onClick = { onSetMode(false) },
+                        modifier = if (initialFocusKey == "mode_off") Modifier.focusRequester(initialRequester) else Modifier
                     )
                 }
                 items(
@@ -742,7 +897,8 @@ private fun SubtitlePreferredLanguagesDialog(
                         label = if (isSelected) "${rankIdx + 1}. ${langOpt.label}" else langOpt.label,
                         description = null,
                         isSelected = isSelected,
-                        onClick = { onToggleLanguage(langOpt.code) }
+                        onClick = { onToggleLanguage(langOpt.code) },
+                        modifier = if (initialFocusKey == "lang_${langOpt.code}") Modifier.focusRequester(initialRequester) else Modifier
                     )
                 }
             }

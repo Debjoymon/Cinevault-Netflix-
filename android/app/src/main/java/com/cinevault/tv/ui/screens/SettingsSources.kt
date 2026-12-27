@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -28,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -55,6 +57,7 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.launch
 
 internal fun LazyListScope.settingsSourcesSection(
     sourceFilterStore: SourceFilterStore,
@@ -103,11 +106,14 @@ internal fun LazyListScope.settingsSourcesSection(
 
     item(key = "sources_sort_order") {
         var showSortDialog by remember { mutableStateOf(false) }
+        val rowFocus = remember { FocusRequester() }
+        val scope = rememberCoroutineScope()
         SettingsRow(
             title = "Sort order",
             description = sourceFilterConfig.sortPriority.description,
             value = sourceFilterConfig.sortPriority.label,
-            onClick = { showSortDialog = true }
+            onClick = { showSortDialog = true },
+            modifier = Modifier.focusRequester(rowFocus)
         )
         if (showSortDialog) {
             SettingsChoiceDialog(
@@ -122,13 +128,21 @@ internal fun LazyListScope.settingsSourcesSection(
                 },
                 selectedValue = sourceFilterConfig.sortPriority,
                 onSelect = { priority -> sourceFilterStore.setSortPriority(priority) },
-                onDismiss = { showSortDialog = false }
+                onDismiss = {
+                    showSortDialog = false
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { rowFocus.requestFocus() }
+                    }
+                }
             )
         }
     }
 
     item(key = "sources_excluded_tags") {
         var showExcludeDialog by remember { mutableStateOf(false) }
+        val rowFocus = remember { FocusRequester() }
+        val scope = rememberCoroutineScope()
         val excludedCount = sourceFilterConfig.excludedTags.size
         SettingsRow(
             title = "Exclude formats & quality",
@@ -138,20 +152,29 @@ internal fun LazyListScope.settingsSourcesSection(
                 "Hiding ${sourceFilterConfig.excludedTags.joinToString(", ") { it.label }}"
             },
             value = if (excludedCount == 0) "None" else "$excludedCount hidden",
-            onClick = { showExcludeDialog = true }
+            onClick = { showExcludeDialog = true },
+            modifier = Modifier.focusRequester(rowFocus)
         )
         if (showExcludeDialog) {
             SourceExcludedTagsDialog(
                 excludedTags = sourceFilterConfig.excludedTags,
                 onToggleTag = { tag -> sourceFilterStore.toggleExcludedTag(tag) },
                 onClear = { sourceFilterStore.clearExcludedTags() },
-                onDismiss = { showExcludeDialog = false }
+                onDismiss = {
+                    showExcludeDialog = false
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { rowFocus.requestFocus() }
+                    }
+                }
             )
         }
     }
 
     item(key = "sources_preferred_languages") {
         var showLanguageDialog by remember { mutableStateOf(false) }
+        val rowFocus = remember { FocusRequester() }
+        val scope = rememberCoroutineScope()
         val langValue = if (sourceFilterConfig.preferredLanguages.isEmpty()) {
             "Any"
         } else {
@@ -161,14 +184,21 @@ internal fun LazyListScope.settingsSourcesSection(
             title = "Preferred audio language",
             description = "Tap languages in priority order (1st = highest priority)",
             value = langValue,
-            onClick = { showLanguageDialog = true }
+            onClick = { showLanguageDialog = true },
+            modifier = Modifier.focusRequester(rowFocus)
         )
         if (showLanguageDialog) {
             SourcePreferredLanguagesDialog(
                 preferredLanguages = sourceFilterConfig.preferredLanguages,
                 onToggleLanguage = { lang -> sourceFilterStore.togglePreferredLanguage(lang) },
                 onClear = { sourceFilterStore.clearPreferredLanguages() },
-                onDismiss = { showLanguageDialog = false }
+                onDismiss = {
+                    showLanguageDialog = false
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { rowFocus.requestFocus() }
+                    }
+                }
             )
         }
     }
@@ -241,6 +271,8 @@ private fun SourceExcludedTagsDialog(
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val initialRequester = remember { FocusRequester() }
     val tagGroups = remember {
         listOf("HDR", "Resolution", "Codec").map { group ->
@@ -298,13 +330,21 @@ private fun SourceExcludedTagsDialog(
                                 shape = RoundedCornerShape(6.dp)
                             )
                             .onFocusChanged { clearFocused = it.hasFocus }
-                            .clickable { onClear() }
+                            .clickable {
+                                onClear()
+                                scope.launch {
+                                    listState.scrollToItem(0)
+                                    withFrameNanos { }
+                                    runCatching { initialRequester.requestFocus() }
+                                }
+                            }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
 
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -354,9 +394,19 @@ private fun SourcePreferredLanguagesDialog(
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val anyRequester = remember { FocusRequester() }
     val initialRequester = remember { FocusRequester() }
+    val initialFocusLang = remember {
+        preferredLanguages.firstOrNull { it in SOURCE_LANGUAGE_OPTIONS }
+    }
+    val initialScrollIndex = remember(initialFocusLang) {
+        if (initialFocusLang == null) 0 else SOURCE_LANGUAGE_OPTIONS.indexOf(initialFocusLang) + 1
+    }
 
     LaunchedEffect(Unit) {
+        listState.scrollToItem(initialScrollIndex.coerceAtLeast(0))
         withFrameNanos { }
         runCatching { initialRequester.requestFocus() }
     }
@@ -406,13 +456,21 @@ private fun SourcePreferredLanguagesDialog(
                                 shape = RoundedCornerShape(6.dp)
                             )
                             .onFocusChanged { clearFocused = it.hasFocus }
-                            .clickable { onClear() }
+                            .clickable {
+                                onClear()
+                                scope.launch {
+                                    listState.scrollToItem(0)
+                                    withFrameNanos { }
+                                    runCatching { anyRequester.requestFocus() }
+                                }
+                            }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
 
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -423,7 +481,9 @@ private fun SourcePreferredLanguagesDialog(
                         label = "Any",
                         isSelected = preferredLanguages.isEmpty(),
                         onClick = onClear,
-                        modifier = Modifier.focusRequester(initialRequester)
+                        modifier = Modifier
+                            .focusRequester(anyRequester)
+                            .then(if (initialFocusLang == null) Modifier.focusRequester(initialRequester) else Modifier)
                     )
                 }
                 items(
@@ -435,7 +495,8 @@ private fun SourcePreferredLanguagesDialog(
                     SourceDialogChoiceRow(
                         label = if (isSelected) "${rankIdx + 1}. $lang" else lang,
                         isSelected = isSelected,
-                        onClick = { onToggleLanguage(lang) }
+                        onClick = { onToggleLanguage(lang) },
+                        modifier = if (initialFocusLang == lang) Modifier.focusRequester(initialRequester) else Modifier
                     )
                 }
             }

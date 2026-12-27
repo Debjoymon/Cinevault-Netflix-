@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -502,9 +503,13 @@ internal fun <T> SettingsChoiceDialog(
     val selectedIndex = remember(options, selectedValue) {
         options.indexOfFirst { it.value == selectedValue }.coerceAtLeast(0)
     }
+    val listState = rememberLazyListState()
     val initialRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
+        if (options.isNotEmpty()) {
+            listState.scrollToItem(selectedIndex.coerceIn(0, options.lastIndex))
+        }
         withFrameNanos { }
         runCatching { initialRequester.requestFocus() }
     }
@@ -535,6 +540,7 @@ internal fun <T> SettingsChoiceDialog(
                 )
             }
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()

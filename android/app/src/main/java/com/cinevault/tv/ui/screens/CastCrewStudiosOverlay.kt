@@ -34,14 +34,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -120,6 +123,7 @@ private data class StudioEntry(
     val company: ProductionCompany
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun CastCrewStudiosOverlay(
     title: String,
@@ -205,12 +209,18 @@ internal fun CastCrewStudiosOverlay(
             else -> CreditsOverlayTab.CAST
         }
     }
-    var activeTab by remember { mutableStateOf(initialTab) }
+    var activeTabName by rememberSaveable(title) { mutableStateOf(initialTab.name) }
+    val activeTab = remember(activeTabName, initialTab) {
+        CreditsOverlayTab.entries.firstOrNull { it.name == activeTabName } ?: initialTab
+    }
+    var lastFocusedCastId by rememberSaveable(title) { mutableStateOf<Int?>(null) }
+    var lastFocusedCrewId by rememberSaveable(title) { mutableStateOf<Int?>(null) }
+    var lastFocusedStudioId by rememberSaveable(title) { mutableStateOf<Int?>(null) }
 
     val castTabFocus = remember { FocusRequester() }
     val crewTabFocus = remember { FocusRequester() }
     val studiosTabFocus = remember { FocusRequester() }
-    val firstContentFocus = remember { FocusRequester() }
+    val targetContentFocus = remember { FocusRequester() }
 
     val activeTabFocusRequester = when (activeTab) {
         CreditsOverlayTab.CAST -> castTabFocus
@@ -232,7 +242,21 @@ internal fun CastCrewStudiosOverlay(
 
     LaunchedEffect(Unit) {
         if (hasAppliedInitialFocus) return@LaunchedEffect
-        val target = if (hasContentForActiveTab) firstContentFocus else activeTabFocusRequester
+        when (activeTab) {
+            CreditsOverlayTab.CAST -> {
+                val idx = lastFocusedCastId?.let { id -> castEntries.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
+                if (castEntries.isNotEmpty()) castListState.scrollToItem(idx / 3)
+            }
+            CreditsOverlayTab.DIRECTOR_CREW -> {
+                val idx = lastFocusedCrewId?.let { id -> crewEntries.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
+                if (crewEntries.isNotEmpty()) crewListState.scrollToItem(idx / 3)
+            }
+            CreditsOverlayTab.STUDIOS -> {
+                val idx = lastFocusedStudioId?.let { id -> studioEntries.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
+                if (studioEntries.isNotEmpty()) studioListState.scrollToItem(idx / 2)
+            }
+        }
+        val target = if (hasContentForActiveTab) targetContentFocus else activeTabFocusRequester
         for (attempt in 0 until 8) {
             withFrameNanos { }
             val ok = runCatching {
@@ -426,48 +450,50 @@ internal fun CastCrewStudiosOverlay(
 
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 28.dp)
+                    modifier = Modifier
+                        .padding(top = 28.dp)
+                        .focusRestorer()
                 ) {
                     CreditsRailTabItem(
                         label = "Cast",
                         count = castEntries.size,
                         isSelected = activeTab == CreditsOverlayTab.CAST,
-                        onSelect = { activeTab = CreditsOverlayTab.CAST },
+                        onSelect = { activeTabName = CreditsOverlayTab.CAST.name },
                         modifier = Modifier
                             .focusRequester(castTabFocus)
                             .focusProperties {
                                 up = FocusRequester.Cancel
                                 left = FocusRequester.Cancel
                                 down = crewTabFocus
-                                right = if (castEntries.isNotEmpty()) firstContentFocus else FocusRequester.Cancel
+                                right = if (castEntries.isNotEmpty()) targetContentFocus else FocusRequester.Cancel
                             }
                     )
                     CreditsRailTabItem(
                         label = if (isTV) "Creators & Crew" else "Director & Crew",
                         count = crewEntries.size,
                         isSelected = activeTab == CreditsOverlayTab.DIRECTOR_CREW,
-                        onSelect = { activeTab = CreditsOverlayTab.DIRECTOR_CREW },
+                        onSelect = { activeTabName = CreditsOverlayTab.DIRECTOR_CREW.name },
                         modifier = Modifier
                             .focusRequester(crewTabFocus)
                             .focusProperties {
                                 up = castTabFocus
                                 left = FocusRequester.Cancel
                                 down = studiosTabFocus
-                                right = if (crewEntries.isNotEmpty()) firstContentFocus else FocusRequester.Cancel
+                                right = if (crewEntries.isNotEmpty()) targetContentFocus else FocusRequester.Cancel
                             }
                     )
                     CreditsRailTabItem(
                         label = "Studios",
                         count = studioEntries.size,
                         isSelected = activeTab == CreditsOverlayTab.STUDIOS,
-                        onSelect = { activeTab = CreditsOverlayTab.STUDIOS },
+                        onSelect = { activeTabName = CreditsOverlayTab.STUDIOS.name },
                         modifier = Modifier
                             .focusRequester(studiosTabFocus)
                             .focusProperties {
                                 up = crewTabFocus
                                 left = FocusRequester.Cancel
                                 down = FocusRequester.Cancel
-                                right = if (studioEntries.isNotEmpty()) firstContentFocus else FocusRequester.Cancel
+                                right = if (studioEntries.isNotEmpty()) targetContentFocus else FocusRequester.Cancel
                             }
                     )
                 }
@@ -488,9 +514,14 @@ internal fun CastCrewStudiosOverlay(
                         emptyMessage = "No cast information available.",
                         listState = castListState,
                         vPad = vPad,
-                        firstFocusRequester = firstContentFocus,
+                        targetFocusRequester = targetContentFocus,
+                        targetPersonId = lastFocusedCastId,
+                        onPersonFocused = { lastFocusedCastId = it },
                         leftRailRequester = castTabFocus,
-                        onSelectPerson = onSelectPerson,
+                        onSelectPerson = { id ->
+                            lastFocusedCastId = id
+                            onSelectPerson(id)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -502,9 +533,14 @@ internal fun CastCrewStudiosOverlay(
                         emptyMessage = if (isTV) "No creators or crew listed." else "No director or crew listed.",
                         listState = crewListState,
                         vPad = vPad,
-                        firstFocusRequester = firstContentFocus,
+                        targetFocusRequester = targetContentFocus,
+                        targetPersonId = lastFocusedCrewId,
+                        onPersonFocused = { lastFocusedCrewId = it },
                         leftRailRequester = crewTabFocus,
-                        onSelectPerson = onSelectPerson,
+                        onSelectPerson = { id ->
+                            lastFocusedCrewId = id
+                            onSelectPerson(id)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -515,9 +551,14 @@ internal fun CastCrewStudiosOverlay(
                         studios = studioEntries,
                         listState = studioListState,
                         vPad = vPad,
-                        firstFocusRequester = firstContentFocus,
+                        targetFocusRequester = targetContentFocus,
+                        targetStudioId = lastFocusedStudioId,
+                        onStudioFocused = { lastFocusedStudioId = it },
                         leftRailRequester = studiosTabFocus,
-                        onSelectStudio = onSelectStudio,
+                        onSelectStudio = { company, isNet ->
+                            lastFocusedStudioId = company.id
+                            onSelectStudio(company, isNet)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -592,13 +633,16 @@ private fun CreditsRailTabItem(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CreditsPeopleGridPane(
     people: List<DetailPersonEntry>,
     emptyMessage: String,
     listState: androidx.compose.foundation.lazy.LazyListState,
     vPad: androidx.compose.ui.unit.Dp,
-    firstFocusRequester: FocusRequester,
+    targetFocusRequester: FocusRequester,
+    targetPersonId: Int?,
+    onPersonFocused: (Int) -> Unit,
     leftRailRequester: FocusRequester,
     onSelectPerson: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -619,12 +663,15 @@ private fun CreditsPeopleGridPane(
 
     val columns = 3
     val rows = remember(people) { people.chunked(columns) }
+    val effectiveTargetId = remember(people, targetPersonId) {
+        targetPersonId?.takeIf { id -> people.any { it.id == id } } ?: people.first().id
+    }
 
     LazyColumn(
         state = listState,
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(top = vPad + 8.dp, bottom = vPad + 28.dp),
-        modifier = modifier
+        modifier = modifier.focusRestorer()
     ) {
         itemsIndexed(
             items = rows,
@@ -637,13 +684,14 @@ private fun CreditsPeopleGridPane(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 row.forEachIndexed { colIndex, person ->
-                    val isFirst = rowIndex == 0 && colIndex == 0
+                    val isTarget = person.id == effectiveTargetId
                     CreditsPersonCard(
                         person = person,
                         onClick = { onSelectPerson(person.id) },
                         modifier = Modifier
                             .weight(1f)
-                            .then(if (isFirst) Modifier.focusRequester(firstFocusRequester) else Modifier)
+                            .then(if (isTarget) Modifier.focusRequester(targetFocusRequester) else Modifier)
+                            .onFocusChanged { if (it.hasFocus) onPersonFocused(person.id) }
                             .focusProperties {
                                 if (rowIndex == 0) up = FocusRequester.Cancel
                                 if (rowIndex == rows.lastIndex) down = FocusRequester.Cancel
@@ -770,12 +818,15 @@ private fun CreditsPersonInitials(initials: String) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CreditsStudiosGridPane(
     studios: List<StudioEntry>,
     listState: androidx.compose.foundation.lazy.LazyListState,
     vPad: androidx.compose.ui.unit.Dp,
-    firstFocusRequester: FocusRequester,
+    targetFocusRequester: FocusRequester,
+    targetStudioId: Int?,
+    onStudioFocused: (Int) -> Unit,
     leftRailRequester: FocusRequester,
     onSelectStudio: (ProductionCompany, Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -796,12 +847,15 @@ private fun CreditsStudiosGridPane(
 
     val columns = 2
     val rows = remember(studios) { studios.chunked(columns) }
+    val effectiveTargetId = remember(studios, targetStudioId) {
+        targetStudioId?.takeIf { id -> studios.any { it.id == id } } ?: studios.first().id
+    }
 
     LazyColumn(
         state = listState,
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(top = vPad + 8.dp, bottom = vPad + 28.dp),
-        modifier = modifier
+        modifier = modifier.focusRestorer()
     ) {
         itemsIndexed(
             items = rows,
@@ -814,13 +868,14 @@ private fun CreditsStudiosGridPane(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 row.forEachIndexed { colIndex, studio ->
-                    val isFirst = rowIndex == 0 && colIndex == 0
+                    val isTarget = studio.id == effectiveTargetId
                     CreditsStudioCard(
                         studio = studio,
                         onClick = { onSelectStudio(studio.company, studio.isNetwork) },
                         modifier = Modifier
                             .weight(1f)
-                            .then(if (isFirst) Modifier.focusRequester(firstFocusRequester) else Modifier)
+                            .then(if (isTarget) Modifier.focusRequester(targetFocusRequester) else Modifier)
+                            .onFocusChanged { if (it.hasFocus) onStudioFocused(studio.id) }
                             .focusProperties {
                                 if (rowIndex == 0) up = FocusRequester.Cancel
                                 if (rowIndex == rows.lastIndex) down = FocusRequester.Cancel

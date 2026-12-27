@@ -51,13 +51,18 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -152,6 +157,7 @@ private val browseSorts = listOf(
     "newest" to "Newest"
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun BrowseScreen(
     onOpenDetail: (MediaItem) -> Unit,
@@ -168,10 +174,12 @@ fun BrowseScreen(
     val continueWatching by store.continueWatching.collectAsState()
     val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
 
-    var selectedType by remember { mutableStateOf("all") }
-    var selectedSort by remember { mutableStateOf("popular") }
-    var selectedLang by remember { mutableStateOf<String?>(null) }
-    var selectedHubId by remember { mutableStateOf<String?>(null) }
+    var selectedType by rememberSaveable { mutableStateOf("all") }
+    var selectedSort by rememberSaveable { mutableStateOf("popular") }
+    var selectedLang by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedHubId by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastLoadedFilterKey by rememberSaveable { mutableStateOf("") }
+    var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(1) }
     var canLoadMore by remember { mutableStateOf(false) }
@@ -182,6 +190,8 @@ fun BrowseScreen(
 
     val gridState = rememberLazyGridState()
     val firstFilterFocus = remember { FocusRequester() }
+    val targetCardFocus = remember { FocusRequester() }
+    var hasRestoredCardFocus by remember { mutableStateOf(false) }
     val selectedHub = remember(selectedHubId) { moodGenreHubs.firstOrNull { it.id == selectedHubId } }
     val selectedLangLabel = remember(selectedLang) {
         languageOptions.firstOrNull { it.code == selectedLang }?.label
@@ -195,6 +205,13 @@ fun BrowseScreen(
     }
 
     LaunchedEffect(selectedType, selectedSort, selectedLang, selectedHubId, retryToken) {
+        val filterKey = "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}"
+        val filterChanged = lastLoadedFilterKey.isNotEmpty() && lastLoadedFilterKey != filterKey
+        lastLoadedFilterKey = filterKey
+        if (filterChanged) {
+            lastFocusedCardKey = null
+        }
+
         isLoading = true
         isLoadingMore = false
         errorMessage = null
@@ -211,7 +228,7 @@ fun BrowseScreen(
             results = fetched.items
             currentPage = fetched.page
             canLoadMore = fetched.hasMore
-            if (gridState.firstVisibleItemIndex > 0) {
+            if (filterChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
         } catch (e: CancellationException) {
@@ -222,6 +239,21 @@ fun BrowseScreen(
             errorMessage = e.localizedMessage ?: "Unable to load titles."
         }
         isLoading = false
+    }
+
+    LaunchedEffect(isLoading, results.size) {
+        if (hasRestoredCardFocus || isLoading || results.isEmpty()) return@LaunchedEffect
+        val targetKey = lastFocusedCardKey ?: return@LaunchedEffect
+        val targetIdx = results.indexOfFirst { item ->
+            val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+            "${typeKey}_${item.id}" == targetKey
+        }
+        if (targetIdx >= 0) {
+            hasRestoredCardFocus = true
+            gridState.scrollToItem(targetIdx + 1)
+            withFrameNanos { }
+            runCatching { targetCardFocus.requestFocus() }
+        }
     }
 
     fun loadNextPage() {
@@ -282,6 +314,11 @@ fun BrowseScreen(
         selectedSort = "popular"
         selectedLang = null
         selectedHubId = null
+        lastFocusedCardKey = null
+        scope.launch {
+            withFrameNanos { }
+            runCatching { firstFilterFocus.requestFocus() }
+        }
     }
 
     val viewport = LocalTVViewport.current
@@ -320,6 +357,7 @@ fun BrowseScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(CineObsidian)
+                .focusRestorer()
         ) {
         item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -371,13 +409,15 @@ fun BrowseScreen(
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-                            onMoveToTopNav()
-                        } else {
-                            false
+                    modifier = Modifier
+                        .focusRestorer()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                onMoveToTopNav()
+                            } else {
+                                false
+                            }
                         }
-                    }
                 ) {
                     items(browseTypes, key = { "type_${it.first}" }, contentType = { "type_chip" }) { (id, label) ->
                         CineChip(
@@ -425,7 +465,8 @@ fun BrowseScreen(
                     }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.focusRestorer()
                     ) {
                         items(
                             items = languageOptions,
@@ -451,7 +492,8 @@ fun BrowseScreen(
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.focusRestorer()
                     ) {
                         items(
                             items = moodGenreHubs,
@@ -557,12 +599,20 @@ fun BrowseScreen(
                     contentType = { "browse_poster_${it.mediaType ?: "m"}" }
                 ) { item ->
                     val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                    val cardFocusKey = "${typeKey}_${item.id}"
                     MoviePosterCardTV(
                         item = item,
                         cardKey = "browse_${typeKey}_${item.id}",
+                        focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
+                        surfaceModifier = Modifier.onFocusChanged {
+                            if (it.hasFocus) lastFocusedCardKey = cardFocusKey
+                        },
                         libraryEntry = entries["$typeKey:${item.id}"],
                         progressItem = progressById[item.id],
-                        onClick = { onOpenDetail(item) }
+                        onClick = {
+                            lastFocusedCardKey = cardFocusKey
+                            onOpenDetail(item)
+                        }
                     )
                 }
 

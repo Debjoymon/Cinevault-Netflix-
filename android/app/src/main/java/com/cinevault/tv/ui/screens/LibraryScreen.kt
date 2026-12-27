@@ -21,7 +21,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -34,14 +36,23 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +80,7 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.components.tvDialogButtonFocusHighlight
 import com.cinevault.tv.ui.player.ExoPlayerScreen
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
@@ -78,8 +90,9 @@ import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.viewmodel.LibraryViewModel
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun LibraryScreen(
     onOpenDetail: (MediaItem) -> Unit,
@@ -89,6 +102,7 @@ fun LibraryScreen(
     val app = CineVaultApplication.instance
     val store = app.libraryStore
     val downloadManager = app.downloadManager
+    val scope = rememberCoroutineScope()
 
     val uiState by libraryViewModel.uiState.collectAsState()
     val downloads by downloadManager.downloads.collectAsState()
@@ -98,6 +112,43 @@ fun LibraryScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var offlinePlayItem by remember { mutableStateOf<OfflineDownloadItem?>(null) }
     var offlineError by remember { mutableStateOf<String?>(null) }
+    var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasRestoredCardFocus by remember { mutableStateOf(false) }
+
+    val downloadsListState = rememberLazyListState()
+    val recentGridState = rememberLazyGridState()
+    val filteredGridState = rememberLazyGridState()
+    val targetCardFocus = remember { FocusRequester() }
+    val clearButtonFocus = remember { FocusRequester() }
+    val tabFocusRequesters = remember {
+        LibraryTabKind.entries.associateWith { FocusRequester() }
+    }
+
+    LaunchedEffect(selectedTab, uiState.recentCards.size, uiState.filteredCards.size, offlinePlayItem) {
+        if (offlinePlayItem != null || hasRestoredCardFocus) return@LaunchedEffect
+        val targetKey = lastFocusedCardKey ?: return@LaunchedEffect
+        when (selectedTab) {
+            LibraryTabKind.RECENT -> {
+                val idx = uiState.recentCards.indexOfFirst { "recent_${it.id}" == targetKey }
+                if (idx >= 0) {
+                    hasRestoredCardFocus = true
+                    recentGridState.scrollToItem(idx)
+                    withFrameNanos { }
+                    runCatching { targetCardFocus.requestFocus() }
+                }
+            }
+            LibraryTabKind.DOWNLOADS -> Unit
+            else -> {
+                val idx = uiState.filteredCards.indexOfFirst { "${selectedTab.name}_${it.id}" == targetKey }
+                if (idx >= 0) {
+                    hasRestoredCardFocus = true
+                    filteredGridState.scrollToItem(idx)
+                    withFrameNanos { }
+                    runCatching { targetCardFocus.requestFocus() }
+                }
+            }
+        }
+    }
 
     if (offlinePlayItem != null) {
         val dl = offlinePlayItem!!
@@ -161,12 +212,16 @@ fun LibraryScreen(
         )
 
         // Library Tab Switcher
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.focusRestorer()
+        ) {
             items(LibraryTabKind.entries, key = { it.name }, contentType = { "tab_chip" }) { tab ->
                 CineChip(
                     text = tab.label,
                     isSelected = selectedTab == tab,
-                    onClick = { libraryViewModel.selectTab(tab) }
+                    onClick = { libraryViewModel.selectTab(tab) },
+                    modifier = Modifier.focusRequester(tabFocusRequesters.getValue(tab))
                 )
             }
         }
@@ -185,7 +240,11 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("${downloads.size} cached media item(s)", color = CineTextSecondary, fontSize = 14.sp)
-                        CineTVButton(text = "Clear Downloads", onClick = { showClearDialog = true })
+                        CineTVButton(
+                            text = "Clear Downloads",
+                            onClick = { showClearDialog = true },
+                            modifier = Modifier.focusRequester(clearButtonFocus)
+                        )
                     }
 
                     offlineError?.let {
@@ -193,9 +252,12 @@ fun LibraryScreen(
                     }
 
                     LazyColumn(
+                        state = downloadsListState,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusRestorer()
                     ) {
                         items(downloads, key = { it.id }, contentType = { "download_card" }) { dl ->
                             Row(
@@ -314,23 +376,38 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.End,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        CineTVButton(text = "Clear History", onClick = { showClearDialog = true })
+                        CineTVButton(
+                            text = "Clear History",
+                            onClick = { showClearDialog = true },
+                            modifier = Modifier.focusRequester(clearButtonFocus)
+                        )
                     }
 
                     LazyVerticalGrid(
+                        state = recentGridState,
                         columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
                         contentPadding = PaddingValues(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
                         verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusRestorer()
                     ) {
                         items(uiState.recentCards, key = { it.id }, contentType = { "recent_card" }) { card ->
+                            val cardFocusKey = "recent_${card.id}"
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_recent_${card.id}",
+                                focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
+                                surfaceModifier = Modifier.onFocusChanged {
+                                    if (it.hasFocus) lastFocusedCardKey = cardFocusKey
+                                },
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
-                                onClick = { onOpenDetail(card.mediaItem) }
+                                onClick = {
+                                    lastFocusedCardKey = cardFocusKey
+                                    onOpenDetail(card.mediaItem)
+                                }
                             )
                         }
                     }
@@ -345,7 +422,9 @@ fun LibraryScreen(
                 ) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRestorer()
                     ) {
                         items(LibrarySortMode.entries, key = { it.name }, contentType = { "sort_chip" }) { mode ->
                             CineChip(
@@ -356,7 +435,11 @@ fun LibraryScreen(
                         }
                     }
                     if (uiState.filteredCards.isNotEmpty()) {
-                        CineTVButton(text = "Clear ${selectedTab.label}", onClick = { showClearDialog = true })
+                        CineTVButton(
+                            text = "Clear ${selectedTab.label}",
+                            onClick = { showClearDialog = true },
+                            modifier = Modifier.focusRequester(clearButtonFocus)
+                        )
                     }
                 }
 
@@ -367,20 +450,31 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyVerticalGrid(
+                        state = filteredGridState,
                         columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
                         contentPadding = PaddingValues(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
                         verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusRestorer()
                     ) {
                         items(uiState.filteredCards, key = { it.id }, contentType = { "library_card" }) { card ->
+                            val cardFocusKey = "${selectedTab.name}_${card.id}"
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_${selectedTab.name}_${card.id}",
+                                focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
+                                surfaceModifier = Modifier.onFocusChanged {
+                                    if (it.hasFocus) lastFocusedCardKey = cardFocusKey
+                                },
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
                                 personalRating = card.personalRating,
-                                onClick = { onOpenDetail(card.mediaItem) }
+                                onClick = {
+                                    lastFocusedCardKey = cardFocusKey
+                                    onOpenDetail(card.mediaItem)
+                                }
                             )
                         }
                     }
@@ -390,27 +484,52 @@ fun LibraryScreen(
     }
 
     if (showClearDialog) {
+        val cancelDialogFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { cancelDialogFocus.requestFocus() }
+        }
+        val dismissAndRestore = {
+            showClearDialog = false
+            scope.launch {
+                withFrameNanos { }
+                runCatching { clearButtonFocus.requestFocus() }
+            }
+        }
         AlertDialog(
-            onDismissRequest = { showClearDialog = false },
+            onDismissRequest = { dismissAndRestore() },
             containerColor = CineCard,
             titleContentColor = CineTextPrimary,
             textContentColor = CineTextSecondary,
             title = { Text("Clear ${selectedTab.label}?") },
             text = { Text("This removes all items from your ${selectedTab.label} tab on this device.") },
             confirmButton = {
-                TextButton(onClick = {
-                    if (selectedTab == LibraryTabKind.DOWNLOADS) {
-                        downloadManager.clearAll()
-                    } else {
-                        store.clearTab(selectedTab)
-                    }
-                    showClearDialog = false
-                }) {
+                TextButton(
+                    onClick = {
+                        if (selectedTab == LibraryTabKind.DOWNLOADS) {
+                            downloadManager.clearAll()
+                        } else {
+                            store.clearTab(selectedTab)
+                        }
+                        lastFocusedCardKey = null
+                        showClearDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { tabFocusRequesters.getValue(selectedTab).requestFocus() }
+                        }
+                    },
+                    modifier = Modifier.tvDialogButtonFocusHighlight()
+                ) {
                     Text("Clear", color = CineAccentRed)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
+                TextButton(
+                    onClick = { dismissAndRestore() },
+                    modifier = Modifier
+                        .focusRequester(cancelDialogFocus)
+                        .tvDialogButtonFocusHighlight()
+                ) {
                     Text("Cancel", color = Color.White)
                 }
             }

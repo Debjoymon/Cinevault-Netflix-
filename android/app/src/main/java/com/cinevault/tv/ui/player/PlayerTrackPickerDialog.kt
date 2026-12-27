@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -44,11 +45,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -79,7 +83,7 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun AudioSubtitleSwitcherDialog(
     engine: CineVaultExoEngine,
@@ -152,9 +156,85 @@ internal fun AudioSubtitleSwitcherDialog(
     val hiddenExternalCount = (externalSubtitles.size - sortedExternalSubtitles.size).coerceAtLeast(0)
     val totalHiddenCount = hiddenEmbeddedCount + hiddenExternalCount
 
-    val firstFocus = remember { FocusRequester() }
+    val audioListState = rememberLazyListState()
+    val subtitleListState = rememberLazyListState()
+    val doneFocus = remember { FocusRequester() }
+    val selectedAudioFocus = remember { FocusRequester() }
+    val selectedSubtitleFocus = remember { FocusRequester() }
+
+    val selectedAudioIdx = remember(audioTracks) {
+        if (audioTracks.isEmpty()) -1
+        else audioTracks.indexOfFirst { it.isSelected }.let { if (it >= 0) it else 0 }
+    }
+    val hasAudioNotice = isSoftwareAudioDecoder ||
+        (!ffmpegAvailable && currentDecoderMode == AudioDecoderMode.SOFTWARE_FIRST)
+    val selectedAudioScrollIndex = remember(selectedAudioIdx, hasAudioNotice) {
+        if (selectedAudioIdx < 0) 0 else selectedAudioIdx + if (hasAudioNotice) 1 else 0
+    }
+
+    val selectedEmbeddedSubIdx = remember(visibleEmbeddedSubtitles, hasSelectedSubtitle, selectedExternalId) {
+        if (!hasSelectedSubtitle || selectedExternalId != null) -1
+        else visibleEmbeddedSubtitles.indexOfFirst { it.isSelected }
+    }
+    val selectedExternalSubIdx = remember(sortedExternalSubtitles, hasSelectedSubtitle, selectedExternalId) {
+        if (!hasSelectedSubtitle || selectedExternalId == null) -1
+        else sortedExternalSubtitles.indexOfFirst { it.id == selectedExternalId }
+    }
+    val targetSubIsOff = selectedEmbeddedSubIdx < 0 && selectedExternalSubIdx < 0
+    val selectedSubtitleScrollIndex = remember(
+        targetSubIsOff,
+        selectedEmbeddedSubIdx,
+        selectedExternalSubIdx,
+        visibleEmbeddedSubtitles.size
+    ) {
+        when {
+            targetSubIsOff -> 0
+            selectedEmbeddedSubIdx >= 0 -> 2 + selectedEmbeddedSubIdx // 0: Off, 1: EMBEDDED header
+            selectedExternalSubIdx >= 0 -> {
+                val embeddedItemsCount = if (visibleEmbeddedSubtitles.isNotEmpty()) {
+                    1 + visibleEmbeddedSubtitles.size
+                } else {
+                    0
+                }
+                // 0: Off, embeddedItemsCount, +1: EXTERNAL ADDONS header
+                1 + embeddedItemsCount + 1 + selectedExternalSubIdx
+            }
+            else -> 0
+        }
+    }
+
     LaunchedEffect(Unit) {
-        runCatching { firstFocus.requestFocus() }
+        if (initialTab == 1 && selectedAudioIdx >= 0) {
+            audioListState.scrollToItem(selectedAudioScrollIndex)
+            withFrameNanos { }
+            val focused = runCatching {
+                selectedAudioFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                subtitleListState.scrollToItem(selectedSubtitleScrollIndex)
+                withFrameNanos { }
+                if (!runCatching { selectedSubtitleFocus.requestFocus(); true }.getOrDefault(false)) {
+                    runCatching { doneFocus.requestFocus() }
+                }
+            }
+        } else {
+            subtitleListState.scrollToItem(selectedSubtitleScrollIndex)
+            withFrameNanos { }
+            val focused = runCatching {
+                selectedSubtitleFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                if (selectedAudioIdx >= 0) {
+                    audioListState.scrollToItem(selectedAudioScrollIndex)
+                    withFrameNanos { }
+                }
+                if (!runCatching { selectedAudioFocus.requestFocus(); true }.getOrDefault(false)) {
+                    runCatching { doneFocus.requestFocus() }
+                }
+            }
+        }
     }
 
     BackHandler {
@@ -227,7 +307,7 @@ internal fun AudioSubtitleSwitcherDialog(
                         text = "Done",
                         isPrimary = true,
                         onClick = onDismiss,
-                        modifier = Modifier.focusRequester(firstFocus)
+                        modifier = Modifier.focusRequester(doneFocus)
                     )
                 }
             }
@@ -256,10 +336,12 @@ internal fun AudioSubtitleSwitcherDialog(
                     )
 
                     LazyColumn(
+                        state = audioListState,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .focusRestorer()
                     ) {
                         if (isSoftwareAudioDecoder) {
                             item(key = "sw_decoder_notice", contentType = "decoder_notice") {
@@ -320,7 +402,11 @@ internal fun AudioSubtitleSwitcherDialog(
                                 }
                             }
                         } else {
-                            items(audioTracks, key = { it.id }, contentType = { "audio_track" }) { track ->
+                            itemsIndexed(
+                                items = audioTracks,
+                                key = { _, track -> track.id },
+                                contentType = { _, _ -> "audio_track" }
+                            ) { idx, track ->
                                 TrackRowItem(
                                     title = track.displayName,
                                     subtitle = track.detailBadge,
@@ -331,6 +417,11 @@ internal fun AudioSubtitleSwitcherDialog(
                                         if (!track.isSupported) {
                                             onDismiss()
                                         }
+                                    },
+                                    modifier = if (idx == selectedAudioIdx) {
+                                        Modifier.focusRequester(selectedAudioFocus)
+                                    } else {
+                                        Modifier
                                     }
                                 )
                             }
@@ -390,17 +481,24 @@ internal fun AudioSubtitleSwitcherDialog(
                     )
 
                     LazyColumn(
+                        state = subtitleListState,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .focusRestorer()
                     ) {
                         item(key = "sub_off", contentType = "subtitle_track") {
                             TrackRowItem(
                                 title = "Off",
                                 subtitle = "Disable subtitles",
                                 isSelected = !hasSelectedSubtitle,
-                                onClick = { engine.selectSubtitleTrack(null) }
+                                onClick = { engine.selectSubtitleTrack(null) },
+                                modifier = if (targetSubIsOff) {
+                                    Modifier.focusRequester(selectedSubtitleFocus)
+                                } else {
+                                    Modifier
+                                }
                             )
                         }
 
@@ -414,12 +512,21 @@ internal fun AudioSubtitleSwitcherDialog(
                                     modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
                                 )
                             }
-                            items(visibleEmbeddedSubtitles, key = { it.id }, contentType = { "subtitle_track" }) { track ->
+                            itemsIndexed(
+                                items = visibleEmbeddedSubtitles,
+                                key = { _, track -> track.id },
+                                contentType = { _, _ -> "subtitle_track" }
+                            ) { idx, track ->
                                 TrackRowItem(
                                     title = track.displayName,
                                     subtitle = track.detailBadge,
                                     isSelected = track.isSelected,
-                                    onClick = { engine.selectSubtitleTrack(track) }
+                                    onClick = { engine.selectSubtitleTrack(track) },
+                                    modifier = if (idx == selectedEmbeddedSubIdx) {
+                                        Modifier.focusRequester(selectedSubtitleFocus)
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                             }
                         }
@@ -475,7 +582,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                 items = sortedExternalSubtitles,
                                 key = { idx, sub -> "ext-$idx-${sub.id}" },
                                 contentType = { _, _ -> "external_subtitle_track" }
-                            ) { _, sub ->
+                            ) { idx, sub ->
                                 val isSelectedExt = selectedExternalId == sub.id
                                 val isPreferred = preferredSubLanguages.isNotEmpty() &&
                                     SubtitleLanguageHelper.preferredRank(sub.language, preferredSubLanguages) < preferredSubLanguages.size
@@ -490,7 +597,12 @@ internal fun AudioSubtitleSwitcherDialog(
                                     isSelected = isSelectedExt,
                                     isExternal = true,
                                     isLoading = isSelectedExt && isLoadingExternalSubtitle,
-                                    onClick = { engine.loadExternalSubtitle(sub) }
+                                    onClick = { engine.loadExternalSubtitle(sub) },
+                                    modifier = if (idx == selectedExternalSubIdx) {
+                                        Modifier.focusRequester(selectedSubtitleFocus)
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                             }
                         }
@@ -598,7 +710,9 @@ internal fun AudioSubtitleSwitcherDialog(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRestorer()
                 ) {
                     item(key = "app_size_dec") {
                         CineChip(
@@ -682,7 +796,8 @@ internal fun TrackRowItem(
     isExternal: Boolean = false,
     isLoading: Boolean = false,
     isSupported: Boolean = true,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val rowShape = RoundedCornerShape(8.dp)
@@ -714,7 +829,7 @@ internal fun TrackRowItem(
         cornerRadius = 8.dp,
         pulseGlow = false,
         onFocusStateChange = { isFocused = it },
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

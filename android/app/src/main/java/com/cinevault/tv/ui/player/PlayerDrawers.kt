@@ -43,10 +43,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,6 +79,7 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
+@kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun EpisodesDrawerDialog(
     seriesTitle: String,
@@ -92,18 +95,21 @@ internal fun EpisodesDrawerDialog(
 ) {
     val listState = rememberLazyListState()
     val doneFocus = remember { FocusRequester() }
-    val playingFocus = remember { FocusRequester() }
+    val targetEpisodeFocus = remember { FocusRequester() }
+    var hasAppliedInitialFocus by remember { mutableStateOf(false) }
     val playingIndex = remember(episodes, currentSeason, currentEpisode) {
         episodes.indexOfFirst { it.seasonNumber == currentSeason && it.episodeNumber == currentEpisode }
     }
+    val initialEpisodeIndex = if (playingIndex >= 0) playingIndex else if (episodes.isNotEmpty()) 0 else -1
 
     LaunchedEffect(browsingSeason, episodes.size, isLoading) {
-        if (isLoading) return@LaunchedEffect
-        if (playingIndex >= 0) {
-            listState.scrollToItem(playingIndex)
+        if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
+        hasAppliedInitialFocus = true
+        if (initialEpisodeIndex >= 0) {
+            listState.scrollToItem(initialEpisodeIndex)
             withFrameNanos { }
             val focused = runCatching {
-                playingFocus.requestFocus()
+                targetEpisodeFocus.requestFocus()
                 true
             }.getOrDefault(false)
             if (!focused) {
@@ -229,6 +235,7 @@ internal fun EpisodesDrawerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .focusRestorer()
                     ) {
                         itemsIndexed(
                             items = episodes,
@@ -240,7 +247,7 @@ internal fun EpisodesDrawerDialog(
                                 episode = ep,
                                 isPlayingNow = isPlayingNow,
                                 onClick = { onSelectEpisode(ep) },
-                                modifier = if (idx == playingIndex) Modifier.focusRequester(playingFocus) else Modifier
+                                modifier = if (idx == initialEpisodeIndex) Modifier.focusRequester(targetEpisodeFocus) else Modifier
                             )
                         }
                     }
@@ -442,7 +449,7 @@ private val SOURCE_BADGE_SHAPE = RoundedCornerShape(4.dp)
 private val SOURCE_AUDIO_PRIORITY_SET = SOURCE_AUDIO_PRIORITY_ORDER.toHashSet()
 private val SOURCE_RES_ORDER = listOf("4K", "1080p", "720p", "480p")
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun SourcesDrawerDialog(
     title: String,
@@ -561,13 +568,14 @@ internal fun SourcesDrawerDialog(
     val activeIndex = remember(filteredSources, activeSourceUrl) {
         filteredSources.indexOfFirst { it.url == activeSourceUrl }
     }
+    val initialSourceIndex = if (activeIndex >= 0) activeIndex else if (filteredSources.isNotEmpty()) 0 else -1
     val hasActiveFilter = selectedRes != "All" || selectedAudio != "All" || selectedSort != SourceDrawerSort.DEFAULT
 
     LaunchedEffect(isLoading, sources.size) {
         if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
         hasAppliedInitialFocus = true
-        if (activeIndex >= 0) {
-            listState.scrollToItem(activeIndex)
+        if (initialSourceIndex >= 0) {
+            listState.scrollToItem(initialSourceIndex)
             withFrameNanos { }
             val focused = runCatching {
                 activeFocus.requestFocus()
@@ -749,6 +757,7 @@ internal fun SourcesDrawerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .focusRestorer()
                     ) {
                         itemsIndexed(
                             items = filteredSources,
@@ -760,7 +769,7 @@ internal fun SourcesDrawerDialog(
                                 stream = stream,
                                 isPlayingNow = isActive,
                                 onSelect = onSelectSource,
-                                modifier = if (idx == activeIndex) Modifier.focusRequester(activeFocus) else Modifier
+                                modifier = if (idx == initialSourceIndex) Modifier.focusRequester(activeFocus) else Modifier
                             )
                         }
                     }
