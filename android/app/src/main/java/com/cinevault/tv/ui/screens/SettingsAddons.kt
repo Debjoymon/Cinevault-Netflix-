@@ -48,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipboardManager
@@ -102,7 +104,9 @@ internal fun LazyListScope.settingsAddonsSection(
     subAddonFeedbackOkState: MutableState<Boolean>,
     companionServer: CompanionSetupServer,
     companionState: CompanionServerState,
-    qrSize: Dp
+    qrSize: Dp,
+    firstItemFocusRequester: FocusRequester? = null,
+    onMoveLeftToSidebar: () -> Boolean = { false }
 ) {
     var keyInput by keyInputState
     var showKey by showKeyState
@@ -190,7 +194,16 @@ internal fun LazyListScope.settingsAddonsSection(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .tvTextFieldFocusEscape()
+                        .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                        .tvTextFieldFocusEscape(
+                            onHorizontalEscape = { dir ->
+                                when (dir) {
+                                    FocusDirection.Left -> onMoveLeftToSidebar()
+                                    FocusDirection.Right -> focusManager.moveFocus(FocusDirection.Right)
+                                    else -> false
+                                }
+                            }
+                        )
                         .tvFocusHighlight(
                             isFocused = keyFieldFocused,
                             shape = fieldShape,
@@ -355,7 +368,15 @@ internal fun LazyListScope.settingsAddonsSection(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .tvTextFieldFocusEscape()
+                        .tvTextFieldFocusEscape(
+                            onHorizontalEscape = { dir ->
+                                when (dir) {
+                                    FocusDirection.Left -> onMoveLeftToSidebar()
+                                    FocusDirection.Right -> focusManager.moveFocus(FocusDirection.Right)
+                                    else -> false
+                                }
+                            }
+                        )
                         .tvFocusHighlight(
                             isFocused = addonFieldFocused,
                             shape = addonFieldShape,
@@ -498,7 +519,15 @@ internal fun LazyListScope.settingsAddonsSection(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .tvTextFieldFocusEscape()
+                        .tvTextFieldFocusEscape(
+                            onHorizontalEscape = { dir ->
+                                when (dir) {
+                                    FocusDirection.Left -> onMoveLeftToSidebar()
+                                    FocusDirection.Right -> focusManager.moveFocus(FocusDirection.Right)
+                                    else -> false
+                                }
+                            }
+                        )
                         .tvFocusHighlight(
                             isFocused = subAddonFieldFocused,
                             shape = subAddonFieldShape,

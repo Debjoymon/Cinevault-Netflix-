@@ -75,6 +75,7 @@ val SOURCE_LANGUAGE_OPTIONS = listOf(
 @Immutable
 data class SourceFilterConfig(
     val excludedTags: Set<SourceExcludeTag> = emptySet(),
+    val excludedSources: Set<String> = emptySet(),
     val preferredLanguages: List<String> = emptyList(),
     val sortPriority: SourceSortPriority = SourceSortPriority.BIGGEST_SIZE,
     val autoPlayFirstSource: Boolean = true,
@@ -99,6 +100,12 @@ class SourceFilterStore(context: Context) {
             .mapNotNull { SourceExcludeTag.fromPrefKey(it) }
             .toSet()
 
+        val rawExcludedSources = prefs.getString(KEY_EXCLUDED_SOURCES, "").orEmpty()
+        val excludedSources = rawExcludedSources.split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
         val rawLangs = prefs.getString(KEY_PREFERRED_LANGS, "").orEmpty()
         val langs = rawLangs.split(",")
             .map { it.trim() }
@@ -111,6 +118,7 @@ class SourceFilterStore(context: Context) {
 
         return SourceFilterConfig(
             excludedTags = excluded,
+            excludedSources = excludedSources,
             preferredLanguages = langs,
             sortPriority = sortPriority,
             autoPlayFirstSource = autoPlay,
@@ -124,6 +132,7 @@ class SourceFilterStore(context: Context) {
         _config.value = next
         prefs.edit()
             .putString(KEY_EXCLUDED_TAGS, next.excludedTags.joinToString(",") { it.prefKey })
+            .putString(KEY_EXCLUDED_SOURCES, next.excludedSources.joinToString("\n"))
             .putString(KEY_PREFERRED_LANGS, next.preferredLanguages.joinToString(","))
             .putString(KEY_SORT_PRIORITY, next.sortPriority.prefValue)
             .putBoolean(KEY_AUTO_PLAY_FIRST, next.autoPlayFirstSource)
@@ -141,6 +150,25 @@ class SourceFilterStore(context: Context) {
 
     fun clearExcludedTags() {
         update { it.copy(excludedTags = emptySet()) }
+    }
+
+    fun toggleExcludedSource(sourceName: String) {
+        val clean = sourceName.trim()
+        if (clean.isEmpty()) return
+        update { cur ->
+            val updated = cur.excludedSources.toMutableSet()
+            val existing = updated.firstOrNull { it.equals(clean, ignoreCase = true) }
+            if (existing != null) {
+                updated.remove(existing)
+            } else {
+                updated.add(clean)
+            }
+            cur.copy(excludedSources = updated)
+        }
+    }
+
+    fun clearExcludedSources() {
+        update { it.copy(excludedSources = emptySet()) }
     }
 
     fun togglePreferredLanguage(language: String) {
@@ -178,6 +206,7 @@ class SourceFilterStore(context: Context) {
     companion object {
         private const val PREFS_NAME = "cinevault_source_filter_prefs"
         private const val KEY_EXCLUDED_TAGS = "excluded_tags"
+        private const val KEY_EXCLUDED_SOURCES = "excluded_sources"
         private const val KEY_PREFERRED_LANGS = "preferred_languages"
         private const val KEY_SORT_PRIORITY = "sort_priority"
         private const val KEY_AUTO_PLAY_FIRST = "auto_play_first_source"
@@ -358,6 +387,9 @@ object SourceFilterEngine {
         return preferredLanguages.size
     }
 
+    fun extractSourceName(stream: ParsedStream): String =
+        stream.addonName.trim().ifEmpty { "Unknown" }
+
     fun filterAndSort(
         playableStreams: List<ParsedStream>,
         config: SourceFilterConfig
@@ -368,11 +400,20 @@ object SourceFilterEngine {
 
         val excluded = config.excludedTags
         val hasExclusions = excluded.isNotEmpty()
+        val excludedSourceKeys = config.excludedSources
+            .map { it.trim().lowercase(Locale.US) }
+            .filter { it.isNotEmpty() }
+            .toHashSet()
+        val hasExcludedSources = excludedSourceKeys.isNotEmpty()
         val hasPreferredLangs = config.preferredLanguages.isNotEmpty()
         val scored = ArrayList<ScoredStream>(playableStreams.size)
         var excludedCount = 0
 
         playableStreams.forEachIndexed { originalIndex, stream ->
+            if (hasExcludedSources && extractSourceName(stream).lowercase(Locale.US) in excludedSourceKeys) {
+                excludedCount += 1
+                return@forEachIndexed
+            }
             val needMetaText = hasExclusions || (hasPreferredLangs && stream.audioTags.isEmpty()) ||
                 (stream.sizeBytes <= 0L && stream.sizeLabel == null)
             val metaText = if (needMetaText) extractMetaText(stream) else null

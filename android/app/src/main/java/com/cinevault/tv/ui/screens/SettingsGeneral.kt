@@ -3,11 +3,15 @@ package com.cinevault.tv.ui.screens
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.cinevault.tv.ui.theme.LayoutModeStore
 
 internal fun LazyListScope.settingsGeneralSection(
     layoutStore: LayoutModeStore,
-    autoplayPreviews: Boolean
+    autoplayPreviews: Boolean,
+    firstItemFocusRequester: FocusRequester? = null
 ) {
     item(key = "general_previews_header") {
         SettingsGroupHeader(title = "TV Previews")
@@ -23,7 +27,12 @@ internal fun LazyListScope.settingsGeneralSection(
             },
             checked = autoplayPreviews,
             onCheckedChange = { enabled -> layoutStore.setAutoplayPreviews(enabled) },
-            icon = Icons.Default.Tv
+            icon = Icons.Default.Tv,
+            modifier = if (firstItemFocusRequester != null) {
+                Modifier.focusRequester(firstItemFocusRequester)
+            } else {
+                Modifier
+            }
         )
     }
 }

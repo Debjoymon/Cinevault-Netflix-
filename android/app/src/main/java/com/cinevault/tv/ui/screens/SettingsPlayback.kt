@@ -99,7 +99,8 @@ internal fun LazyListScope.settingsPlaybackSection(
     speedMeterEnabled: Boolean,
     speedMeterSize: SpeedMeterSize,
     ffmpegAvailable: Boolean,
-    libassAvailable: Boolean
+    libassAvailable: Boolean,
+    firstItemFocusRequester: FocusRequester? = null
 ) {
         item(key = "playback_video_hdr_header") {
             SettingsGroupHeader(
@@ -118,7 +119,9 @@ internal fun LazyListScope.settingsPlaybackSection(
                 value = hdrToSdrMode.shortLabel,
                 icon = Icons.Default.Brightness6,
                 onClick = { showHdrDialog = true },
-                modifier = Modifier.focusRequester(rowFocus)
+                modifier = Modifier
+                    .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                    .focusRequester(rowFocus)
             )
             if (showHdrDialog) {
                 SettingsChoiceDialog(

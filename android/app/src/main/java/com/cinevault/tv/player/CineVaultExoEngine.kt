@@ -114,22 +114,24 @@ data class ExoBufferConfig(
         ): ExoBufferConfig {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val isLowRam = activityManager?.isLowRamDevice == true
-            return if (isLowRam) {
+            val maxHeapBytes = Runtime.getRuntime().maxMemory()
+            val constrainedMemory = isLowRam || maxHeapBytes <= 200L * 1024L * 1024L
+            return if (constrainedMemory) {
                 ExoBufferConfig(
-                    minBufferMs = 25_000,
-                    maxBufferMs = 60_000,
+                    minBufferMs = 120_000,
+                    maxBufferMs = 240_000,
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_150,
                     bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 8_000 else 5_000,
-                    backBufferMs = 10_000,
+                    backBufferMs = 15_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
             } else {
                 ExoBufferConfig(
-                    minBufferMs = 45_000,
-                    maxBufferMs = 120_000,
+                    minBufferMs = 240_000,
+                    maxBufferMs = 480_000,
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 1_250,
                     bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 10_000 else 6_000,
-                    backBufferMs = 20_000,
+                    backBufferMs = 30_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
             }
@@ -478,11 +480,15 @@ class CineVaultExoEngine(
         val isLowRam = activityManager?.isLowRamDevice == true
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
         // Media3's default video buffer caps at ~13 MB (only 1.5–6s on 1080p/4K streams).
-        // Scale buffer size to device heap so playback builds a smooth cushion without risking OOM.
-        val targetBufferBytes = if (isLowRam) {
-            40 * 1024 * 1024
+        // Scale buffer size to the device's largeHeap so playback preloads several minutes ahead safely.
+        val targetBufferBytes = if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
+            (maxHeapBytes * 40L / 100L)
+                .coerceIn(48L * 1024L * 1024L, 96L * 1024L * 1024L)
+                .toInt()
         } else {
-            (maxHeapBytes / 3L).coerceIn(64L * 1024L * 1024L, 160L * 1024L * 1024L).toInt()
+            (maxHeapBytes * 52L / 100L)
+                .coerceIn(96L * 1024L * 1024L, 300L * 1024L * 1024L)
+                .toInt()
         }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(

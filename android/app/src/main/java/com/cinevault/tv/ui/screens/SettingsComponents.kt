@@ -75,31 +75,37 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 
 internal enum class SettingsCategory(
+    val railTitle: String,
     val title: String,
     val description: String,
     val icon: ImageVector
 ) {
     APPEARANCE(
-        title = "Appearance & Previews",
-        description = "Configure Android TV trailer preview autoplay behavior.",
+        railTitle = "General",
+        title = "General & Previews",
+        description = "Configure profiles and Android TV trailer preview autoplay.",
         icon = Icons.Default.Tv
     ),
     PLAYBACK(
-        title = "Playback, Audio & Subtitles",
-        description = "Configure audio decoder priority, HDMI passthrough, libass renderer, and preferred subtitle language.",
+        railTitle = "Playback",
+        title = "Playback & Subtitles",
+        description = "Configure HDR conversion, speed meter, audio decoder, and subtitles.",
         icon = Icons.Default.Audiotrack
     ),
     SOURCES(
+        railTitle = "Sources",
         title = "Sources & Filtering",
-        description = "Exclude DV/HDR/resolutions, prioritize languages, sort by size, and toggle auto-play.",
+        description = "Filter link providers, exclude formats, prioritize languages, and toggle auto-play.",
         icon = Icons.Default.FilterList
     ),
     ADDONS_API(
+        railTitle = "Addons",
         title = "Addons & API",
-        description = "Manage your TMDB key, Stremio stream & subtitle addons, and phone QR setup.",
+        description = "Manage your TMDB key, stream & subtitle addons, and phone QR setup.",
         icon = Icons.Default.Extension
     ),
     ABOUT(
+        railTitle = "About",
         title = "About & Engine",
         description = "View Media3 ExoPlayer capabilities and open-source licences.",
         icon = Icons.Default.Info
@@ -112,10 +118,11 @@ internal fun SettingsCategoryRow(
     subtitle: String,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onFocused: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(9.dp)
     val bgColor: Color by animateColorAsState(
         targetValue = when {
             isSelected -> CineSurface
@@ -142,21 +149,29 @@ internal fun SettingsCategoryRow(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(bgColor)
             .border(borderWidth, borderColor, shape)
-            .onFocusChanged { isFocused = it.isFocused }
-            .clickable(onClick = onClick)
-            .defaultMinSize(minHeight = 56.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .onFocusChanged {
+                isFocused = it.hasFocus
+                if (it.hasFocus) onFocused()
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .defaultMinSize(minHeight = 46.dp)
+            .padding(horizontal = 11.dp, vertical = 8.dp)
     ) {
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .height(26.dp)
+                .height(20.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(if (isSelected) CineAccentRed else Color.Transparent)
         )
@@ -164,13 +179,13 @@ internal fun SettingsCategoryRow(
             imageVector = category.icon,
             contentDescription = null,
             tint = if (isSelected || isFocused) Color.White else CineTextSecondary,
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(18.dp)
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = category.title,
+                text = category.railTitle,
                 color = if (isSelected || isFocused) Color.White else CineTextPrimary,
-                fontSize = 15.sp,
+                fontSize = 13.5.sp,
                 fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -285,14 +300,14 @@ internal fun SettingsGroupHeader(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp)
+            .padding(top = 4.dp, bottom = 2.dp, start = 4.dp, end = 4.dp)
     ) {
         Text(
             text = title.uppercase(),
             color = Color.White.copy(alpha = 0.58f),
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.2.sp,
+            letterSpacing = 0.9.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -300,8 +315,8 @@ internal fun SettingsGroupHeader(
             Text(
                 text = subtitle,
                 color = CineTextSecondary,
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp
+                fontSize = 12.sp,
+                lineHeight = 16.sp
             )
         }
     }
@@ -384,7 +399,7 @@ internal fun SettingsRow(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.55f)
@@ -396,25 +411,25 @@ internal fun SettingsRow(
                 shape = shape
             )
             .then(interactionMod)
-            .defaultMinSize(minHeight = 62.dp)
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .defaultMinSize(minHeight = 52.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (isFocused) Color.White else CineTextSecondary,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
         Column(
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier.weight(1f)
         ) {
             Text(
                 text = title,
                 color = CineTextPrimary,
-                fontSize = 15.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -423,8 +438,8 @@ internal fun SettingsRow(
                 Text(
                     text = description,
                     color = CineTextSecondary,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -437,7 +452,7 @@ internal fun SettingsRow(
                 Text(
                     text = value,
                     color = if (isFocused) Color.White else CineTextSecondary,
-                    fontSize = 13.5.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -448,7 +463,7 @@ internal fun SettingsRow(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = if (isFocused) Color.White else CineTextSecondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -528,20 +543,20 @@ internal fun <T> SettingsChoiceDialog(
             Text(
                 text = title,
                 color = CineTextPrimary,
-                fontSize = 20.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
             if (!description.isNullOrBlank()) {
                 Text(
                     text = description,
                     color = CineTextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
                 )
             }
             LazyColumn(
                 state = listState,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
@@ -552,7 +567,7 @@ internal fun <T> SettingsChoiceDialog(
                     val itemShape = RoundedCornerShape(10.dp)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (index == selectedIndex) Modifier.focusRequester(initialRequester) else Modifier)
@@ -579,7 +594,7 @@ internal fun <T> SettingsChoiceDialog(
                                     onDismiss()
                                 }
                             )
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -588,7 +603,7 @@ internal fun <T> SettingsChoiceDialog(
                             Text(
                                 text = option.label,
                                 color = Color.White,
-                                fontSize = 14.5.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

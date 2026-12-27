@@ -61,7 +61,9 @@ import kotlinx.coroutines.launch
 
 internal fun LazyListScope.settingsSourcesSection(
     sourceFilterStore: SourceFilterStore,
-    sourceFilterConfig: SourceFilterConfig
+    sourceFilterConfig: SourceFilterConfig,
+    installedStreamAddons: List<String> = emptyList(),
+    firstItemFocusRequester: FocusRequester? = null
 ) {
     item(key = "sources_playback_header") {
         SettingsGroupHeader(
@@ -80,7 +82,12 @@ internal fun LazyListScope.settingsSourcesSection(
             },
             checked = sourceFilterConfig.autoPlayFirstSource,
             onCheckedChange = { enabled -> sourceFilterStore.setAutoPlayFirstSource(enabled) },
-            icon = Icons.Default.FilterList
+            icon = Icons.Default.FilterList,
+            modifier = if (firstItemFocusRequester != null) {
+                Modifier.focusRequester(firstItemFocusRequester)
+            } else {
+                Modifier
+            }
         )
     }
 
@@ -171,6 +178,50 @@ internal fun LazyListScope.settingsSourcesSection(
         }
     }
 
+    item(key = "sources_excluded_providers") {
+        var showProvidersDialog by remember { mutableStateOf(false) }
+        val rowFocus = remember { FocusRequester() }
+        val scope = rememberCoroutineScope()
+        val availableProviders = remember(installedStreamAddons, sourceFilterConfig.excludedSources) {
+            (installedStreamAddons + sourceFilterConfig.excludedSources)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+        }
+        val excludedProvidersCount = sourceFilterConfig.excludedSources.size
+        SettingsRow(
+            title = "Filter link sources",
+            description = when {
+                availableProviders.isEmpty() -> "Install stream addons in Addons to filter by link provider"
+                excludedProvidersCount == 0 -> "Showing links from all ${availableProviders.size} source(s)"
+                else -> "Hiding links from ${sourceFilterConfig.excludedSources.joinToString(", ")}"
+            },
+            value = when {
+                availableProviders.isEmpty() -> "None"
+                excludedProvidersCount == 0 -> "All"
+                else -> "$excludedProvidersCount hidden"
+            },
+            enabled = availableProviders.isNotEmpty(),
+            onClick = { showProvidersDialog = true },
+            modifier = Modifier.focusRequester(rowFocus)
+        )
+        if (showProvidersDialog) {
+            SourceExcludedProvidersDialog(
+                availableSources = availableProviders,
+                excludedSources = sourceFilterConfig.excludedSources,
+                onToggleSource = { sourceName -> sourceFilterStore.toggleExcludedSource(sourceName) },
+                onClear = { sourceFilterStore.clearExcludedSources() },
+                onDismiss = {
+                    showProvidersDialog = false
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { rowFocus.requestFocus() }
+                    }
+                }
+            )
+        }
+    }
+
     item(key = "sources_preferred_languages") {
         var showLanguageDialog by remember { mutableStateOf(false) }
         val rowFocus = remember { FocusRequester() }
@@ -213,36 +264,45 @@ internal fun LazyListScope.settingsSourcesSection(
         } else {
             sourceFilterConfig.preferredLanguages.joinToString(" → ") + " → Others"
         }
-        val summaryExcl = if (sourceFilterConfig.excludedTags.isEmpty()) {
+        val exclParts = buildList {
+            if (sourceFilterConfig.excludedTags.isNotEmpty()) {
+                add(sourceFilterConfig.excludedTags.joinToString(", ") { it.label })
+            }
+            if (sourceFilterConfig.excludedSources.isNotEmpty()) {
+                add(sourceFilterConfig.excludedSources.joinToString(", "))
+            }
+        }
+        val summaryExcl = if (exclParts.isEmpty()) {
             "No exclusions"
         } else {
-            "Excluding ${sourceFilterConfig.excludedTags.joinToString(", ") { it.label }}"
+            "Hiding ${exclParts.joinToString(" · ")}"
         }
         Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(CineCard)
                 .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Text(
                 text = "Active source rule",
                 color = CineTextPrimary,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = "$summaryLang · ${sourceFilterConfig.sortPriority.label} · $summaryExcl · Auto-play ${if (sourceFilterConfig.autoPlayFirstSource) "ON" else "OFF"} · Preload ${if (sourceFilterConfig.preloadSourcesOnDetail) "ON" else "OFF"}",
                 color = CineTextSecondary,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp
+                fontSize = 12.sp,
+                lineHeight = 16.sp
             )
         }
     }
 
     val hasCustomFilters = sourceFilterConfig.excludedTags.isNotEmpty() ||
+        sourceFilterConfig.excludedSources.isNotEmpty() ||
         sourceFilterConfig.preferredLanguages.isNotEmpty() ||
         sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
         !sourceFilterConfig.autoPlayFirstSource ||
@@ -294,7 +354,7 @@ private fun SourceExcludedTagsDialog(
                 .clip(RoundedCornerShape(16.dp))
                 .background(CineObsidian)
                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
-                .padding(22.dp)
+                .padding(18.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -305,13 +365,13 @@ private fun SourceExcludedTagsDialog(
                     Text(
                         text = "Exclude formats & quality",
                         color = CineTextPrimary,
-                        fontSize = 20.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "Select formats, resolutions, or codecs to hide from stream results.",
                         color = CineTextSecondary,
-                        fontSize = 12.5.sp
+                        fontSize = 12.sp
                     )
                 }
                 if (excludedTags.isNotEmpty()) {
@@ -420,7 +480,7 @@ private fun SourcePreferredLanguagesDialog(
                 .clip(RoundedCornerShape(16.dp))
                 .background(CineObsidian)
                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
-                .padding(22.dp)
+                .padding(18.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -431,13 +491,13 @@ private fun SourcePreferredLanguagesDialog(
                     Text(
                         text = "Preferred audio language",
                         color = CineTextPrimary,
-                        fontSize = 20.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "Tap languages in priority order (1st = highest priority).",
                         color = CineTextSecondary,
-                        fontSize = 12.5.sp
+                        fontSize = 12.sp
                     )
                 }
                 if (preferredLanguages.isNotEmpty()) {
@@ -505,6 +565,107 @@ private fun SourcePreferredLanguagesDialog(
 }
 
 @Composable
+private fun SourceExcludedProvidersDialog(
+    availableSources: List<String>,
+    excludedSources: Set<String>,
+    onToggleSource: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val initialRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { initialRequester.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .widthIn(min = 360.dp, max = 520.dp)
+                .heightIn(max = 540.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(CineObsidian)
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .padding(20.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Filter link sources",
+                        color = CineTextPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Toggle link providers to include or hide from stream results.",
+                        color = CineTextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                if (excludedSources.isNotEmpty()) {
+                    var clearFocused by remember { mutableStateOf(false) }
+                    Text(
+                        text = "Show All",
+                        color = if (clearFocused) Color.White else CineAccentRed,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (clearFocused) CineAccentRed else Color.Transparent)
+                            .border(
+                                width = if (clearFocused) 2.dp else 0.dp,
+                                color = if (clearFocused) Color.White else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .onFocusChanged { clearFocused = it.hasFocus }
+                            .clickable {
+                                onClear()
+                                scope.launch {
+                                    listState.scrollToItem(0)
+                                    withFrameNanos { }
+                                    runCatching { initialRequester.requestFocus() }
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+                items(
+                    items = availableSources,
+                    key = { "src_prov_${it.lowercase()}" }
+                ) { sourceName ->
+                    val isExcluded = excludedSources.any { it.equals(sourceName, ignoreCase = true) }
+                    val isFirst = sourceName == availableSources.firstOrNull()
+                    SourceDialogChoiceRow(
+                        label = if (isExcluded) "$sourceName (Hidden)" else sourceName,
+                        isSelected = !isExcluded,
+                        onClick = { onToggleSource(sourceName) },
+                        modifier = if (isFirst) Modifier.focusRequester(initialRequester) else Modifier
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SourceDialogChoiceRow(
     label: String,
     isSelected: Boolean,
@@ -515,7 +676,7 @@ private fun SourceDialogChoiceRow(
     val shape = RoundedCornerShape(10.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
@@ -538,12 +699,12 @@ private fun SourceDialogChoiceRow(
                 role = Role.Button,
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Text(
             text = label,
             color = Color.White,
-            fontSize = 14.5.sp,
+            fontSize = 13.5.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -554,7 +715,7 @@ private fun SourceDialogChoiceRow(
                 imageVector = Icons.Default.Check,
                 contentDescription = "Selected",
                 tint = CineAccentRed,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }

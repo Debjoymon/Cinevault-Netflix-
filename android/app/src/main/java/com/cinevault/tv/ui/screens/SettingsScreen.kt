@@ -36,10 +36,16 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -57,6 +63,7 @@ import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.player.isLibassAvailable
+import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -70,6 +77,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(
     isRouteActive: Boolean = true,
+    focusContentTrigger: Int = 0,
+    onMoveToTopNav: () -> Unit = {},
+    onFocusRestored: () -> Unit = {},
     onSwitchProfile: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -197,6 +207,14 @@ fun SettingsScreen(
     var lastScrolledCategoryName by rememberSaveable { mutableStateOf(selectedCategoryName) }
     val licencesRowFocus = remember { FocusRequester() }
 
+    val installedStreamAddons = remember(addons) {
+        addons
+            .filter { it.supportsStreams || !it.supportsSubtitles }
+            .map { it.manifest.name.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
     val activeCategory: SettingsCategory = selectedCategory
     val categorySubtitle: (SettingsCategory) -> String = { cat ->
         when (cat) {
@@ -215,22 +233,66 @@ fun SettingsScreen(
                 "$videoPart${audioDecoderMode.shortLabel} · $subLangPart"
             }
             SettingsCategory.SOURCES -> {
-                val ap = if (sourceFilterConfig.autoPlayFirstSource) "Auto-play ON" else "Picker"
-                val preload = if (sourceFilterConfig.preloadSourcesOnDetail) "Preload ON" else "Preload OFF"
-                val excl = sourceFilterConfig.excludedTags.size
-                if (excl > 0) "$ap · $preload · $excl excluded" else "$ap · $preload"
+                val ap = if (sourceFilterConfig.autoPlayFirstSource) "Auto-play" else "Picker"
+                val exclTotal = sourceFilterConfig.excludedTags.size + sourceFilterConfig.excludedSources.size
+                if (exclTotal > 0) "$ap · $exclTotal hidden" else ap
             }
             SettingsCategory.ADDONS_API -> {
                 val enabledCount = addons.count { it.enabled }
                 val keyPart = if (savedApiKey.isNotBlank()) "Key set" else "No key"
                 "$keyPart · $enabledCount addon${if (enabledCount == 1) "" else "s"}"
             }
-            SettingsCategory.ABOUT -> "Media3 ExoPlayer & licences"
+            SettingsCategory.ABOUT -> "ExoPlayer & licences"
         }
     }
 
     val categoryRequesters = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
+    val detailFirstItemFocus = remember { FocusRequester() }
     var isDetailFocused by remember { mutableStateOf(false) }
+
+    fun focusRightPane(targetCategory: SettingsCategory) {
+        scope.launch {
+            if (selectedCategoryName != targetCategory.name) {
+                selectedCategoryName = targetCategory.name
+            }
+            lastScrolledCategoryName = targetCategory.name
+            withFrameNanos { }
+            if (targetCategory == SettingsCategory.ABOUT) {
+                val lastIdx = (detailListState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                detailListState.scrollToItem(lastIdx)
+                requestFocusWithRetry(
+                    focusRequester = licencesRowFocus,
+                    maxAttempts = 10,
+                    isStillValid = { isRouteActive && selectedCategoryName == SettingsCategory.ABOUT.name }
+                )
+                return@launch
+            }
+            if (detailListState.firstVisibleItemIndex > 0) {
+                detailListState.scrollToItem(0)
+            }
+            val focused = requestFocusWithRetry(
+                focusRequester = detailFirstItemFocus,
+                maxAttempts = 8,
+                delayMs = 20L,
+                isStillValid = { isRouteActive && selectedCategoryName == targetCategory.name }
+            )
+            if (!focused) {
+                runCatching { focusManager.moveFocus(FocusDirection.Right) }
+            }
+        }
+    }
+
+    LaunchedEffect(isRouteActive, focusContentTrigger) {
+        if (!isRouteActive || showLicencesDialog) return@LaunchedEffect
+        if (focusContentTrigger > 0 || !isDetailFocused) {
+            requestFocusWithRetry(
+                focusRequester = categoryRequesters.getValue(activeCategory),
+                maxAttempts = 12,
+                isStillValid = { isRouteActive && !showLicencesDialog }
+            )
+        }
+        onFocusRestored()
+    }
 
     LaunchedEffect(activeCategory) {
         if (lastScrolledCategoryName != activeCategory.name) {
@@ -248,43 +310,77 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(CineObsidian)
     ) {
-        val sidebarWidth = (maxWidth * 0.27f).coerceIn(200.dp, 340.dp)
-        val sidePad = (maxWidth * 0.042f).coerceIn(24.dp, hPad)
-        val paneGap = (maxWidth * 0.025f).coerceIn(16.dp, 36.dp)
+        val sidebarWidth = (maxWidth * 0.22f).coerceIn(180.dp, 250.dp)
+        val sidePad = (maxWidth * 0.035f).coerceIn(20.dp, hPad)
+        val paneGap = (maxWidth * 0.022f).coerceIn(14.dp, 28.dp)
         val qrSize = (maxWidth * 0.16f).coerceIn(124.dp, 210.dp)
         val vPad = viewport.verticalPadding
         Row(modifier = Modifier.fillMaxSize()) {
             // TV Left Category Sidebar
             Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .width(sidebarWidth)
                     .fillMaxHeight()
                     .background(Color(0xFF0A0A0A))
                     .focusRestorer()
                     .focusGroup()
-                    .padding(start = sidePad, end = 16.dp, top = 20.dp, bottom = vPad)
+                    .padding(start = sidePad, end = 12.dp, top = 16.dp, bottom = vPad)
             ) {
                 Text(
                     text = "Settings",
                     color = CineTextPrimary,
-                    fontSize = 26.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 14.dp)
+                    modifier = Modifier.padding(start = 6.dp, bottom = 10.dp)
                 )
-                SettingsCategory.entries.forEach { category ->
+                val categories = SettingsCategory.entries
+                categories.forEachIndexed { index, category ->
                     SettingsCategoryRow(
                         category = category,
                         subtitle = categorySubtitle(category),
                         isSelected = selectedCategory == category,
-                        onClick = {
-                            if (selectedCategory == category) {
-                                focusManager.moveFocus(FocusDirection.Right)
-                            } else {
+                        onFocused = {
+                            if (selectedCategoryName != category.name) {
                                 selectedCategoryName = category.name
                             }
                         },
-                        modifier = Modifier.focusRequester(categoryRequesters.getValue(category))
+                        onClick = {
+                            selectedCategoryName = category.name
+                            focusRightPane(category)
+                        },
+                        modifier = Modifier
+                            .focusRequester(categoryRequesters.getValue(category))
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionRight -> {
+                                        selectedCategoryName = category.name
+                                        focusRightPane(category)
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        if (index == 0) {
+                                            onMoveToTopNav()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                if (index > 0) {
+                                    up = categoryRequesters.getValue(categories[index - 1])
+                                }
+                                down = if (index < categories.lastIndex) {
+                                    categoryRequesters.getValue(categories[index + 1])
+                                } else {
+                                    FocusRequester.Cancel
+                                }
+                            }
                     )
                 }
             }
@@ -301,10 +397,10 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(
                     start = paneGap,
                     end = sidePad,
-                    top = 22.dp,
-                    bottom = 36.dp
+                    top = 16.dp,
+                    bottom = 28.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -314,24 +410,24 @@ fun SettingsScreen(
             ) {
                 item(key = "settings_pane_header") {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .padding(bottom = 6.dp)
                     ) {
                         Text(
                             text = activeCategory.title,
                             color = CineTextPrimary,
-                            fontSize = 24.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = activeCategory.description,
                             color = CineTextSecondary,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -349,13 +445,15 @@ fun SettingsScreen(
                         description = "Open the profile picker to switch viewers or manage profiles. Watch history and lists are kept separate per profile.",
                         value = activeProfileName,
                         icon = Icons.Default.Person,
-                        onClick = onSwitchProfile
+                        onClick = onSwitchProfile,
+                        modifier = Modifier.focusRequester(detailFirstItemFocus)
                     )
                 }
             }
             settingsGeneralSection(
                 layoutStore = layoutStore,
-                autoplayPreviews = autoplayPreviews
+                autoplayPreviews = autoplayPreviews,
+                firstItemFocusRequester = if (onSwitchProfile == null) detailFirstItemFocus else null
             )
         }
 
@@ -377,14 +475,17 @@ fun SettingsScreen(
                 speedMeterEnabled = speedMeterEnabled,
                 speedMeterSize = speedMeterSize,
                 ffmpegAvailable = ffmpegAvailable,
-                libassAvailable = libassAvailable
+                libassAvailable = libassAvailable,
+                firstItemFocusRequester = detailFirstItemFocus
             )
         }
 
         if (activeCategory == SettingsCategory.SOURCES) {
             settingsSourcesSection(
                 sourceFilterStore = sourceFilterStore,
-                sourceFilterConfig = sourceFilterConfig
+                sourceFilterConfig = sourceFilterConfig,
+                installedStreamAddons = installedStreamAddons,
+                firstItemFocusRequester = detailFirstItemFocus
             )
         }
 
@@ -412,7 +513,14 @@ fun SettingsScreen(
                 subAddonFeedbackOkState = subAddonFeedbackOkState,
                 companionServer = companionServer,
                 companionState = companionState,
-                qrSize = qrSize
+                qrSize = qrSize,
+                firstItemFocusRequester = detailFirstItemFocus,
+                onMoveLeftToSidebar = {
+                    runCatching {
+                        categoryRequesters.getValue(SettingsCategory.ADDONS_API).requestFocus()
+                        true
+                    }.getOrDefault(false)
+                }
             )
         }
 

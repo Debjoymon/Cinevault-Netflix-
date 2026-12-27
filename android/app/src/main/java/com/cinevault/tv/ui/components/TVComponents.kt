@@ -206,8 +206,8 @@ fun Modifier.tvTextFieldFocusEscape(
                     false
                 }
             }
-            Key.DirectionLeft -> onHorizontalEscape?.invoke(FocusDirection.Left) ?: false
-            Key.DirectionRight -> onHorizontalEscape?.invoke(FocusDirection.Right) ?: false
+            Key.DirectionLeft -> if (!imeVisible) onHorizontalEscape?.invoke(FocusDirection.Left) ?: false else false
+            Key.DirectionRight -> if (!imeVisible) onHorizontalEscape?.invoke(FocusDirection.Right) ?: false else false
             else -> false
         }
     }

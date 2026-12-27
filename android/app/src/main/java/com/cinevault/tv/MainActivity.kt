@@ -318,6 +318,7 @@ fun CineVaultTVRoot(
     var activeTab by remember { mutableStateOf(TopTab.HOME) }
     var homeFocusTrigger by remember { mutableIntStateOf(0) }
     var browseFocusTrigger by remember { mutableIntStateOf(0) }
+    var settingsFocusTrigger by remember { mutableIntStateOf(0) }
     var hasHomeRows by remember { mutableStateOf(false) }
     var isTopNavFocused by remember { mutableStateOf(false) }
     var pendingTopNavFocusTab by remember { mutableStateOf<TopTab?>(null) }
@@ -575,6 +576,10 @@ fun CineVaultTVRoot(
                                     browseFocusTrigger++
                                     return true
                                 }
+                                if (activeTab == TopTab.SETTINGS) {
+                                    settingsFocusTrigger++
+                                    return true
+                                }
                                 return false
                             }
 
@@ -644,6 +649,12 @@ fun CineVaultTVRoot(
                                         )
                                         TopTab.SETTINGS -> SettingsScreen(
                                             isRouteActive = isRouteActive,
+                                            focusContentTrigger = settingsFocusTrigger,
+                                            onMoveToTopNav = {
+                                                suppressTopNavDuringBackRestore = false
+                                                requestTopNavFocus(TopTab.SETTINGS)
+                                            },
+                                            onFocusRestored = { suppressTopNavDuringBackRestore = false },
                                             onSwitchProfile = {
                                                 sharedTrailerPlayerHolder.stopAndDetach()
                                                 onSwitchProfile()

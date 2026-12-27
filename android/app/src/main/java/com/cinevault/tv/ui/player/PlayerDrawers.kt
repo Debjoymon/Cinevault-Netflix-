@@ -449,6 +449,13 @@ private val SOURCE_BADGE_SHAPE = RoundedCornerShape(4.dp)
 private val SOURCE_AUDIO_PRIORITY_SET = SOURCE_AUDIO_PRIORITY_ORDER.toHashSet()
 private val SOURCE_RES_ORDER = listOf("4K", "1080p", "720p", "480p")
 
+private data class SourceDrawerFilterCounts(
+    val resCounts: Map<String, Int>,
+    val audioCounts: Map<String, Int>,
+    val sourceCounts: Map<String, Int>,
+    val matched: List<ParsedStream>
+)
+
 @kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun SourcesDrawerDialog(
@@ -466,12 +473,14 @@ internal fun SourcesDrawerDialog(
 
     var selectedRes by remember { mutableStateOf("All") }
     var selectedAudio by remember { mutableStateOf("All") }
+    var selectedSource by remember { mutableStateOf("All") }
     var selectedSort by remember { mutableStateOf(SourceDrawerSort.DEFAULT) }
 
     // Single O(N) pass over pre-parsed metadata (zero regexes on UI thread)
-    val (resOptions, audioOptions) = remember(sources) {
+    val (resOptions, audioOptions, sourceOptions) = remember(sources) {
         val presentRes = HashSet<String>(8)
         val presentAudio = HashSet<String>(16)
+        val presentSources = LinkedHashSet<String>(8)
         for (i in 0 until sources.size) {
             val stream = sources[i]
             stream.resolution?.let { presentRes.add(it) }
@@ -479,6 +488,7 @@ internal fun SourcesDrawerDialog(
             for (j in 0 until tags.size) {
                 presentAudio.add(tags[j])
             }
+            presentSources.add(SourceFilterEngine.extractSourceName(stream))
         }
         val availRes = SOURCE_RES_ORDER.filter { it in presentRes }
         val rOpts = listOf("All") + if (availRes.isNotEmpty()) availRes else SOURCE_RES_ORDER
@@ -486,22 +496,33 @@ internal fun SourcesDrawerDialog(
         val extras = presentAudio.filter { it !in SOURCE_AUDIO_PRIORITY_SET }.sorted()
         val availLang = prioritized + extras
         val aOpts = listOf("All") + if (availLang.isNotEmpty()) availLang else listOf("Hindi", "Multi", "Dual Audio", "English")
-        rOpts to aOpts
+        val sOpts = listOf("All") + presentSources.toList()
+        Triple(rOpts, aOpts, sOpts)
+    }
+    LaunchedEffect(sourceOptions) {
+        if (selectedSource != "All" && selectedSource !in sourceOptions) {
+            selectedSource = "All"
+        }
     }
     val sortOptions = remember { SourceDrawerSort.entries.map { it.label } }
 
     // Single O(N) pass computes cross-filter counts and matching streams together
-    val (resCountMap, audioCountMap, matchedSources) = remember(sources, selectedRes, selectedAudio) {
+    val filterState = remember(sources, selectedRes, selectedAudio, selectedSource) {
         val rCounts = HashMap<String, Int>(8)
         val aCounts = HashMap<String, Int>(24)
+        val sCounts = HashMap<String, Int>(16)
         val matched = ArrayList<ParsedStream>(sources.size)
         var rTotal = 0
         var aTotal = 0
+        var sTotal = 0
         val allRes = selectedRes == "All"
         val allAudio = selectedAudio == "All"
+        val allSource = selectedSource == "All"
         for (i in 0 until sources.size) {
             val stream = sources[i]
+            val srcName = SourceFilterEngine.extractSourceName(stream)
             val resMatch = allRes || stream.resolution == selectedRes
+            val sourceMatch = allSource || srcName == selectedSource
             val tags = stream.audioTags
             var audioMatch = allAudio
             if (!allAudio) {
@@ -512,11 +533,11 @@ internal fun SourcesDrawerDialog(
                     }
                 }
             }
-            if (audioMatch) {
+            if (audioMatch && sourceMatch) {
                 rTotal++
                 stream.resolution?.let { r -> rCounts[r] = (rCounts[r] ?: 0) + 1 }
             }
-            if (resMatch) {
+            if (resMatch && sourceMatch) {
                 aTotal++
                 for (j in 0 until tags.size) {
                     val tag = tags[j]
@@ -524,13 +545,27 @@ internal fun SourcesDrawerDialog(
                 }
             }
             if (resMatch && audioMatch) {
+                sTotal++
+                sCounts[srcName] = (sCounts[srcName] ?: 0) + 1
+            }
+            if (resMatch && audioMatch && sourceMatch) {
                 matched.add(stream)
             }
         }
         rCounts["All"] = rTotal
         aCounts["All"] = aTotal
-        Triple(rCounts, aCounts, matched)
+        sCounts["All"] = sTotal
+        SourceDrawerFilterCounts(
+            resCounts = rCounts,
+            audioCounts = aCounts,
+            sourceCounts = sCounts,
+            matched = matched
+        )
     }
+    val resCountMap = filterState.resCounts
+    val audioCountMap = filterState.audioCounts
+    val sourceCountMap = filterState.sourceCounts
+    val matchedSources = filterState.matched
 
     // Pure integer/long sorting using pre-parsed sizeBytes (zero regexes)
     val filteredSources = remember(matchedSources, selectedSort) {
@@ -569,7 +604,10 @@ internal fun SourcesDrawerDialog(
         filteredSources.indexOfFirst { it.url == activeSourceUrl }
     }
     val initialSourceIndex = if (activeIndex >= 0) activeIndex else if (filteredSources.isNotEmpty()) 0 else -1
-    val hasActiveFilter = selectedRes != "All" || selectedAudio != "All" || selectedSort != SourceDrawerSort.DEFAULT
+    val hasActiveFilter = selectedRes != "All" ||
+        selectedAudio != "All" ||
+        selectedSource != "All" ||
+        selectedSort != SourceDrawerSort.DEFAULT
 
     LaunchedEffect(isLoading, sources.size) {
         if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
@@ -589,7 +627,7 @@ internal fun SourcesDrawerDialog(
         }
     }
 
-    LaunchedEffect(selectedRes, selectedAudio, selectedSort) {
+    LaunchedEffect(selectedRes, selectedAudio, selectedSource, selectedSort) {
         if (!hasAppliedInitialFocus) return@LaunchedEffect
         if (filteredSources.isNotEmpty()) {
             listState.scrollToItem(0)
@@ -646,7 +684,7 @@ internal fun SourcesDrawerDialog(
                         )
                         val countSummary = when {
                             isLoading && sources.isEmpty() -> "Finding streams…"
-                            selectedRes != "All" || selectedAudio != "All" ->
+                            selectedRes != "All" || selectedAudio != "All" || selectedSource != "All" ->
                                 "$title · ${filteredSources.size} of ${sources.size} stream${if (sources.size == 1) "" else "s"}"
                             else ->
                                 "$title · ${sources.size} stream${if (sources.size == 1) "" else "s"}"
@@ -676,6 +714,14 @@ internal fun SourcesDrawerDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    CineFilterDropdown(
+                        label = "Source",
+                        selectedOption = selectedSource,
+                        options = sourceOptions,
+                        onSelectOption = { selectedSource = it },
+                        isFiltered = selectedSource != "All",
+                        optionBadge = { option -> (sourceCountMap[option] ?: 0).toString() }
+                    )
                     CineFilterDropdown(
                         label = "Audio",
                         selectedOption = selectedAudio,
@@ -730,7 +776,7 @@ internal fun SourcesDrawerDialog(
                     ) {
                         Text(
                             text = if (sources.isNotEmpty() && hasActiveFilter) {
-                                "No streams match the selected Audio or Quality filter."
+                                "No streams match the selected Source, Audio, or Quality filter."
                             } else {
                                 "No direct video sources available."
                             },
@@ -744,6 +790,7 @@ internal fun SourcesDrawerDialog(
                                 onClick = {
                                     selectedRes = "All"
                                     selectedAudio = "All"
+                                    selectedSource = "All"
                                     selectedSort = SourceDrawerSort.DEFAULT
                                 }
                             )

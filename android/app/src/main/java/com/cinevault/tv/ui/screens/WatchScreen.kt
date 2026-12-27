@@ -119,7 +119,8 @@ import kotlinx.coroutines.withContext
 private data class WatchSourceIndex(
     val filterResult: FilteredSourcesResult = FilteredSourcesResult(emptyList(), 0),
     val availableResolutions: List<String> = emptyList(),
-    val availableLanguages: List<String> = emptyList()
+    val availableLanguages: List<String> = emptyList(),
+    val availableSources: List<String> = emptyList()
 )
 
 private fun buildWatchSourceIndex(filterResult: FilteredSourcesResult): WatchSourceIndex {
@@ -127,6 +128,7 @@ private fun buildWatchSourceIndex(filterResult: FilteredSourcesResult): WatchSou
     if (matched.isEmpty()) return WatchSourceIndex(filterResult = filterResult)
     val presentRes = HashSet<String>(8)
     val presentLangs = HashSet<String>(16)
+    val presentSources = LinkedHashSet<String>(8)
     for (i in 0 until matched.size) {
         val s = matched[i]
         s.resolution?.let { presentRes.add(it) }
@@ -134,13 +136,15 @@ private fun buildWatchSourceIndex(filterResult: FilteredSourcesResult): WatchSou
         for (j in 0 until tags.size) {
             presentLangs.add(tags[j])
         }
+        presentSources.add(SourceFilterEngine.extractSourceName(s))
     }
     val resList = listOf("4K", "1080p", "720p", "480p").filter { it in presentRes }
     val langList = presentLangs.sorted()
     return WatchSourceIndex(
         filterResult = filterResult,
         availableResolutions = resList,
-        availableLanguages = langList
+        availableLanguages = langList,
+        availableSources = presentSources.toList()
     )
 }
 
@@ -248,6 +252,7 @@ fun WatchScreen(
 
     var selectedResolution by remember { mutableStateOf("All") }
     var selectedLanguage by remember { mutableStateOf("All") }
+    var selectedSource by remember { mutableStateOf("All") }
     var bypassSourceFilters by remember(target.id) { mutableStateOf(false) }
 
     var activeStream by remember(target.id) { mutableStateOf(initialAutoStream) }
@@ -305,7 +310,10 @@ fun WatchScreen(
             val result = if (bypassSourceFilters) {
                 SourceFilterEngine.filterAndSort(
                     direct,
-                    sourceFilterConfig.copy(excludedTags = emptySet())
+                    sourceFilterConfig.copy(
+                        excludedTags = emptySet(),
+                        excludedSources = emptySet()
+                    )
                 )
             } else {
                 SourceFilterEngine.filterAndSort(direct, sourceFilterConfig)
@@ -318,18 +326,26 @@ fun WatchScreen(
     val directPlayableCount = playableStreams.size + excludedSourceCount
     val availableResolutions = sourceIndex.availableResolutions
     val availableLanguages = sourceIndex.availableLanguages
-    val filteredStreams = remember(playableStreams, selectedResolution, selectedLanguage) {
-        if (selectedResolution == "All" && selectedLanguage == "All") {
+    val availableSources = sourceIndex.availableSources
+    LaunchedEffect(availableSources) {
+        if (selectedSource != "All" && selectedSource !in availableSources) {
+            selectedSource = "All"
+        }
+    }
+    val filteredStreams = remember(playableStreams, selectedResolution, selectedLanguage, selectedSource) {
+        if (selectedResolution == "All" && selectedLanguage == "All" && selectedSource == "All") {
             playableStreams
         } else {
             playableStreams.filter { s ->
                 (selectedResolution == "All" || s.resolution == selectedResolution) &&
-                    (selectedLanguage == "All" || selectedLanguage in s.audioTags)
+                    (selectedLanguage == "All" || selectedLanguage in s.audioTags) &&
+                    (selectedSource == "All" || SourceFilterEngine.extractSourceName(s) == selectedSource)
             }
         }
     }
     val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
     val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
+    val sourceOptions = remember(availableSources) { listOf("All") + availableSources }
     val downloadsById = remember(downloads) { downloads.associateBy { it.id } }
 
     val currentEpisodeName = episodes.firstOrNull { it.episodeNumber == selectedEpisode }?.name
@@ -506,6 +522,7 @@ fun WatchScreen(
                 if (excludedSourceCount > 0 || bypassSourceFilters) headerCount++
                 if (availableResolutions.isNotEmpty()) headerCount++
                 if (availableLanguages.isNotEmpty()) headerCount++
+                if (availableSources.isNotEmpty()) headerCount++
                 streamFocusGuard.arm(targetId)
                 sourceListState.scrollIfNeededForFocus(headerCount + streamIdx)
                 requestFocusWithRetry(
@@ -905,6 +922,7 @@ fun WatchScreen(
                                             selectedEpisode -= 1
                                             selectedResolution = "All"
                                             selectedLanguage = "All"
+                                            selectedSource = "All"
                                             scope.launch { fetchAddonStreams(imdbId) }
                                         }
                                     )
@@ -917,6 +935,7 @@ fun WatchScreen(
                                             selectedEpisode += 1
                                             selectedResolution = "All"
                                             selectedLanguage = "All"
+                                            selectedSource = "All"
                                             scope.launch { fetchAddonStreams(imdbId) }
                                         }
                                     )
@@ -936,6 +955,7 @@ fun WatchScreen(
                                 selectedEpisode = 1
                                 selectedResolution = "All"
                                 selectedLanguage = "All"
+                                selectedSource = "All"
                                 scope.launch {
                                     episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, s) }.getOrDefault(emptyList())
                                     fetchAddonStreams(imdbId)
@@ -959,6 +979,7 @@ fun WatchScreen(
                                         selectedEpisode = ep
                                         selectedResolution = "All"
                                         selectedLanguage = "All"
+                                        selectedSource = "All"
                                         scope.launch { fetchAddonStreams(imdbId) }
                                     }
                                 )
@@ -1024,8 +1045,12 @@ fun WatchScreen(
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                val excludedLabels = buildList {
+                                    addAll(sourceFilterConfig.excludedTags.map { it.label })
+                                    addAll(sourceFilterConfig.excludedSources)
+                                }
                                 Text(
-                                    text = "Excluded: ${sourceFilterConfig.excludedTags.joinToString(", ") { it.label }}",
+                                    text = "Excluded: ${excludedLabels.joinToString(", ")}",
                                     color = CineTextSecondary,
                                     fontSize = 13.sp
                                 )
@@ -1107,6 +1132,22 @@ fun WatchScreen(
                                         text = lang,
                                         isSelected = selectedLanguage == lang,
                                         onClick = { selectedLanguage = lang }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (availableSources.isNotEmpty()) {
+                        item(key = "source_filters", contentType = "filter_row") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.focusRestorer()
+                            ) {
+                                items(sourceOptions, key = { "src_$it" }, contentType = { "source_chip" }) { src ->
+                                    CineChip(
+                                        text = if (src == "All") "All Sources" else src,
+                                        isSelected = selectedSource == src,
+                                        onClick = { selectedSource = src }
                                     )
                                 }
                             }
