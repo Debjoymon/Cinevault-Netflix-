@@ -191,14 +191,15 @@ class TrailerRepository(
         val created = inFlightScope.async {
             coroutineScope {
                 val videosDeferred = async {
-                    runCatching { tmdbService.fetchVideos(item.id, mediaType) }.getOrNull().orEmpty()
+                    runCatching { tmdbService.fetchVideos(item.id, mediaType) }
                 }
                 val enrichmentDeferred = async {
                     if (heroDetail != null) null
                     else runCatching { tmdbService.fetchQuickCardEnrichment(item.id, mediaType) }.getOrNull()
                 }
 
-                val videos = videosDeferred.await()
+                val videosResult = videosDeferred.await()
+                val videos = videosResult.getOrNull().orEmpty()
                 val enrichment = enrichmentDeferred.await()
                 val bestVideo = tmdbService.selectBestTrailer(
                     videos = videos,
@@ -221,7 +222,9 @@ class TrailerRepository(
                         ?: heroDetail?.overview?.takeIf { it.isNotBlank() }
                         ?: item.overview?.takeIf { it.isNotBlank() }
                 )
-                cache.put(cacheKey, meta)
+                if (videosResult.isSuccess || meta.source != null) {
+                    cache.put(cacheKey, meta)
+                }
                 meta
             }
         }
@@ -304,6 +307,13 @@ class TrailerRepository(
             return info.lowMemory || info.totalMem in 1L until 1_500_000_000L
         }
 
+        fun isUnderMemoryPressure(context: Context): Boolean {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            return info.lowMemory
+        }
+
         fun canAutoplay(
             context: Context,
             autoplaySettingEnabled: Boolean,
@@ -315,8 +325,7 @@ class TrailerRepository(
             if (isScrollingFast) return false
             if (isHeroTrailerPlaying) return false
             if (!networkMonitor.isConnected.value) return false
-            if (networkMonitor.isMeteredOrDataSaver()) return false
-            if (isLowRamDevice(context)) return false
+            if (isUnderMemoryPressure(context)) return false
             return true
         }
 

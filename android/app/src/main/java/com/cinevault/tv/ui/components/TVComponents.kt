@@ -36,6 +36,7 @@ import coil.size.Scale
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.LocalAnimatedVisibilityScope
 import com.cinevault.tv.LocalSharedTransitionScope
+import com.cinevault.tv.LocalTrailerPreviewPlayerHolder
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -919,6 +920,7 @@ fun MoviePosterCardTV(
     val sharedTransitionScope = LocalSharedTransitionScope.current
     val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
     val activeSharedCardKey = LocalActiveSharedCardKey.current
+    val trailerPlayerHolder = LocalTrailerPreviewPlayerHolder.current
     val isSharedActive = activeSharedCardKey?.value == cardKey
 
     val sharedPosterModifier = if (isSharedActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
@@ -953,6 +955,7 @@ fun MoviePosterCardTV(
     ) {
         CineInteractiveSurface(
             onClick = {
+                trailerPlayerHolder?.stopAndDetach(posterPreviewCardKey(cardKey))
                 activeSharedCardKey?.value = cardKey
                 onClick()
             },
@@ -994,6 +997,16 @@ fun MoviePosterCardTV(
                 } else {
                     PosterFallbackBox(title = item.displayTitle)
                 }
+
+                // Inline 3-second dwell trailer inside the focused poster card
+                val hasBottomProgress = !isCompleted && progressFraction > 0.04
+                PosterCardTrailerOverlay(
+                    item = item,
+                    cardKey = cardKey,
+                    isFocused = isFocused,
+                    mutedBadgeAlignment = if (hasBottomProgress) Alignment.TopStart else Alignment.BottomEnd,
+                    mutedBadgePadding = 8.dp
+                )
 
                 // Top-Right Rating Pill
                 if (personalRating != null) {

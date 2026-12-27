@@ -1,7 +1,6 @@
 package com.cinevault.tv.ui.components
 
 import android.content.Context
-import android.view.ViewGroup
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -25,10 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -36,10 +33,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -88,7 +83,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
@@ -497,7 +491,7 @@ fun ShowcaseRowTV(
         }
     }
 
-    // Start gentle Ken Burns motion and silent preview trailer only after the viewer settles on a card.
+    // Start gentle Ken Burns motion after settling, and play inline preview trailer after 3 seconds of dwell.
     var settledOnCard by remember(activeItemKey) { mutableStateOf(false) }
     var dwellForTrailer by remember(activeItemKey) { mutableStateOf(false) }
     LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, autoplayAllowed) {
@@ -507,7 +501,7 @@ fun ShowcaseRowTV(
         delay(240L)
         settledOnCard = true
         if (!autoplayAllowed) return@LaunchedEffect
-        delay(760L)
+        delay(CARD_TRAILER_DWELL_MS - 240L)
         dwellForTrailer = true
     }
     val shouldPlayActiveVideo = dwellForTrailer &&
@@ -1267,74 +1261,16 @@ private fun ShowcaseVideoOverlay(
     playerHolder: TrailerPreviewPlayerHolder,
     onVideoShowingChanged: (Boolean) -> Unit
 ) {
-    val activeVideoKey by playerHolder.activeCardKey.collectAsState()
-    val isVideoReady by playerHolder.isVideoReady.collectAsState()
-    val hasPlayerError by playerHolder.hasError.collectAsState()
-    val showVideoLayer = activeVideoKey == cardKey && isVideoReady && !hasPlayerError
-
-    val videoAlpha by animateFloatAsState(
-        targetValue = if (showVideoLayer) 1f else 0f,
-        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-        label = "showcaseVideoAlpha"
+    InlineCardVideoOverlay(
+        cardKey = cardKey,
+        trailerSource = trailerSource,
+        playerHolder = playerHolder,
+        onVideoShowingChanged = onVideoShowingChanged,
+        centerCropYouTube = true,
+        mutedBadgeAlignment = Alignment.TopEnd,
+        mutedBadgePadding = 12.dp,
+        mutedBadgeSize = 26.dp
     )
-
-    LaunchedEffect(showVideoLayer) {
-        onVideoShowingChanged(showVideoLayer)
-    }
-
-    LaunchedEffect(cardKey, trailerSource) {
-        playerHolder.play(cardKey = cardKey, source = trailerSource, muted = true)
-    }
-
-    DisposableEffect(cardKey, playerHolder) {
-        onDispose {
-            onVideoShowingChanged(false)
-            playerHolder.stopAndDetach(cardKey)
-        }
-    }
-
-    if (!hasPlayerError) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            when (trailerSource) {
-                is TrailerSource.DirectStream -> {
-                    AndroidView(
-                        factory = { ctx -> playerHolder.getOrCreateExoPlayerView(ctx) },
-                        onRelease = { view -> (view.parent as? ViewGroup)?.removeView(view) },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = videoAlpha }
-                    )
-                }
-                is TrailerSource.YouTube -> {
-                    AndroidView(
-                        factory = { ctx -> playerHolder.getOrCreateYouTubePlayerView(ctx) },
-                        onRelease = { view -> (view.parent as? ViewGroup)?.removeView(view) },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = videoAlpha }
-                    )
-                }
-            }
-            if (showVideoLayer) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 12.dp, top = 12.dp)
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeOff,
-                        contentDescription = "Preview muted",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
-    }
 }
 
 @Composable

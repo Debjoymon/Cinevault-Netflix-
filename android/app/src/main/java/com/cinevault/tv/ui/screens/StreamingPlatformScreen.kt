@@ -444,7 +444,7 @@ fun StreamingPlatformScreen(
     val accentColor = Color(platform.accentHex)
     val darkTint = Color(platform.darkSurfaceHex)
     val hasActiveFilter = selectedMediaType != "all" || selectedGenreId != null || browseMode != "hub"
-    val heroTrailerRepo = remember(tmdb) { TrailerRepository(tmdb) }
+    val heroTrailerRepo = app.trailerRepository
     val heroItems = remember(hubRows) {
         hubRows
             .flatMap { it.items }

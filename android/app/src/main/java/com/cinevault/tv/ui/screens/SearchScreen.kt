@@ -75,10 +75,13 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
+import com.cinevault.tv.LocalTrailerPreviewPlayerHolder
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
+import com.cinevault.tv.ui.components.PosterCardTrailerOverlay
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.ProvideTVStableScroll
+import com.cinevault.tv.ui.components.posterPreviewCardKey
 import com.cinevault.tv.ui.components.prefetchPosterCards
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
@@ -769,8 +772,12 @@ private fun SearchPosterTile(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val trailerPlayerHolder = LocalTrailerPreviewPlayerHolder.current
     var isFocused by remember { mutableStateOf(false) }
     val isPerson = item.resolvedMediaType == MediaType.PERSON
+    val previewCardKey = remember(item.id, item.resolvedMediaType) {
+        "search_${item.resolvedMediaType.rawValue}_${item.id}"
+    }
     val imageUrl = item.cardPosterURL ?: item.posterURL
     val shape = RoundedCornerShape(SEARCH_CARD_CORNER)
 
@@ -805,7 +812,10 @@ private fun SearchPosterTile(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 role = Role.Button,
-                onClick = onClick
+                onClick = {
+                    trailerPlayerHolder?.stopAndDetach(posterPreviewCardKey(previewCardKey))
+                    onClick()
+                }
             )
     ) {
         if (request != null) {
@@ -823,6 +833,16 @@ private fun SearchPosterTile(
             }
         } else {
             PosterFallbackBox(title = item.displayTitle)
+        }
+
+        if (!isPerson) {
+            PosterCardTrailerOverlay(
+                item = item,
+                cardKey = previewCardKey,
+                isFocused = isFocused,
+                mutedBadgeAlignment = Alignment.BottomEnd,
+                mutedBadgePadding = 7.dp
+            )
         }
 
         // Only show a bottom name gradient for person headshots (posters are pure art like the target UI).

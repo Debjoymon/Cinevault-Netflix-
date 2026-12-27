@@ -60,6 +60,28 @@ class LibraryStore(
     }
 
     private val stateLock = Any()
+    @Volatile private var suffix = profileSuffix(ProfileStore(appContext).activeId)
+
+    fun switchProfile(id: String) = synchronized(stateLock) {
+        suffix = profileSuffix(id)
+        _entries.value = loadEntries()
+        _recentHistory.value = loadRecent()
+        _continueWatching.value = loadContinueWatching()
+        _recentSearches.value = loadSearches()
+        _dismissedIds.value = loadDismissed()
+        _watchedEpisodes.value = loadWatchedEpisodes()
+        entriesDirty = true; recentDirty = true; continueDirty = true
+        searchesDirty = true; dismissedDirty = true; watchedEpisodesDirty = true
+    }
+
+    fun deleteProfileData(id: String) {
+        if (id == MAIN_PROFILE) return
+        ioScope.launch {
+            val editor = prefs.edit()
+            prefs.all.keys.filter { it.endsWith(profileSuffix(id)) }.forEach { editor.remove(it) }
+            editor.apply()
+        }
+    }
     private var entriesDirty = false
     private var recentDirty = false
     private var continueDirty = false
@@ -68,13 +90,13 @@ class LibraryStore(
     private var dismissedDirty = false
     private var watchedEpisodesDirty = false
 
-    private val entriesKey = "cinevault.tv.library.entries.v1"
-    private val recentKey = "cinevault.tv.library.recent.v1"
-    private val continueWatchingKey = "cinevault.tv.library.continueWatching.v1"
-    private val searchesKey = "cinevault.tv.searches.v1"
+    private val entriesKey get() = "cinevault.tv.library.entries.v1" + suffix
+    private val recentKey get() = "cinevault.tv.library.recent.v1" + suffix
+    private val continueWatchingKey get() = "cinevault.tv.library.continueWatching.v1" + suffix
+    private val searchesKey get() = "cinevault.tv.searches.v1" + suffix
     private val addonsKey = "cinevault.tv.addons.v1"
-    private val dismissedKey = "cinevault.tv.dismissed.v1"
-    private val watchedEpisodesKey = "cinevault.tv.library.watchedEpisodes.v1"
+    private val dismissedKey get() = "cinevault.tv.dismissed.v1" + suffix
+    private val watchedEpisodesKey get() = "cinevault.tv.library.watchedEpisodes.v1" + suffix
 
     private val _entries = MutableStateFlow<Map<String, LibraryEntry>>(emptyMap())
     val entries: StateFlow<Map<String, LibraryEntry>> = _entries.asStateFlow()
@@ -153,25 +175,29 @@ class LibraryStore(
     private fun persistEntries(map: Map<String, LibraryEntry>) {
         synchronized(stateLock) { entriesDirty = true }
         val snapshot = map.toMap()
-        ioScope.launch { prefs.edit().putString(entriesKey, json.encodeToString(snapshot)).apply() }
+        val key = entriesKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistRecent(list: List<RecentHistoryItem>) {
         synchronized(stateLock) { recentDirty = true }
         val snapshot = list.toList()
-        ioScope.launch { prefs.edit().putString(recentKey, json.encodeToString(snapshot)).apply() }
+        val key = recentKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistContinueWatching(list: List<PlaybackProgressItem>) {
         synchronized(stateLock) { continueDirty = true }
         val snapshot = list.toList()
-        ioScope.launch { prefs.edit().putString(continueWatchingKey, json.encodeToString(snapshot)).apply() }
+        val key = continueWatchingKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistSearches(list: List<String>) {
         synchronized(stateLock) { searchesDirty = true }
         val snapshot = list.toList()
-        ioScope.launch { prefs.edit().putString(searchesKey, json.encodeToString(snapshot)).apply() }
+        val key = searchesKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistAddons(list: List<InstalledAddon>) {
@@ -183,13 +209,15 @@ class LibraryStore(
     private fun persistDismissed(ids: Set<String>) {
         synchronized(stateLock) { dismissedDirty = true }
         val snapshot = ids.toSet()
-        ioScope.launch { prefs.edit().putString(dismissedKey, json.encodeToString(snapshot)).apply() }
+        val key = dismissedKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
 
     private fun persistWatchedEpisodes(keys: Set<String>) {
         synchronized(stateLock) { watchedEpisodesDirty = true }
         val snapshot = keys.toSet()
-        ioScope.launch { prefs.edit().putString(watchedEpisodesKey, json.encodeToString(snapshot)).apply() }
+        val key = watchedEpisodesKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
 
     fun episodeWatchKey(tmdbId: Int, season: Int, episode: Int): String = "$tmdbId:S${season}E${episode}"

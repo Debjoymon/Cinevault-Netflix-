@@ -2,13 +2,17 @@ package com.cinevault.tv.player
 
 import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.graphics.Rect
 import android.media.AudioAttributes as AndroidAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -37,8 +41,31 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
+ * Inert host container for embedded ExoPlayer / YouTube WebView previews.
+ * Ensures D-pad focus and KEYCODE_BACK are never stolen, and isolates AndroidView
+ * onRelease cleanup to this container so departing cards cannot detach a shared player
+ * that was already moved to a newly focused card.
+ */
+class NonInteractiveTrailerHost(context: Context) : FrameLayout(context) {
+    init {
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isClickable = false
+        isLongClickable = false
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean = false
+    override fun dispatchKeyEventPreIme(event: KeyEvent?): Boolean = false
+    override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
+    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+    override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean = false
+}
+
+/**
  * Holds ONE shared Media3 ExoPlayer instance and ONE shared YouTubePlayerView instance
- * that move between expanded Home row cards on demand. Never preloads offscreen cards.
+ * that move between expanded Home row cards, platform showcase cards, and focused poster cards.
  */
 @OptIn(UnstableApi::class)
 class TrailerPreviewPlayerHolder(
@@ -146,10 +173,36 @@ class TrailerPreviewPlayerHolder(
             enableAutomaticInitialization = false
             setBackgroundColor(AndroidColor.TRANSPARENT)
             disableFocusRecursively(this)
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    v.post { flushPendingYouTubeOnAttach(v) }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            })
         }
         youTubePlayerView = created
         initializeYouTubeView(created, context)
         return created
+    }
+
+    private fun flushPendingYouTubeOnAttach(view: View) {
+        if (isReleased || !view.isAttachedToWindow || isPaused) return
+        val yt = activeYouTubePlayer ?: return
+        val src = currentSource as? TrailerSource.YouTube ?: return
+        if (currentActiveCardKey == null) return
+        applyYouTubeMuteState(yt, currentMuted)
+        val queued = pendingYouTubeKey
+        if (queued != null) {
+            currentYouTubeKey = queued
+            pendingYouTubeKey = null
+            yt.loadVideo(queued, 0f)
+        } else if (currentYouTubeKey == src.videoKey && !_isVideoReady.value) {
+            yt.play()
+        } else if (currentYouTubeKey != src.videoKey) {
+            currentYouTubeKey = src.videoKey
+            yt.loadVideo(src.videoKey, 0f)
+        }
     }
 
     /**
@@ -217,6 +270,12 @@ class TrailerPreviewPlayerHolder(
                                 applyYouTubeMuteState(youTubePlayer, currentMuted)
                                 if (currentActiveCardKey != null) {
                                     _isVideoReady.value = true
+                                }
+                            }
+                            PlayerConstants.PlayerState.VIDEO_CUED -> {
+                                if (currentActiveCardKey != null && !isPaused) {
+                                    applyYouTubeMuteState(youTubePlayer, currentMuted)
+                                    youTubePlayer.play()
                                 }
                             }
                             PlayerConstants.PlayerState.ENDED -> {
@@ -332,10 +391,12 @@ class TrailerPreviewPlayerHolder(
     private fun playYouTube(videoKey: String, muted: Boolean) {
         syncAudioFocus(muted)
         val player = activeYouTubePlayer
-        if (player == null) {
+        val view = youTubePlayerView
+        if (player == null || view == null || !view.isAttachedToWindow) {
             pendingYouTubeKey = videoKey
             return
         }
+        pendingYouTubeKey = null
         applyYouTubeMuteState(player, muted)
         if (currentYouTubeKey != videoKey) {
             currentYouTubeKey = videoKey

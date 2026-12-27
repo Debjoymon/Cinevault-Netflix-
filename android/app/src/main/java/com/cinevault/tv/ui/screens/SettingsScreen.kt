@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -35,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cinevault.tv.CineVaultApplication
+import com.cinevault.tv.data.ProfileStore
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.network.CompanionSetupServer
 import com.cinevault.tv.network.SetupAddonInfo
@@ -58,7 +62,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(isRouteActive: Boolean = true) {
+fun SettingsScreen(
+    isRouteActive: Boolean = true,
+    onSwitchProfile: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
     val store = app.libraryStore
@@ -70,6 +78,10 @@ fun SettingsScreen(isRouteActive: Boolean = true) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
+    val activeProfileName = remember(context) {
+        val ps = ProfileStore(context)
+        ps.load().firstOrNull { it.id == ps.activeId }?.name ?: "User"
+    }
 
     val viewport = LocalTVViewport.current
     val hPad = viewport.horizontalPadding
@@ -311,6 +323,17 @@ fun SettingsScreen(isRouteActive: Boolean = true) {
                 }
 
         if (activeCategory == SettingsCategory.APPEARANCE) {
+            if (onSwitchProfile != null) {
+                item(key = "settings_switch_profile") {
+                    SettingsRow(
+                        title = "Switch Profile",
+                        description = "Open the profile picker to switch viewers or manage profiles. Watch history and lists are kept separate per profile.",
+                        value = activeProfileName,
+                        icon = Icons.Default.Person,
+                        onClick = onSwitchProfile
+                    )
+                }
+            }
             settingsGeneralSection(
                 layoutStore = layoutStore,
                 autoplayPreviews = autoplayPreviews

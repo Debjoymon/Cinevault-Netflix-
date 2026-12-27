@@ -1,5 +1,8 @@
 package com.cinevault.tv
 
+import com.cinevault.tv.ui.screens.ProfileScreen
+import com.cinevault.tv.ui.screens.IntroScreen
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -94,6 +97,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cinevault.tv.data.ProfileStore
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.ProductionCompany
 import com.cinevault.tv.model.StreamingPlatform
@@ -231,10 +238,50 @@ class MainActivity : ComponentActivity() {
         setContent {
             CineVaultTVTheme {
                 val pendingId by deepLinkWatchId
-                CineVaultTVRoot(
-                    pendingWatchId = pendingId,
-                    onConsumePendingWatch = { deepLinkWatchId.value = null }
-                )
+                // Intro plays once per launch; skipped when opened from a "watch" link.
+                var showIntro by rememberSaveable { mutableStateOf(deepLinkWatchId.value == null) }
+                var profileChosen by rememberSaveable { mutableStateOf(deepLinkWatchId.value != null) }
+                var returningFromHome by remember { mutableStateOf(false) }
+                LaunchedEffect(pendingId) {
+                    if (pendingId != null) {
+                        showIntro = false
+                        profileChosen = true
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onPreviewKeyEvent { showIntro } // ignore remote keys during the intro
+                ) {
+                    if (profileChosen) {
+                        CineVaultTVRoot(
+                            pendingWatchId = pendingId,
+                            onConsumePendingWatch = { deepLinkWatchId.value = null },
+                            onSwitchProfile = {
+                                returningFromHome = true
+                                profileChosen = false
+                            }
+                        )
+                    } else if (!showIntro) {
+                        ProfileScreen(
+                            onSelected = {
+                                returningFromHome = false
+                                profileChosen = true
+                            },
+                            onCancel = if (returningFromHome) {
+                                {
+                                    returningFromHome = false
+                                    profileChosen = true
+                                }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                    if (showIntro) {
+                        IntroScreen(onFinished = { showIntro = false })
+                    }
+                }
             }
         }
     }
@@ -260,7 +307,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun CineVaultTVRoot(
     pendingWatchId: String? = null,
-    onConsumePendingWatch: () -> Unit = {}
+    onConsumePendingWatch: () -> Unit = {},
+    onSwitchProfile: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -300,6 +348,19 @@ fun CineVaultTVRoot(
     }
     val activeSharedCardKey = remember { mutableStateOf<String?>(null) }
     val saveableStateHolder = rememberSaveableStateHolder()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, sharedTrailerPlayerHolder) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                sharedTrailerPlayerHolder.pauseForLifecycle()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     DisposableEffect(sharedTrailerPlayerHolder) {
         onDispose {
@@ -548,7 +609,13 @@ fun CineVaultTVRoot(
                                     TopTab.LIBRARY -> LibraryScreen(
                                         onOpenDetail = ::openDetail
                                     )
-                                    TopTab.SETTINGS -> SettingsScreen(isRouteActive = isRouteActive)
+                                    TopTab.SETTINGS -> SettingsScreen(
+                                        isRouteActive = isRouteActive,
+                                        onSwitchProfile = {
+                                            sharedTrailerPlayerHolder.stopAndDetach()
+                                            onSwitchProfile()
+                                        }
+                                    )
                                 }
                             }
 
@@ -721,13 +788,16 @@ fun CineVaultTVRoot(
                 .weight(1f)
                 .fillMaxWidth()
         ) { route ->
+            val routeIsActive = route == currentRoute
             CompositionLocalProvider(
                 LocalAnimatedVisibilityScope provides this@AnimatedContent,
-                LocalActiveSharedCardKey provides activeSharedCardKey
+                LocalActiveSharedCardKey provides activeSharedCardKey,
+                LocalTrailerPreviewPlayerHolder provides sharedTrailerPlayerHolder,
+                LocalIsRouteActive provides routeIsActive
             ) {
                 RouteContent(
                     route = route,
-                    isRouteActive = route == currentRoute
+                    isRouteActive = routeIsActive
                 )
             }
         }
@@ -863,6 +933,15 @@ private fun CineTopNavBarTV(
                             right = searchRequester
                         }
                 ) {
+                    val context = LocalContext.current
+                    val profileColorHex = remember(context) {
+                        val ps = ProfileStore(context)
+                        val active = ps.load().firstOrNull { it.id == ps.activeId }
+                        val palette = listOf(
+                            Color(0xFF1F80E0), Color(0xFFE5A00D), Color(0xFF2FA56B), Color(0xFFD93A3A), Color(0xFF8A55D7)
+                        )
+                        active?.let { palette[it.color.mod(palette.size)] }
+                    }
                     val avatarDefaultBrush = remember {
                         Brush.linearGradient(listOf(Color(0xFF7B2FF7), Color(0xFF3A7BD5)))
                     }
@@ -871,10 +950,10 @@ private fun CineTopNavBarTV(
                         modifier = Modifier
                             .fillMaxSize()
                             .then(
-                                if (settingsSelected) {
-                                    Modifier.background(Color.White)
-                                } else {
-                                    Modifier.background(avatarDefaultBrush)
+                                when {
+                                    settingsSelected -> Modifier.background(Color.White)
+                                    profileColorHex != null -> Modifier.background(profileColorHex)
+                                    else -> Modifier.background(avatarDefaultBrush)
                                 }
                             )
                     ) {
