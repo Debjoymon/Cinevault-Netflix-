@@ -114,12 +114,14 @@ internal fun LazyListScope.settingsSourcesSection(
     item(key = "sources_sort_order") {
         var showSortDialog by remember { mutableStateOf(false) }
         val rowFocus = remember { FocusRequester() }
+        var rowFocused by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         SettingsRow(
             title = "Sort order",
             description = sourceFilterConfig.sortPriority.description,
             value = sourceFilterConfig.sortPriority.label,
             onClick = { showSortDialog = true },
+            onFocusStateChange = { rowFocused = it },
             modifier = Modifier.focusRequester(rowFocus)
         )
         if (showSortDialog) {
@@ -138,8 +140,11 @@ internal fun LazyListScope.settingsSourcesSection(
                 onDismiss = {
                     showSortDialog = false
                     scope.launch {
-                        withFrameNanos { }
-                        runCatching { rowFocus.requestFocus() }
+                        requestFocusUntilFocused(
+                            focusRequester = rowFocus,
+                            isFocused = { rowFocused },
+                            maxAttempts = 24
+                        )
                     }
                 }
             )
@@ -149,6 +154,7 @@ internal fun LazyListScope.settingsSourcesSection(
     item(key = "sources_excluded_tags") {
         var showExcludeDialog by remember { mutableStateOf(false) }
         val rowFocus = remember { FocusRequester() }
+        var rowFocused by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val excludedCount = sourceFilterConfig.excludedTags.size
         SettingsRow(
@@ -160,6 +166,7 @@ internal fun LazyListScope.settingsSourcesSection(
             },
             value = if (excludedCount == 0) "None" else "$excludedCount hidden",
             onClick = { showExcludeDialog = true },
+            onFocusStateChange = { rowFocused = it },
             modifier = Modifier.focusRequester(rowFocus)
         )
         if (showExcludeDialog) {
@@ -170,8 +177,11 @@ internal fun LazyListScope.settingsSourcesSection(
                 onDismiss = {
                     showExcludeDialog = false
                     scope.launch {
-                        withFrameNanos { }
-                        runCatching { rowFocus.requestFocus() }
+                        requestFocusUntilFocused(
+                            focusRequester = rowFocus,
+                            isFocused = { rowFocused },
+                            maxAttempts = 24
+                        )
                     }
                 }
             )
@@ -181,6 +191,7 @@ internal fun LazyListScope.settingsSourcesSection(
     item(key = "sources_excluded_providers") {
         var showProvidersDialog by remember { mutableStateOf(false) }
         val rowFocus = remember { FocusRequester() }
+        var rowFocused by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val availableProviders = remember(installedStreamAddons, sourceFilterConfig.excludedSources) {
             (installedStreamAddons + sourceFilterConfig.excludedSources)
@@ -203,6 +214,7 @@ internal fun LazyListScope.settingsSourcesSection(
             },
             enabled = availableProviders.isNotEmpty(),
             onClick = { showProvidersDialog = true },
+            onFocusStateChange = { rowFocused = it },
             modifier = Modifier.focusRequester(rowFocus)
         )
         if (showProvidersDialog) {
@@ -214,8 +226,11 @@ internal fun LazyListScope.settingsSourcesSection(
                 onDismiss = {
                     showProvidersDialog = false
                     scope.launch {
-                        withFrameNanos { }
-                        runCatching { rowFocus.requestFocus() }
+                        requestFocusUntilFocused(
+                            focusRequester = rowFocus,
+                            isFocused = { rowFocused },
+                            maxAttempts = 24
+                        )
                     }
                 }
             )
@@ -225,6 +240,7 @@ internal fun LazyListScope.settingsSourcesSection(
     item(key = "sources_preferred_languages") {
         var showLanguageDialog by remember { mutableStateOf(false) }
         val rowFocus = remember { FocusRequester() }
+        var rowFocused by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val langValue = if (sourceFilterConfig.preferredLanguages.isEmpty()) {
             "Any"
@@ -236,6 +252,7 @@ internal fun LazyListScope.settingsSourcesSection(
             description = "Tap languages in priority order (1st = highest priority)",
             value = langValue,
             onClick = { showLanguageDialog = true },
+            onFocusStateChange = { rowFocused = it },
             modifier = Modifier.focusRequester(rowFocus)
         )
         if (showLanguageDialog) {
@@ -246,8 +263,11 @@ internal fun LazyListScope.settingsSourcesSection(
                 onDismiss = {
                     showLanguageDialog = false
                     scope.launch {
-                        withFrameNanos { }
-                        runCatching { rowFocus.requestFocus() }
+                        requestFocusUntilFocused(
+                            focusRequester = rowFocus,
+                            isFocused = { rowFocused },
+                            maxAttempts = 24
+                        )
                     }
                 }
             )
@@ -314,7 +334,12 @@ internal fun LazyListScope.settingsSourcesSection(
                 description = "Restore default sort order, clear exclusions, and re-enable auto-play & preload",
                 icon = Icons.Default.Refresh,
                 showChevron = false,
-                onClick = { sourceFilterStore.resetAll() },
+                onClick = {
+                    if (firstItemFocusRequester != null) {
+                        runCatching { firstItemFocusRequester.requestFocus() }
+                    }
+                    sourceFilterStore.resetAll()
+                },
                 trailing = {
                     SettingsStatusChip(label = "Reset", tone = SettingsStatusTone.WARNING)
                 }
@@ -334,6 +359,7 @@ private fun SourceExcludedTagsDialog(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val initialRequester = remember { FocusRequester() }
+    var initialFocused by remember { mutableStateOf(false) }
     val tagGroups = remember {
         listOf("HDR", "Resolution", "Codec").map { group ->
             group to SourceExcludeTag.entries.filter { it.group == group }
@@ -341,8 +367,11 @@ private fun SourceExcludedTagsDialog(
     }
 
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { initialRequester.requestFocus() }
+        requestFocusUntilFocused(
+            focusRequester = initialRequester,
+            isFocused = { initialFocused },
+            maxAttempts = 16
+        )
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -429,7 +458,9 @@ private fun SourceExcludedTagsDialog(
                         val isExcluded = tag in excludedTags
                         val requesterMod = if (isFirstTag) {
                             isFirstTag = false
-                            Modifier.focusRequester(initialRequester)
+                            Modifier
+                                .focusRequester(initialRequester)
+                                .onFocusChanged { initialFocused = it.hasFocus }
                         } else {
                             Modifier
                         }
@@ -458,6 +489,7 @@ private fun SourcePreferredLanguagesDialog(
     val scope = rememberCoroutineScope()
     val anyRequester = remember { FocusRequester() }
     val initialRequester = remember { FocusRequester() }
+    var initialFocused by remember { mutableStateOf(false) }
     val initialFocusLang = remember {
         preferredLanguages.firstOrNull { it in SOURCE_LANGUAGE_OPTIONS }
     }
@@ -467,8 +499,11 @@ private fun SourcePreferredLanguagesDialog(
 
     LaunchedEffect(Unit) {
         listState.scrollToItem(initialScrollIndex.coerceAtLeast(0))
-        withFrameNanos { }
-        runCatching { initialRequester.requestFocus() }
+        requestFocusUntilFocused(
+            focusRequester = initialRequester,
+            isFocused = { initialFocused },
+            maxAttempts = 16
+        )
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -543,7 +578,15 @@ private fun SourcePreferredLanguagesDialog(
                         onClick = onClear,
                         modifier = Modifier
                             .focusRequester(anyRequester)
-                            .then(if (initialFocusLang == null) Modifier.focusRequester(initialRequester) else Modifier)
+                            .then(
+                                if (initialFocusLang == null) {
+                                    Modifier
+                                        .focusRequester(initialRequester)
+                                        .onFocusChanged { initialFocused = it.hasFocus }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
                 items(
@@ -556,7 +599,13 @@ private fun SourcePreferredLanguagesDialog(
                         label = if (isSelected) "${rankIdx + 1}. $lang" else lang,
                         isSelected = isSelected,
                         onClick = { onToggleLanguage(lang) },
-                        modifier = if (initialFocusLang == lang) Modifier.focusRequester(initialRequester) else Modifier
+                        modifier = if (initialFocusLang == lang) {
+                            Modifier
+                                .focusRequester(initialRequester)
+                                .onFocusChanged { initialFocused = it.hasFocus }
+                        } else {
+                            Modifier
+                        }
                     )
                 }
             }
@@ -576,10 +625,14 @@ private fun SourceExcludedProvidersDialog(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val initialRequester = remember { FocusRequester() }
+    var initialFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { initialRequester.requestFocus() }
+        requestFocusUntilFocused(
+            focusRequester = initialRequester,
+            isFocused = { initialFocused },
+            maxAttempts = 16
+        )
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -657,7 +710,13 @@ private fun SourceExcludedProvidersDialog(
                         label = if (isExcluded) "$sourceName (Hidden)" else sourceName,
                         isSelected = !isExcluded,
                         onClick = { onToggleSource(sourceName) },
-                        modifier = if (isFirst) Modifier.focusRequester(initialRequester) else Modifier
+                        modifier = if (isFirst) {
+                            Modifier
+                                .focusRequester(initialRequester)
+                                .onFocusChanged { initialFocused = it.hasFocus }
+                        } else {
+                            Modifier
+                        }
                     )
                 }
             }

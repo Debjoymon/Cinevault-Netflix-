@@ -48,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -71,6 +70,7 @@ import com.cinevault.tv.ui.components.CineFilterDropdown
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
+import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -107,16 +107,12 @@ internal fun EpisodesDrawerDialog(
         hasAppliedInitialFocus = true
         if (initialEpisodeIndex >= 0) {
             listState.scrollToItem(initialEpisodeIndex)
-            withFrameNanos { }
-            val focused = runCatching {
-                targetEpisodeFocus.requestFocus()
-                true
-            }.getOrDefault(false)
+            val focused = requestFocusWithRetry(focusRequester = targetEpisodeFocus, maxAttempts = 10)
             if (!focused) {
-                runCatching { doneFocus.requestFocus() }
+                requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
             }
         } else {
-            runCatching { doneFocus.requestFocus() }
+            requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
         }
     }
 
@@ -235,7 +231,6 @@ internal fun EpisodesDrawerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .focusRestorer()
                     ) {
                         itemsIndexed(
                             items = episodes,
@@ -614,16 +609,12 @@ internal fun SourcesDrawerDialog(
         hasAppliedInitialFocus = true
         if (initialSourceIndex >= 0) {
             listState.scrollToItem(initialSourceIndex)
-            withFrameNanos { }
-            val focused = runCatching {
-                activeFocus.requestFocus()
-                true
-            }.getOrDefault(false)
+            val focused = requestFocusWithRetry(focusRequester = activeFocus, maxAttempts = 10)
             if (!focused) {
-                runCatching { doneFocus.requestFocus() }
+                requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
             }
         } else {
-            runCatching { doneFocus.requestFocus() }
+            requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
         }
     }
 
@@ -804,7 +795,6 @@ internal fun SourcesDrawerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .focusRestorer()
                     ) {
                         itemsIndexed(
                             items = filteredSources,

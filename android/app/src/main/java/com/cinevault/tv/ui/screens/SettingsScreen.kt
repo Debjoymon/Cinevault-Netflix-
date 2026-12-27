@@ -38,12 +38,12 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -63,7 +63,6 @@ import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.player.isLibassAvailable
-import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -248,7 +247,21 @@ fun SettingsScreen(
 
     val categoryRequesters = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
     val detailFirstItemFocus = remember { FocusRequester() }
+    var focusedSidebarCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    var isSidebarFocused by remember { mutableStateOf(false) }
     var isDetailFocused by remember { mutableStateOf(false) }
+    var licencesRowFocused by remember { mutableStateOf(false) }
+
+    fun focusSidebar(targetCategory: SettingsCategory = activeCategory) {
+        scope.launch {
+            requestFocusUntilFocused(
+                focusRequester = categoryRequesters.getValue(targetCategory),
+                isFocused = { focusedSidebarCategory == targetCategory },
+                maxAttempts = 16,
+                isStillValid = { isRouteActive && !showLicencesDialog }
+            )
+        }
+    }
 
     fun focusRightPane(targetCategory: SettingsCategory) {
         scope.launch {
@@ -260,9 +273,10 @@ fun SettingsScreen(
             if (targetCategory == SettingsCategory.ABOUT) {
                 val lastIdx = (detailListState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
                 detailListState.scrollToItem(lastIdx)
-                requestFocusWithRetry(
+                requestFocusUntilFocused(
                     focusRequester = licencesRowFocus,
-                    maxAttempts = 10,
+                    isFocused = { isDetailFocused || licencesRowFocused },
+                    maxAttempts = 14,
                     isStillValid = { isRouteActive && selectedCategoryName == SettingsCategory.ABOUT.name }
                 )
                 return@launch
@@ -270,9 +284,10 @@ fun SettingsScreen(
             if (detailListState.firstVisibleItemIndex > 0) {
                 detailListState.scrollToItem(0)
             }
-            val focused = requestFocusWithRetry(
+            val focused = requestFocusUntilFocused(
                 focusRequester = detailFirstItemFocus,
-                maxAttempts = 8,
+                isFocused = { isDetailFocused },
+                maxAttempts = 12,
                 delayMs = 20L,
                 isStillValid = { isRouteActive && selectedCategoryName == targetCategory.name }
             )
@@ -284,10 +299,11 @@ fun SettingsScreen(
 
     LaunchedEffect(isRouteActive, focusContentTrigger) {
         if (!isRouteActive || showLicencesDialog) return@LaunchedEffect
-        if (focusContentTrigger > 0 || !isDetailFocused) {
-            requestFocusWithRetry(
+        if (focusContentTrigger > 0 || (!isDetailFocused && !isSidebarFocused)) {
+            requestFocusUntilFocused(
                 focusRequester = categoryRequesters.getValue(activeCategory),
-                maxAttempts = 12,
+                isFocused = { focusedSidebarCategory == activeCategory },
+                maxAttempts = 16,
                 isStillValid = { isRouteActive && !showLicencesDialog }
             )
         }
@@ -302,7 +318,7 @@ fun SettingsScreen(
     }
 
     BackHandler(enabled = isRouteActive && isDetailFocused && !showLicencesDialog) {
-        runCatching { categoryRequesters.getValue(activeCategory).requestFocus() }
+        focusSidebar(activeCategory)
     }
 
     BoxWithConstraints(
@@ -323,7 +339,10 @@ fun SettingsScreen(
                     .width(sidebarWidth)
                     .fillMaxHeight()
                     .background(Color(0xFF0A0A0A))
-                    .focusRestorer()
+                    .onFocusChanged {
+                        isSidebarFocused = it.hasFocus
+                        if (!it.hasFocus) focusedSidebarCategory = null
+                    }
                     .focusGroup()
                     .padding(start = sidePad, end = 12.dp, top = 16.dp, bottom = vPad)
             ) {
@@ -341,6 +360,7 @@ fun SettingsScreen(
                         subtitle = categorySubtitle(category),
                         isSelected = selectedCategory == category,
                         onFocused = {
+                            focusedSidebarCategory = category
                             if (selectedCategoryName != category.name) {
                                 selectedCategoryName = category.name
                             }
@@ -404,9 +424,40 @@ fun SettingsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .focusRestorer()
-                    .focusGroup()
                     .onFocusChanged { isDetailFocused = it.hasFocus }
+                    .focusGroup()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft -> {
+                                if (activeCategory != SettingsCategory.ADDONS_API) {
+                                    focusSidebar(activeCategory)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            Key.DirectionRight -> {
+                                // Single-column panes have no items to the right; keep focus stable.
+                                activeCategory != SettingsCategory.ADDONS_API
+                            }
+                            else -> false
+                        }
+                    }
+                    .onKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        when (event.key) {
+                            Key.Back, Key.Escape -> {
+                                if (isDetailFocused && !showLicencesDialog) {
+                                    focusSidebar(activeCategory)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            else -> false
+                        }
+                    }
             ) {
                 item(key = "settings_pane_header") {
                     Column(
@@ -527,6 +578,7 @@ fun SettingsScreen(
         if (activeCategory == SettingsCategory.ABOUT) {
             settingsAboutSection(
                 licencesFocusRequester = licencesRowFocus,
+                onLicencesFocusChanged = { licencesRowFocused = it },
                 onShowLicences = { showLicencesDialog = true }
             )
         }
@@ -538,8 +590,11 @@ fun SettingsScreen(
                 onDismiss = {
                     showLicencesDialog = false
                     scope.launch {
-                        withFrameNanos { }
-                        runCatching { licencesRowFocus.requestFocus() }
+                        requestFocusUntilFocused(
+                            focusRequester = licencesRowFocus,
+                            isFocused = { licencesRowFocused },
+                            maxAttempts = 24
+                        )
                     }
                 }
             )

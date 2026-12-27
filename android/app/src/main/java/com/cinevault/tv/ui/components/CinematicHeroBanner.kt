@@ -1,10 +1,21 @@
 package com.cinevault.tv.ui.components
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -47,6 +59,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -64,6 +77,7 @@ import coil.compose.rememberAsyncImagePainter
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import coil.size.Scale
 import com.cinevault.tv.R
 import com.cinevault.tv.data.HeroCredits
@@ -74,6 +88,7 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -81,6 +96,8 @@ private val NetflixStarGold = Color(0xFFF5C518)
 private val NetflixSecondarySurface = Color(0x9E333333)
 private val NetflixSecondaryFocused = Color(0xE6505050)
 private val NetflixPlayDark = Color(0xFF0A0A0A)
+private val HeroEaseOutExpo = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+private val HeroEaseOutCubic = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 private val NetflixLeftScrim = Brush.horizontalGradient(
     colorStops = arrayOf(
@@ -103,10 +120,33 @@ private val NetflixVerticalScrim = Brush.verticalGradient(
     )
 )
 
+private fun upgradeTmdbImageToOriginal(url: String?): String? {
+    if (url.isNullOrBlank()) return null
+    return url
+        .replace("/t/p/w300/", "/t/p/original/")
+        .replace("/t/p/w500/", "/t/p/original/")
+        .replace("/t/p/w780/", "/t/p/original/")
+        .replace("/t/p/w1280/", "/t/p/original/")
+}
+
+private fun buildHighResHeroBackdropRequest(context: android.content.Context, url: String): ImageRequest {
+    return ImageRequest.Builder(context)
+        .data(url)
+        .crossfade(false)
+        .allowRgb565(false)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .size(1920, 1080)
+        .precision(Precision.INEXACT)
+        .scale(Scale.FILL)
+        .build()
+}
+
 /**
  * Clean, authentic Netflix TV–style hero banner shared across Home, Movies, TV Shows,
- * and Streaming Platform hubs. Silently crossfades between featured TMDB titles with
- * zero timer bars, upcoming rails, or per-frame progress recompositions.
+ * and Streaming Platform hubs. Uses ultra-sharp 1080p/original TMDB artwork with
+ * choreographed GPU depth-bloom backdrop transitions, subtle Ken Burns motion, and
+ * staggered editorial slide-in animations.
  */
 @Composable
 fun CinematicHeroBanner(
@@ -148,22 +188,21 @@ fun CinematicHeroBanner(
         activeCredits = trailerRepository.resolveHeroCredits(item)
     }
 
-    // Quietly preload the next featured slide backdrop for seamless crossfades.
+    // Quietly preload both the next and previous full-HD hero backdrops for instant zero-blur transitions.
     LaunchedEffect(safeIndex, heroItems) {
         if (heroItems.size <= 1) return@LaunchedEffect
-        val nextItem = heroItems[(safeIndex + 1) % heroItems.size]
-        val nextUrl = nextItem.backdropURL?.replace("/t/p/w780/", "/t/p/w1280/") ?: nextItem.posterURL
-        if (!nextUrl.isNullOrBlank()) {
-            val req = ImageRequest.Builder(context)
-                .data(nextUrl)
-                .crossfade(false)
-                .allowRgb565(false)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(1280, 720)
-                .scale(Scale.FILL)
-                .build()
-            context.imageLoader.enqueue(req)
+        val neighbors = buildList {
+            add(heroItems[(safeIndex + 1) % heroItems.size])
+            if (heroItems.size > 2) {
+                add(heroItems[(safeIndex - 1 + heroItems.size) % heroItems.size])
+            }
+        }
+        neighbors.forEach { neighbor ->
+            val neighborUrl = upgradeTmdbImageToOriginal(neighbor.backdropURL)
+                ?: upgradeTmdbImageToOriginal(neighbor.posterURL)
+            if (!neighborUrl.isNullOrBlank()) {
+                context.imageLoader.enqueue(buildHighResHeroBackdropRequest(context, neighborUrl))
+            }
         }
     }
 
@@ -172,11 +211,163 @@ fun CinematicHeroBanner(
             .background(CineObsidian)
             .clipToBounds()
     ) {
-        Crossfade(
+        // Layer 1: Full-HD backdrop with cinematic depth-bloom dissolve & gentle Ken Burns motion
+        AnimatedContent(
             targetState = item,
-            animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            label = "netflixHeroCrossfade",
+            contentKey = { "${it.resolvedMediaType.rawValue}:${it.id}" },
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(durationMillis = 820, easing = HeroEaseOutCubic)) +
+                    scaleIn(
+                        initialScale = 1.065f,
+                        animationSpec = tween(durationMillis = 980, easing = HeroEaseOutExpo)
+                    )) togetherWith
+                    (fadeOut(animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)) +
+                        scaleOut(
+                            targetScale = 0.985f,
+                            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+                        ))
+            },
+            label = "heroBackdropTransition",
             modifier = Modifier.fillMaxSize()
+        ) { currentItem ->
+            val currentKey = "${currentItem.resolvedMediaType.rawValue}:${currentItem.id}"
+            val fallbackMeta = remember(currentKey) {
+                trailerRepository.quickFallbackMetadata(currentItem)
+            }
+            val meta = if (currentKey == activeItemKey) activeMeta else fallbackMeta
+
+            val highResBackdropUrl = upgradeTmdbImageToOriginal(currentItem.backdropURL ?: meta.backdropUrl)
+                ?: upgradeTmdbImageToOriginal(currentItem.posterURL)
+            val fallbackPreviewUrl = currentItem.cardBackdropURL ?: currentItem.backdropURL
+
+            val backdropRequest = remember(highResBackdropUrl) {
+                highResBackdropUrl?.let { url -> buildHighResHeroBackdropRequest(context, url) }
+            }
+            val previewRequest = remember(fallbackPreviewUrl) {
+                fallbackPreviewUrl?.let { url ->
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .crossfade(false)
+                        .allowRgb565(false)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .size(780, 439)
+                        .scale(Scale.FILL)
+                        .build()
+                }
+            }
+
+            // Gentle GPU Ken Burns drift while this slide is active (1.02f start prevents edge gaps during drift)
+            val kenBurnsScale = remember(currentKey) { Animatable(1.02f) }
+            val kenBurnsDriftX = remember(currentKey) { Animatable(0f) }
+            LaunchedEffect(currentKey) {
+                launch {
+                    kenBurnsScale.animateTo(
+                        targetValue = 1.075f,
+                        animationSpec = tween(durationMillis = 14_000, easing = LinearEasing)
+                    )
+                }
+                launch {
+                    kenBurnsDriftX.animateTo(
+                        targetValue = -14f,
+                        animationSpec = tween(durationMillis = 14_000, easing = LinearEasing)
+                    )
+                }
+            }
+
+            val backdropModifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = kenBurnsScale.value
+                    scaleY = kenBurnsScale.value
+                    translationX = kenBurnsDriftX.value
+                }
+
+            if (backdropRequest != null) {
+                val hiResPainter = rememberAsyncImagePainter(
+                    model = backdropRequest,
+                    filterQuality = FilterQuality.High
+                )
+                val hiResLoaded = hiResPainter.state is AsyncImagePainter.State.Success
+                val hiResFailed = hiResPainter.state is AsyncImagePainter.State.Error
+                val previewPainter = if (!hiResLoaded && previewRequest != null) {
+                    rememberAsyncImagePainter(
+                        model = previewRequest,
+                        filterQuality = FilterQuality.High
+                    )
+                } else {
+                    null
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Instant cached backdrop underlayer while full-HD original decodes
+                    if (previewPainter != null && previewPainter.state !is AsyncImagePainter.State.Error) {
+                        Image(
+                            painter = previewPainter,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = backdropModifier
+                        )
+                    }
+
+                    if (hiResFailed && previewPainter == null) {
+                        PosterFallbackBox(title = currentItem.displayTitle)
+                    } else if (!hiResFailed) {
+                        Image(
+                            painter = hiResPainter,
+                            contentDescription = currentItem.displayTitle,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = backdropModifier
+                        )
+                    }
+                }
+            } else {
+                PosterFallbackBox(title = currentItem.displayTitle)
+            }
+        }
+
+        // Layer 2: Stationary edge scrims so dark vignette never flickers or double-darkens during transitions
+        Box(modifier = Modifier.fillMaxSize().background(NetflixLeftScrim))
+        Box(modifier = Modifier.fillMaxSize().background(NetflixVerticalScrim))
+
+        // Layer 3: Choreographed editorial title, logo & metadata with crisp upward glide-in
+        val buttonRowReserve = if (hasResume) 80.dp else 62.dp
+        AnimatedContent(
+            targetState = item,
+            contentKey = { "${it.resolvedMediaType.rawValue}:${it.id}" },
+            transitionSpec = {
+                (fadeIn(
+                    animationSpec = tween(
+                        durationMillis = 520,
+                        delayMillis = 120,
+                        easing = HeroEaseOutCubic
+                    )
+                ) + slideInVertically(
+                    animationSpec = tween(
+                        durationMillis = 560,
+                        delayMillis = 90,
+                        easing = HeroEaseOutExpo
+                    )
+                ) { fullHeight -> (fullHeight / 14).coerceIn(14, 34) }) togetherWith
+                    (fadeOut(
+                        animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing)
+                    ) + slideOutVertically(
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                    ) { fullHeight -> -(fullHeight / 20).coerceIn(10, 24) })
+            },
+            label = "heroEditorialTransition",
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.56f)
+                .widthIn(max = 560.dp)
+                .padding(
+                    start = horizontalPadding,
+                    top = topClearance,
+                    bottom = contentBottomInset + buttonRowReserve,
+                    end = 20.dp
+                )
         ) { currentItem ->
             val currentKey = "${currentItem.resolvedMediaType.rawValue}:${currentItem.id}"
             val fallbackMeta = remember(currentKey) {
@@ -185,30 +376,17 @@ fun CinematicHeroBanner(
             val meta = if (currentKey == activeItemKey) activeMeta else fallbackMeta
             val credits = if (currentKey == activeItemKey) activeCredits else HeroCredits()
 
-            val backdropUrl = (currentItem.backdropURL ?: meta.backdropUrl)
-                ?.replace("/t/p/w780/", "/t/p/w1280/")
-                ?: currentItem.posterURL
-            val backdropRequest = remember(backdropUrl) {
-                backdropUrl?.let { url ->
+            val highResLogoUrl = upgradeTmdbImageToOriginal(meta.logoUrl)
+            val logoRequest = remember(highResLogoUrl) {
+                highResLogoUrl?.let { url ->
                     ImageRequest.Builder(context)
                         .data(url)
                         .crossfade(false)
                         .allowRgb565(false)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
-                        .size(1280, 720)
-                        .scale(Scale.FILL)
-                        .build()
-                }
-            }
-            val logoRequest = remember(meta.logoUrl) {
-                meta.logoUrl?.let { url ->
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .crossfade(false)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .size(640, 200)
+                        .size(960, 320)
+                        .precision(Precision.INEXACT)
                         .build()
                 }
             }
@@ -223,185 +401,155 @@ fun CinematicHeroBanner(
             val resolvedEyebrow = eyebrowLabel.ifBlank {
                 if (currentItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM"
             }
-
             val logoMaxHeight = if (isCompactHeight) 52.dp else 76.dp
-            val buttonRowReserve = if (hasResume) 80.dp else 62.dp
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (backdropRequest != null) {
-                    val painter = rememberAsyncImagePainter(model = backdropRequest)
-                    if (painter.state is AsyncImagePainter.State.Error) {
-                        PosterFallbackBox(title = currentItem.displayTitle)
-                    } else {
-                        Image(
-                            painter = painter,
-                            contentDescription = currentItem.displayTitle,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                } else {
-                    PosterFallbackBox(title = currentItem.displayTitle)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 9.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                // Minimalist brand eyebrow (matches DetailHeroSection.kt)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_cinevault_mark),
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = resolvedEyebrow.uppercase(Locale.US),
+                        color = Color.White.copy(alpha = 0.86f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.6.sp,
+                        maxLines = 1
+                    )
                 }
 
-                // Smooth Netflix-style edge fades into pure black
-                Box(modifier = Modifier.fillMaxSize().background(NetflixLeftScrim))
-                Box(modifier = Modifier.fillMaxSize().background(NetflixVerticalScrim))
-
-                // Left-aligned clean editorial content
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 9.dp),
+                // Official high-res title logo with clean bold white fallback
+                Box(
+                    contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.56f)
-                        .widthIn(max = 560.dp)
-                        .padding(
-                            start = horizontalPadding,
-                            top = topClearance,
-                            bottom = contentBottomInset + buttonRowReserve,
-                            end = 20.dp
-                        )
+                        .fillMaxWidth(0.92f)
+                        .heightIn(max = logoMaxHeight)
                 ) {
-                    // Minimalist brand eyebrow (matches DetailHeroSection.kt)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
+                    val logoPainter = logoRequest?.let {
+                        rememberAsyncImagePainter(
+                            model = it,
+                            filterQuality = FilterQuality.High
+                        )
+                    }
+                    val isLogoReady = logoPainter?.state is AsyncImagePainter.State.Success
+                    val logoAlpha by animateFloatAsState(
+                        targetValue = if (isLogoReady) 1f else 0f,
+                        animationSpec = tween(durationMillis = 220, easing = HeroEaseOutCubic),
+                        label = "heroLogoAlpha"
+                    )
+                    if (!isLogoReady) {
+                        NetflixHeroFallbackTitle(
+                            title = currentItem.displayTitle,
+                            isCompact = isCompactHeight
+                        )
+                    }
+                    if (logoPainter != null && logoPainter.state !is AsyncImagePainter.State.Error) {
                         Image(
-                            painter = painterResource(id = R.drawable.ic_cinevault_mark),
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
+                            painter = logoPainter,
+                            contentDescription = currentItem.displayTitle,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = logoMaxHeight)
+                                .graphicsLayer { alpha = logoAlpha }
                         )
+                    }
+                }
+
+                // Crisp monochrome metadata row matching DetailHeroSection.kt
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val metaParts = buildList {
+                        if (currentItem.year.isNotBlank()) add(currentItem.year)
+                        if (primaryGenre != null) add(primaryGenre)
+                        if (runtimeOrSeasons != null) add(runtimeOrSeasons)
+                    }
+                    if (metaParts.isNotEmpty()) {
                         Text(
-                            text = resolvedEyebrow.uppercase(Locale.US),
-                            color = Color.White.copy(alpha = 0.86f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.6.sp,
-                            maxLines = 1
-                        )
-                    }
-
-                    // Official title logo with clean bold white fallback
-                    Box(
-                        contentAlignment = Alignment.CenterStart,
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .heightIn(max = logoMaxHeight)
-                    ) {
-                        val logoPainter = logoRequest?.let { rememberAsyncImagePainter(model = it) }
-                        val isLogoReady = logoPainter?.state is AsyncImagePainter.State.Success
-                        val logoAlpha by animateFloatAsState(
-                            targetValue = if (isLogoReady) 1f else 0f,
-                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                            label = "heroLogoAlpha"
-                        )
-                        if (!isLogoReady) {
-                            NetflixHeroFallbackTitle(
-                                title = currentItem.displayTitle,
-                                isCompact = isCompactHeight
-                            )
-                        }
-                        if (logoPainter != null && logoPainter.state !is AsyncImagePainter.State.Error) {
-                            Image(
-                                painter = logoPainter,
-                                contentDescription = currentItem.displayTitle,
-                                contentScale = ContentScale.Fit,
-                                alignment = Alignment.CenterStart,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = logoMaxHeight)
-                                    .graphicsLayer { alpha = logoAlpha }
-                            )
-                        }
-                    }
-
-                    // Crisp monochrome metadata row matching DetailHeroSection.kt
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val metaParts = buildList {
-                            if (currentItem.year.isNotBlank()) add(currentItem.year)
-                            if (primaryGenre != null) add(primaryGenre)
-                            if (runtimeOrSeasons != null) add(runtimeOrSeasons)
-                        }
-                        if (metaParts.isNotEmpty()) {
-                            Text(
-                                text = metaParts.joinToString("  •  "),
-                                color = Color.White.copy(alpha = 0.90f),
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                        if (cert != null) {
-                            Text(
-                                text = cert,
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(3.dp))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                        if (ratingLabel != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = NetflixStarGold,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = ratingLabel,
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    // Clean 2-line story synopsis
-                    if (synopsis.isNotEmpty()) {
-                        Text(
-                            text = synopsis,
-                            color = Color.White.copy(alpha = 0.86f),
-                            fontSize = if (isCompactHeight) 13.sp else 14.5.sp,
-                            lineHeight = if (isCompactHeight) 18.sp else 20.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // Subtle single-line cast credit when resolved
-                    if (starring.isNotEmpty() && !isCompactHeight) {
-                        Text(
-                            text = "Starring ${starring.joinToString(", ")}",
-                            color = Color.White.copy(alpha = 0.62f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal,
+                            text = metaParts.joinToString("  •  "),
+                            color = Color.White.copy(alpha = 0.90f),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
+                    if (cert != null) {
+                        Text(
+                            text = cert,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(3.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    if (ratingLabel != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = NetflixStarGold,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = ratingLabel,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Clean 2-line story synopsis
+                if (synopsis.isNotEmpty()) {
+                    Text(
+                        text = synopsis,
+                        color = Color.White.copy(alpha = 0.86f),
+                        fontSize = if (isCompactHeight) 13.sp else 14.5.sp,
+                        lineHeight = if (isCompactHeight) 18.sp else 20.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Subtle single-line cast credit when resolved
+                if (starring.isNotEmpty() && !isCompactHeight) {
+                    Text(
+                        text = "Starring ${starring.joinToString(", ")}",
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // Authentic Netflix TV action row kept outside Crossfade for steady D-pad focus
+        // Layer 4: Authentic Netflix TV action row kept outside AnimatedContent for steady D-pad focus
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -472,6 +620,40 @@ fun CinematicHeroBanner(
                 )
             }
         }
+
+        // Layer 5: Minimalist animated slide indicators (bottom-right)
+        if (heroItems.size > 1) {
+            val dotCount = heroItems.size.coerceAtMost(8)
+            val activeDot = safeIndex % dotCount
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = horizontalPadding, bottom = contentBottomInset + 14.dp)
+            ) {
+                for (i in 0 until dotCount) {
+                    val isCurrent = i == activeDot
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (isCurrent) 22.dp else 6.dp,
+                        animationSpec = tween(durationMillis = 360, easing = HeroEaseOutExpo),
+                        label = "heroDotWidth_$i"
+                    )
+                    val dotColor by animateColorAsState(
+                        targetValue = if (isCurrent) Color.White else Color.White.copy(alpha = 0.34f),
+                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                        label = "heroDotColor_$i"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(dotWidth)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -518,8 +700,13 @@ private fun NetflixHeroButton(
             effectiveFocused -> NetflixSecondaryFocused
             else -> NetflixSecondarySurface
         },
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "netflixHeroBtnBg"
+    )
+    val btnScale by animateFloatAsState(
+        targetValue = if (effectiveFocused) 1.05f else 1f,
+        animationSpec = tween(durationMillis = 160, easing = HeroEaseOutCubic),
+        label = "netflixHeroBtnScale"
     )
     val contentColor = if (isPrimary) NetflixPlayDark else Color.White
     val borderWidth = if (effectiveFocused) 2.5.dp else 0.dp
@@ -534,9 +721,8 @@ private fun NetflixHeroButton(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .graphicsLayer {
-                val s = if (effectiveFocused) 1.04f else 1f
-                scaleX = s
-                scaleY = s
+                scaleX = btnScale
+                scaleY = btnScale
             }
             .height(if (isCompact) 38.dp else 44.dp)
             .clip(shape)

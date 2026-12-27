@@ -347,7 +347,7 @@ private fun PreviewTitleOverlay(title: String) {
 }
 
 /**
- * Shared muted inline trailer overlay for both 16:9 expanded showcase cards and 2:3 vertical posters.
+ * Shared inline trailer overlay for both 16:9 expanded showcase cards and 2:3 vertical posters.
  * Uses [NonInteractiveTrailerHost] so D-pad focus/Back are never stolen and departing cards cannot
  * detach the shared player after it has moved to a newly focused card.
  */
@@ -363,6 +363,7 @@ internal fun InlineCardVideoOverlay(
     mutedBadgeSize: Dp = 26.dp,
     modifier: Modifier = Modifier
 ) {
+    val isMuted by CineVaultApplication.instance.layoutModeStore.trailerMuted.collectAsState()
     val activeVideoKey by playerHolder.activeCardKey.collectAsState()
     val isVideoReady by playerHolder.isVideoReady.collectAsState()
     val hasPlayerError by playerHolder.hasError.collectAsState()
@@ -379,7 +380,13 @@ internal fun InlineCardVideoOverlay(
     }
 
     LaunchedEffect(cardKey, trailerSource) {
-        playerHolder.play(cardKey = cardKey, source = trailerSource, muted = true)
+        playerHolder.play(cardKey = cardKey, source = trailerSource, muted = isMuted)
+    }
+
+    LaunchedEffect(activeVideoKey, isMuted) {
+        if (activeVideoKey == cardKey) {
+            playerHolder.setMuted(isMuted)
+        }
     }
 
     DisposableEffect(cardKey, playerHolder) {
@@ -465,8 +472,8 @@ internal fun InlineCardVideoOverlay(
                         .background(Color.Black.copy(alpha = 0.58f))
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeOff,
-                        contentDescription = "Preview muted",
+                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = if (isMuted) "Preview muted" else "Preview audio on",
                         tint = Color.White.copy(alpha = 0.88f),
                         modifier = Modifier.size((mutedBadgeSize * 0.54f).coerceAtLeast(12.dp))
                     )

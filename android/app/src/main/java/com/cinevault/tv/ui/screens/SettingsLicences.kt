@@ -102,9 +102,13 @@ internal val OPEN_SOURCE_LICENCES = listOf(
 internal fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
     BackHandler(onBack = onDismiss)
     val closeFocus = remember { FocusRequester() }
+    var closeFocused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { closeFocus.requestFocus() }
+        requestFocusUntilFocused(
+            focusRequester = closeFocus,
+            isFocused = { closeFocused },
+            maxAttempts = 16
+        )
     }
 
     Dialog(
@@ -147,7 +151,9 @@ internal fun OpenSourceLicencesDialog(onDismiss: () -> Unit) {
                     text = "Close",
                     isPrimary = true,
                     onClick = onDismiss,
-                    modifier = Modifier.focusRequester(closeFocus)
+                    modifier = Modifier
+                        .focusRequester(closeFocus)
+                        .onFocusChanged { closeFocused = it.hasFocus }
                 )
             }
 

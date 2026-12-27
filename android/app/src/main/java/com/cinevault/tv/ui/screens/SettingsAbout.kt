@@ -10,6 +10,7 @@ import androidx.compose.ui.focus.focusRequester
 
 internal fun LazyListScope.settingsAboutSection(
     licencesFocusRequester: FocusRequester,
+    onLicencesFocusChanged: (Boolean) -> Unit = {},
     onShowLicences: () -> Unit
 ) {
     item(key = "about_engine_header") {
@@ -82,6 +83,7 @@ internal fun LazyListScope.settingsAboutSection(
             value = "${OPEN_SOURCE_LICENCES.size} notices",
             icon = Icons.Default.Info,
             onClick = onShowLicences,
+            onFocusStateChange = onLicencesFocusChanged,
             modifier = Modifier.focusRequester(licencesFocusRequester)
         )
     }

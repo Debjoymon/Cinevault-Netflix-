@@ -14,7 +14,7 @@ class LayoutModeStore(context: Context) {
     private val _autoplayPreviews = MutableStateFlow(prefs.getBoolean(KEY_AUTOPLAY_PREVIEWS, true))
     val autoplayPreviews: StateFlow<Boolean> = _autoplayPreviews.asStateFlow()
 
-    private val _trailerMuted = MutableStateFlow(prefs.getBoolean(KEY_TRAILER_MUTED, true))
+    private val _trailerMuted = MutableStateFlow(prefs.getBoolean(KEY_TRAILER_MUTED, false))
     val trailerMuted: StateFlow<Boolean> = _trailerMuted.asStateFlow()
 
     fun setAutoplayPreviews(enabled: Boolean) {
@@ -29,6 +29,6 @@ class LayoutModeStore(context: Context) {
 
     companion object {
         private const val KEY_AUTOPLAY_PREVIEWS = "autoplay_previews"
-        private const val KEY_TRAILER_MUTED = "trailer_muted"
+        private const val KEY_TRAILER_MUTED = "trailer_muted_v2"
     }
 }

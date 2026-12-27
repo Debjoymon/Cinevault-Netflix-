@@ -73,6 +73,28 @@ import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.delay
+
+internal suspend fun requestFocusUntilFocused(
+    focusRequester: FocusRequester,
+    isFocused: () -> Boolean,
+    maxAttempts: Int = 24,
+    delayMs: Long = 25L,
+    isStillValid: () -> Boolean = { true }
+): Boolean {
+    for (attempt in 0 until maxAttempts) {
+        withFrameNanos { }
+        if (!isStillValid()) return false
+        if (isFocused()) return true
+        runCatching { focusRequester.requestFocus() }
+        withFrameNanos { }
+        if (isFocused()) return true
+        if (attempt + 1 < maxAttempts) {
+            delay(delayMs)
+        }
+    }
+    return isFocused()
+}
 
 internal enum class SettingsCategory(
     val railTitle: String,
@@ -375,6 +397,7 @@ internal fun SettingsRow(
     onClick: (() -> Unit)? = null,
     showChevron: Boolean = onClick != null && value != null,
     trailing: (@Composable () -> Unit)? = null,
+    onFocusStateChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
@@ -386,7 +409,10 @@ internal fun SettingsRow(
     )
     val interactionMod = if (onClick != null && enabled) {
         Modifier
-            .onFocusChanged { isFocused = it.hasFocus }
+            .onFocusChanged {
+                isFocused = it.hasFocus
+                onFocusStateChange?.invoke(it.hasFocus)
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -478,6 +504,7 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    onFocusStateChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     SettingsRow(
@@ -487,6 +514,7 @@ internal fun SettingsSwitchRow(
         enabled = enabled,
         showChevron = false,
         onClick = { onCheckedChange(!checked) },
+        onFocusStateChange = onFocusStateChange,
         trailing = {
             Switch(
                 checked = checked,
@@ -520,13 +548,17 @@ internal fun <T> SettingsChoiceDialog(
     }
     val listState = rememberLazyListState()
     val initialRequester = remember { FocusRequester() }
+    var initialFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (options.isNotEmpty()) {
             listState.scrollToItem(selectedIndex.coerceIn(0, options.lastIndex))
         }
-        withFrameNanos { }
-        runCatching { initialRequester.requestFocus() }
+        requestFocusUntilFocused(
+            focusRequester = initialRequester,
+            isFocused = { initialFocused },
+            maxAttempts = 16
+        )
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -584,7 +616,12 @@ internal fun <T> SettingsChoiceDialog(
                                 color = if (itemFocused) Color.White else if (isSelected) Color.White.copy(alpha = 0.25f) else CineBorder,
                                 shape = itemShape
                             )
-                            .onFocusChanged { itemFocused = it.hasFocus }
+                            .onFocusChanged {
+                                itemFocused = it.hasFocus
+                                if (index == selectedIndex) {
+                                    initialFocused = it.hasFocus
+                                }
+                            }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,

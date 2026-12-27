@@ -40,6 +40,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalAnimatedVisibilityScope
@@ -194,6 +195,7 @@ fun DetailScreen(
         mutableStateOf<List<VideoItem>>(initialMovieBundle?.videos ?: initialTVBundle?.videos ?: emptyList())
     }
     var manualTrailerVideo by remember(uniqueMediaKey) { mutableStateOf<VideoItem?>(null) }
+    var activeFullScreenTrailer by remember(uniqueMediaKey) { mutableStateOf<VideoItem?>(null) }
     val recsCacheKey = "detail_recs_$uniqueMediaKey"
     val cachedRecsSnapshot = remember(recsCacheKey) { ScreenSessionCache.getPagedMedia(recsCacheKey) }
     var recs by remember(uniqueMediaKey) {
@@ -866,6 +868,7 @@ fun DetailScreen(
         isLifecycleResumed,
         isDetailLoaded,
         isLaunchingWatch,
+        activeFullScreenTrailer,
         autoplayPreviews,
         manualTrailerVideo,
         networkConnected
@@ -874,6 +877,7 @@ fun DetailScreen(
             isLifecycleResumed &&
             isDetailLoaded &&
             !isLaunchingWatch &&
+            activeFullScreenTrailer == null &&
             (autoplayPreviews || manualTrailerVideo != null) &&
             networkConnected
     }
@@ -963,7 +967,8 @@ fun DetailScreen(
         showMoreLikeThisOverlay ||
         showCastCrewStudiosOverlay ||
         showReviewsOverlay ||
-        activeReview != null
+        activeReview != null ||
+        activeFullScreenTrailer != null
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
     var lastFocusedHeroSlot by rememberSaveable(uniqueMediaKey) { mutableStateOf("play") }
@@ -1016,6 +1021,7 @@ fun DetailScreen(
 
     fun handleDetailBack() {
         when {
+            activeFullScreenTrailer != null -> activeFullScreenTrailer = null
             activeReview != null -> activeReview = null
             showReviewsOverlay -> {
                 lastFocusedHeroSlot = "reviews"
@@ -1062,10 +1068,10 @@ fun DetailScreen(
         val heroActionWidth = (maxWidth * 0.32f).coerceIn(240.dp, 380.dp)
 
         // Start trailer ~1s after backdrop is shown (or immediately when selected from Trailers overlay)
-        LaunchedEffect(detailCardKey, canAutoplayTrailer, hasActiveOverlay, trailerSource, manualTrailerVideo) {
+        LaunchedEffect(detailCardKey, canAutoplayTrailer, hasActiveOverlay, trailerSource, manualTrailerVideo, activeFullScreenTrailer) {
             val source = trailerSource
             if (!canAutoplayTrailer || source == null) {
-                if (isLaunchingWatch || (!autoplayPreviews && manualTrailerVideo == null) || source == null) {
+                if (isLaunchingWatch || activeFullScreenTrailer != null || (!autoplayPreviews && manualTrailerVideo == null) || source == null) {
                     playerHolder.stopAndDetach(detailCardKey)
                 } else {
                     playerHolder.pause(detailCardKey)
@@ -1135,26 +1141,35 @@ fun DetailScreen(
             }
         }
         val backdropRequest = remember(resolvedArt) {
-            resolvedArt?.let { url ->
+            resolvedArt?.let { rawUrl ->
+                val hiResUrl = rawUrl
+                    .replace("/t/p/w780/", "/t/p/original/")
+                    .replace("/t/p/w1280/", "/t/p/original/")
                 ImageRequest.Builder(context)
-                    .data(url)
+                    .data(hiResUrl)
                     .crossfade(false)
                     .allowRgb565(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(1280, 720)
+                    .size(1920, 1080)
+                    .precision(Precision.INEXACT)
                     .scale(Scale.FILL)
                     .build()
             }
         }
         val logoRequest = remember(resolvedLogo) {
-            resolvedLogo?.let { url ->
+            resolvedLogo?.let { rawUrl ->
+                val hiResLogo = rawUrl
+                    .replace("/t/p/w300/", "/t/p/original/")
+                    .replace("/t/p/w500/", "/t/p/original/")
                 ImageRequest.Builder(context)
-                    .data(url)
+                    .data(hiResLogo)
                     .crossfade(false)
+                    .allowRgb565(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(640, 220)
+                    .size(960, 320)
+                    .precision(Precision.INEXACT)
                     .build()
             }
         }
@@ -1372,7 +1387,7 @@ fun DetailScreen(
             exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
             modifier = Modifier
                 .fillMaxSize()
-                .focusProperties { canFocus = isRouteActive && showEpisodesMoreOverlay }
+                .focusProperties { canFocus = isRouteActive && showEpisodesMoreOverlay && activeFullScreenTrailer == null }
         ) {
             EpisodesMoreOverlay(
                 title = resolvedTitle,
@@ -1392,7 +1407,7 @@ fun DetailScreen(
                 watchedEpisodeKeys = watchedEpisodes,
                 isShowWatched = isTitleWatched,
                 tmdbId = item.id,
-                isRouteActive = isRouteActive && showEpisodesMoreOverlay,
+                isRouteActive = isRouteActive && showEpisodesMoreOverlay && activeFullScreenTrailer == null,
                 onMarkSeasonWatched = { seasonNum, watched ->
                     store.markSeasonWatched(
                         tmdbId = item.id,
@@ -1436,12 +1451,20 @@ fun DetailScreen(
                     )
                 },
                 onPlayVideo = { video ->
-                    lastFocusedHeroSlot = "play"
-                    heroFocusGuard.arm("play")
-                    showEpisodesMoreOverlay = false
-                    manualTrailerVideo = video
-                    layoutStore.setTrailerMuted(false)
+                    // Stop background hero preview and play the selected video in the full-screen trailer player,
+                    // keeping Trailers & More open underneath so Back returns directly to this video card.
+                    playerHolder.stopAndDetach(detailCardKey)
+                    activeFullScreenTrailer = video
                 }
+            )
+        }
+
+        activeFullScreenTrailer?.let { selectedVideo ->
+            FullScreenTrailerPlayerOverlay(
+                mediaTitle = resolvedTitle,
+                video = selectedVideo,
+                onClose = { activeFullScreenTrailer = null },
+                modifier = Modifier.fillMaxSize()
             )
         }
     }

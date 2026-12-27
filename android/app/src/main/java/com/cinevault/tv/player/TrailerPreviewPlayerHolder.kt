@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -92,7 +93,7 @@ class TrailerPreviewPlayerHolder(
     private var youTubeInitializing = false
     private var pendingYouTubeKey: String? = null
     private var currentYouTubeKey: String? = null
-    private var currentMuted = true
+    private var currentMuted = false
     private var currentActiveCardKey: String? = null
     private var currentSource: TrailerSource? = null
     private var isPaused = false
@@ -110,7 +111,13 @@ class TrailerPreviewPlayerHolder(
     @Suppress("DEPRECATION")
     private val legacyAudioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            setMuted(true)
+            // Only mute ExoPlayer DirectStream previews on focus loss. Chromium WebView manages
+            // its own Android AudioFocus for YouTube playback; requesting AudioFocus here caused
+            // Chromium's own AUDIOFOCUS_GAIN to trigger AUDIOFOCUS_LOSS and self-mute YouTube.
+            if (currentSource is TrailerSource.DirectStream) {
+                currentMuted = true
+                exoPlayer?.volume = 0f
+            }
         }
     }
 
@@ -203,6 +210,9 @@ class TrailerPreviewPlayerHolder(
             currentYouTubeKey = src.videoKey
             yt.loadVideo(src.videoKey, 0f)
         }
+        if (!currentMuted) {
+            scheduleYouTubeUnmuteVerify(yt)
+        }
     }
 
     /**
@@ -216,6 +226,11 @@ class TrailerPreviewPlayerHolder(
         view.isLongClickable = false
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         view.setOnKeyListener { _, _, _ -> false }
+        if (view is WebView) {
+            runCatching {
+                view.settings.mediaPlaybackRequiresUserGesture = false
+            }
+        }
         if (view.hasFocus()) {
             view.clearFocus()
         }
@@ -268,6 +283,9 @@ class TrailerPreviewPlayerHolder(
                         when (state) {
                             PlayerConstants.PlayerState.PLAYING -> {
                                 applyYouTubeMuteState(youTubePlayer, currentMuted)
+                                if (!currentMuted) {
+                                    scheduleYouTubeUnmuteVerify(youTubePlayer)
+                                }
                                 if (currentActiveCardKey != null) {
                                     _isVideoReady.value = true
                                 }
@@ -389,7 +407,8 @@ class TrailerPreviewPlayerHolder(
     }
 
     private fun playYouTube(videoKey: String, muted: Boolean) {
-        syncAudioFocus(muted)
+        // Release any ExoPlayer AudioFocus so Chromium WebView can acquire AudioFocus cleanly without conflict
+        abandonAudioFocus()
         val player = activeYouTubePlayer
         val view = youTubePlayerView
         if (player == null || view == null || !view.isAttachedToWindow) {
@@ -405,19 +424,54 @@ class TrailerPreviewPlayerHolder(
             player.seekTo(0f)
             player.play()
         }
+        if (!muted) {
+            scheduleYouTubeUnmuteVerify(player)
+        }
     }
 
     fun setMuted(muted: Boolean) {
         currentMuted = muted
-        if (currentActiveCardKey != null) {
-            syncAudioFocus(muted)
+        when (currentSource) {
+            is TrailerSource.DirectStream -> {
+                if (currentActiveCardKey != null) {
+                    syncAudioFocus(muted)
+                }
+                exoPlayer?.volume = if (muted) 0f else 1f
+            }
+            is TrailerSource.YouTube -> {
+                abandonAudioFocus()
+                activeYouTubePlayer?.let { yt ->
+                    applyYouTubeMuteState(yt, muted)
+                    if (!muted) scheduleYouTubeUnmuteVerify(yt)
+                }
+            }
+            null -> {
+                exoPlayer?.volume = if (muted) 0f else 1f
+                activeYouTubePlayer?.let { applyYouTubeMuteState(it, muted) }
+            }
         }
-        exoPlayer?.volume = if (muted) 0f else 1f
-        activeYouTubePlayer?.let { applyYouTubeMuteState(it, muted) }
     }
 
     private fun applyYouTubeMuteState(player: YouTubePlayer, muted: Boolean) {
-        if (muted) player.mute() else player.unMute()
+        if (muted) {
+            player.mute()
+        } else {
+            player.unMute()
+            player.setVolume(100)
+        }
+    }
+
+    private fun scheduleYouTubeUnmuteVerify(player: YouTubePlayer) {
+        if (isReleased || currentMuted) return
+        val view = youTubePlayerView ?: return
+        view.postDelayed({
+            if (!isReleased && !currentMuted && !isPaused && currentActiveCardKey != null && activeYouTubePlayer === player) {
+                runCatching {
+                    player.unMute()
+                    player.setVolume(100)
+                }
+            }
+        }, 250L)
     }
 
     fun pause(cardKey: String) {
@@ -432,9 +486,9 @@ class TrailerPreviewPlayerHolder(
         if (isReleased || currentActiveCardKey != cardKey) return
         isPaused = false
         currentMuted = muted
-        syncAudioFocus(muted)
         when (val source = currentSource) {
             is TrailerSource.DirectStream -> {
+                syncAudioFocus(muted)
                 exoPlayer?.apply {
                     volume = if (muted) 0f else 1f
                     playWhenReady = true
@@ -442,6 +496,7 @@ class TrailerPreviewPlayerHolder(
                 }
             }
             is TrailerSource.YouTube -> {
+                abandonAudioFocus()
                 val yt = activeYouTubePlayer
                 if (yt != null) {
                     applyYouTubeMuteState(yt, muted)
@@ -455,6 +510,9 @@ class TrailerPreviewPlayerHolder(
                     } else {
                         currentYouTubeKey = source.videoKey
                         yt.loadVideo(source.videoKey, 0f)
+                    }
+                    if (!muted) {
+                        scheduleYouTubeUnmuteVerify(yt)
                     }
                 } else {
                     pendingYouTubeKey = source.videoKey

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,8 +67,8 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -281,8 +282,11 @@ fun WatchScreen(
     val sourceListState = rememberLazyListState()
     var lastFocusedStreamId by rememberSaveable(target.id) { mutableStateOf<String?>(null) }
     val targetStreamFocus = remember(target.id) { FocusRequester() }
+    val emptyActionFocus = remember(target.id) { FocusRequester() }
+    val backButtonFocus = remember(target.id) { FocusRequester() }
     val streamFocusGuard = remember(target.id) { PendingFocusRestoreGuard(lastFocusedStreamId) }
     var wasPlayerMounted by remember(target.id) { mutableStateOf(false) }
+    var hasFocusedStreamList by remember(target.id) { mutableStateOf(false) }
 
     val initialSourceIndex = remember(target.id) {
         initialCachedFilterResult?.let { buildWatchSourceIndex(it) } ?: WatchSourceIndex()
@@ -508,28 +512,65 @@ fun WatchScreen(
         (isAutoSelectingFirstSource || (autoLaunchedSession && isPlayerMounted))
     val bgPrimary = CineObsidian
 
-    LaunchedEffect(isPlayerMounted, isRouteActive, filteredStreams.size) {
-        if (isPlayerMounted) {
-            wasPlayerMounted = true
-        } else if (wasPlayerMounted && isRouteActive && filteredStreams.isNotEmpty()) {
-            wasPlayerMounted = false
-            val targetId = lastFocusedStreamId ?: return@LaunchedEffect
-            val streamIdx = filteredStreams.indexOfFirst { it.id == targetId }
-            if (streamIdx >= 0) {
-                var headerCount = 1 // header
+    val targetStreamIndex = remember(filteredStreams, lastFocusedStreamId) {
+        if (filteredStreams.isEmpty()) -1
+        else lastFocusedStreamId?.let { id -> filteredStreams.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 } ?: 0
+    }
+
+    LaunchedEffect(
+        isPlayerMounted,
+        showNetflixLaunchCurtain,
+        isRouteActive,
+        isLoadingStreams,
+        filteredStreams.size,
+        playableStreams.size
+    ) {
+        if (isPlayerMounted || showNetflixLaunchCurtain) {
+            if (isPlayerMounted) {
+                wasPlayerMounted = true
+            }
+            return@LaunchedEffect
+        }
+        if (isLoadingStreams) {
+            hasFocusedStreamList = false
+            return@LaunchedEffect
+        }
+        if (!isRouteActive) return@LaunchedEffect
+
+        if (filteredStreams.isNotEmpty()) {
+            if (!hasFocusedStreamList || wasPlayerMounted) {
+                val returningFromPlayer = wasPlayerMounted
+                wasPlayerMounted = false
+                hasFocusedStreamList = true
+                val safeIdx = targetStreamIndex.coerceIn(0, filteredStreams.lastIndex)
+                val targetStream = filteredStreams[safeIdx]
+                var headerCount = 0
                 if (playbackError != null) headerCount++
                 if (target.mediaType == MediaType.TV) headerCount++
                 if (excludedSourceCount > 0 || bypassSourceFilters) headerCount++
                 if (availableResolutions.isNotEmpty()) headerCount++
                 if (availableLanguages.isNotEmpty()) headerCount++
                 if (availableSources.isNotEmpty()) headerCount++
-                streamFocusGuard.arm(targetId)
-                sourceListState.scrollIfNeededForFocus(headerCount + streamIdx)
+                streamFocusGuard.arm(targetStream.id)
+                if (returningFromPlayer || safeIdx > 0) {
+                    sourceListState.scrollIfNeededForFocus(headerCount + safeIdx)
+                }
                 requestFocusWithRetry(
                     focusRequester = targetStreamFocus,
-                    isStillValid = { isRouteActive && !isPlayerMounted }
+                    maxAttempts = 14,
+                    isStillValid = { isRouteActive && !isPlayerMounted && !showNetflixLaunchCurtain }
                 )
                 streamFocusGuard.markRestored()
+            }
+        } else if (playableStreams.isEmpty()) {
+            val ok = requestFocusWithRetry(
+                focusRequester = emptyActionFocus,
+                maxAttempts = 8,
+                isStillValid = { isRouteActive && !isPlayerMounted && !showNetflixLaunchCurtain && playableStreams.isEmpty() }
+            )
+            if (!ok) {
+                runCatching { backButtonFocus.requestFocus() }
             }
         }
     }
@@ -820,48 +861,55 @@ fun WatchScreen(
     val hPad = 42.dp
     val vPad = 28.dp
 
-    Box(
+    Column(
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
             .background(Brush.verticalGradient(listOf(bgPrimary.copy(alpha = 0.45f), CineObsidian)))
             .padding(horizontal = hPad, vertical = vPad)
     ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            CineTVIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                size = 46.dp,
+                onClick = onBack,
+                modifier = Modifier
+                    .focusRequester(backButtonFocus)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = target.title,
+                    color = CineTextPrimary,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                playerSubtitleLabel?.let {
+                    Text(it, color = CineAccentRed, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
         LazyColumn(
             state = sourceListState,
             verticalArrangement = Arrangement.spacedBy(18.dp),
             contentPadding = PaddingValues(bottom = 32.dp),
             modifier = Modifier
-                .fillMaxSize()
-                .focusRestorer()
+                .weight(1f)
+                .fillMaxWidth()
         ) {
-            item(key = "header") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    CineTVIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        size = 46.dp,
-                        onClick = onBack
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = target.title,
-                            color = CineTextPrimary,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        playerSubtitleLabel?.let {
-                            Text(it, color = CineAccentRed, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
 
             playbackError?.let { err ->
                 item(key = "error") {
@@ -968,8 +1016,7 @@ fun WatchScreen(
                             if (episodes.isEmpty()) (1..24).toList() else episodes.map { it.episodeNumber }
                         }
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.focusRestorer()
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(epNums, key = { it }, contentType = { "episode_chip" }) { ep ->
                                 CineChip(
@@ -1057,7 +1104,8 @@ fun WatchScreen(
                                 CineTVButton(
                                     text = "Show All Sources",
                                     isPrimary = true,
-                                    onClick = { bypassSourceFilters = true }
+                                    onClick = { bypassSourceFilters = true },
+                                    modifier = Modifier.focusRequester(emptyActionFocus)
                                 )
                             } else {
                                 Text("No direct streams returned for this title", color = CineTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -1067,7 +1115,8 @@ fun WatchScreen(
                                 CineTVButton(
                                     text = "Retry",
                                     isPrimary = true,
-                                    onClick = { scope.launch { fetchAddonStreams(imdbId) } }
+                                    onClick = { scope.launch { fetchAddonStreams(imdbId) } },
+                                    modifier = Modifier.focusRequester(emptyActionFocus)
                                 )
                             }
                         }
@@ -1108,8 +1157,7 @@ fun WatchScreen(
                     if (availableResolutions.isNotEmpty()) {
                         item(key = "res_filters", contentType = "filter_row") {
                             LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.focusRestorer()
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(resOptions, key = { it }, contentType = { "resolution_chip" }) { res ->
                                     CineChip(
@@ -1124,8 +1172,7 @@ fun WatchScreen(
                     if (availableLanguages.isNotEmpty()) {
                         item(key = "lang_filters", contentType = "filter_row") {
                             LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.focusRestorer()
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(langOptions, key = { it }, contentType = { "language_chip" }) { lang ->
                                     CineChip(
@@ -1140,8 +1187,7 @@ fun WatchScreen(
                     if (availableSources.isNotEmpty()) {
                         item(key = "source_filters", contentType = "filter_row") {
                             LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.focusRestorer()
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(sourceOptions, key = { "src_$it" }, contentType = { "source_chip" }) { src ->
                                     CineChip(
@@ -1154,8 +1200,8 @@ fun WatchScreen(
                         }
                     }
 
-                    items(filteredStreams, key = { it.id }, contentType = { "stream_card" }) { stream ->
-                        val url = stream.url ?: return@items
+                    itemsIndexed(filteredStreams, key = { _, it -> it.id }, contentType = { _, _ -> "stream_card" }) { idx, stream ->
+                        val url = stream.url ?: return@itemsIndexed
                         val dlKey = remember(target.tmdbId, target.mediaType, selectedSeason, selectedEpisode, url) {
                             downloadManager.downloadKey(
                                 tmdbId = target.tmdbId,
@@ -1172,11 +1218,16 @@ fun WatchScreen(
                         WatchStreamRow(
                             stream = stream,
                             isDownloaded = isCompleted,
-                            rowFocusModifier = if (stream.id == lastFocusedStreamId) {
-                                Modifier.focusRequester(targetStreamFocus)
-                            } else {
-                                Modifier
-                            },
+                            rowFocusModifier = Modifier
+                                .then(
+                                    if (idx == targetStreamIndex) Modifier.focusRequester(targetStreamFocus)
+                                    else Modifier
+                                )
+                                .focusProperties {
+                                    if (idx == filteredStreams.lastIndex) {
+                                        down = FocusRequester.Cancel
+                                    }
+                                },
                             onFocused = {
                                 if (streamFocusGuard.shouldRecordFocus(stream.id)) {
                                     lastFocusedStreamId = stream.id
