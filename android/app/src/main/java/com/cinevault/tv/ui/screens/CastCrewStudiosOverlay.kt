@@ -65,6 +65,9 @@ import com.cinevault.tv.R
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.CrewMember
 import com.cinevault.tv.model.ProductionCompany
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineSurface
@@ -137,6 +140,7 @@ internal fun CastCrewStudiosOverlay(
     crew: List<CrewMember>,
     studios: List<ProductionCompany>,
     networks: List<ProductionCompany>,
+    isRouteActive: Boolean = true,
     onSelectPerson: (Int) -> Unit,
     onSelectStudio: (ProductionCompany, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -238,37 +242,48 @@ internal fun CastCrewStudiosOverlay(
     val crewListState = rememberLazyListState()
     val studioListState = rememberLazyListState()
 
+    val focusGuard = remember(title) { PendingFocusRestoreGuard() }
     var hasAppliedInitialFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isRouteActive, activeTab, hasContentForActiveTab) {
+        if (!isRouteActive) {
+            hasAppliedInitialFocus = false
+            return@LaunchedEffect
+        }
         if (hasAppliedInitialFocus) return@LaunchedEffect
-        when (activeTab) {
+        val targetKey = when (activeTab) {
             CreditsOverlayTab.CAST -> {
                 val idx = lastFocusedCastId?.let { id -> castEntries.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
-                if (castEntries.isNotEmpty()) castListState.scrollToItem(idx / 3)
+                if (castEntries.isNotEmpty()) {
+                    castListState.scrollIfNeededForFocus(idx / 3)
+                    "cast_${castEntries[idx].id}"
+                } else null
             }
             CreditsOverlayTab.DIRECTOR_CREW -> {
                 val idx = lastFocusedCrewId?.let { id -> crewEntries.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
-                if (crewEntries.isNotEmpty()) crewListState.scrollToItem(idx / 3)
+                if (crewEntries.isNotEmpty()) {
+                    crewListState.scrollIfNeededForFocus(idx / 3)
+                    "crew_${crewEntries[idx].id}"
+                } else null
             }
             CreditsOverlayTab.STUDIOS -> {
                 val idx = lastFocusedStudioId?.let { id -> studioEntries.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: 0
-                if (studioEntries.isNotEmpty()) studioListState.scrollToItem(idx / 2)
+                if (studioEntries.isNotEmpty()) {
+                    studioListState.scrollIfNeededForFocus(idx / 2)
+                    "studio_${studioEntries[idx].id}"
+                } else null
             }
         }
+        focusGuard.arm(targetKey)
         val target = if (hasContentForActiveTab) targetContentFocus else activeTabFocusRequester
-        for (attempt in 0 until 8) {
-            withFrameNanos { }
-            val ok = runCatching {
-                target.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (ok) {
-                hasAppliedInitialFocus = true
-                break
-            }
-            delay(35L)
+        val ok = requestFocusWithRetry(
+            focusRequester = target,
+            isStillValid = { isRouteActive }
+        )
+        if (ok && hasContentForActiveTab) {
+            hasAppliedInitialFocus = true
         }
+        focusGuard.markRestored()
     }
 
     val backdropRequest = remember(backdropUrl) {
@@ -458,6 +473,7 @@ internal fun CastCrewStudiosOverlay(
                         label = "Cast",
                         count = castEntries.size,
                         isSelected = activeTab == CreditsOverlayTab.CAST,
+                        allowFocusSelect = !focusGuard.isRestoring,
                         onSelect = { activeTabName = CreditsOverlayTab.CAST.name },
                         modifier = Modifier
                             .focusRequester(castTabFocus)
@@ -472,6 +488,7 @@ internal fun CastCrewStudiosOverlay(
                         label = if (isTV) "Creators & Crew" else "Director & Crew",
                         count = crewEntries.size,
                         isSelected = activeTab == CreditsOverlayTab.DIRECTOR_CREW,
+                        allowFocusSelect = !focusGuard.isRestoring,
                         onSelect = { activeTabName = CreditsOverlayTab.DIRECTOR_CREW.name },
                         modifier = Modifier
                             .focusRequester(crewTabFocus)
@@ -486,6 +503,7 @@ internal fun CastCrewStudiosOverlay(
                         label = "Studios",
                         count = studioEntries.size,
                         isSelected = activeTab == CreditsOverlayTab.STUDIOS,
+                        allowFocusSelect = !focusGuard.isRestoring,
                         onSelect = { activeTabName = CreditsOverlayTab.STUDIOS.name },
                         modifier = Modifier
                             .focusRequester(studiosTabFocus)
@@ -516,7 +534,11 @@ internal fun CastCrewStudiosOverlay(
                         vPad = vPad,
                         targetFocusRequester = targetContentFocus,
                         targetPersonId = lastFocusedCastId,
-                        onPersonFocused = { lastFocusedCastId = it },
+                        onPersonFocused = { id ->
+                            if (focusGuard.shouldRecordFocus("cast_$id")) {
+                                lastFocusedCastId = id
+                            }
+                        },
                         leftRailRequester = castTabFocus,
                         onSelectPerson = { id ->
                             lastFocusedCastId = id
@@ -535,7 +557,11 @@ internal fun CastCrewStudiosOverlay(
                         vPad = vPad,
                         targetFocusRequester = targetContentFocus,
                         targetPersonId = lastFocusedCrewId,
-                        onPersonFocused = { lastFocusedCrewId = it },
+                        onPersonFocused = { id ->
+                            if (focusGuard.shouldRecordFocus("crew_$id")) {
+                                lastFocusedCrewId = id
+                            }
+                        },
                         leftRailRequester = crewTabFocus,
                         onSelectPerson = { id ->
                             lastFocusedCrewId = id
@@ -553,7 +579,11 @@ internal fun CastCrewStudiosOverlay(
                         vPad = vPad,
                         targetFocusRequester = targetContentFocus,
                         targetStudioId = lastFocusedStudioId,
-                        onStudioFocused = { lastFocusedStudioId = it },
+                        onStudioFocused = { id ->
+                            if (focusGuard.shouldRecordFocus("studio_$id")) {
+                                lastFocusedStudioId = id
+                            }
+                        },
                         leftRailRequester = studiosTabFocus,
                         onSelectStudio = { company, isNet ->
                             lastFocusedStudioId = company.id
@@ -574,6 +604,7 @@ private fun CreditsRailTabItem(
     label: String,
     count: Int,
     isSelected: Boolean,
+    allowFocusSelect: Boolean = true,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -600,7 +631,7 @@ private fun CreditsRailTabItem(
             .onFocusChanged { state ->
                 val focused = state.isFocused || state.hasFocus
                 isFocused = focused
-                if (focused && !isSelected) {
+                if (focused && !isSelected && allowFocusSelect) {
                     onSelect()
                 }
             }

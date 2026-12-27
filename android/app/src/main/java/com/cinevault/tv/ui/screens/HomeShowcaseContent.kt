@@ -108,6 +108,7 @@ import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.StreamingPlatformRowTV
 import com.cinevault.tv.ui.components.rememberHeroAutoRotate
+import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -115,6 +116,8 @@ import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
+import com.cinevault.tv.viewmodel.HomeShowcaseState
+import com.cinevault.tv.viewmodel.HomeViewModel
 import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -142,9 +145,14 @@ internal fun TVShowcaseHomeContent(
     trailerRepository: TrailerRepository,
     trailerPlayerHolder: TrailerPreviewPlayerHolder,
     onClearPendingFocusRestore: () -> Unit,
+    onFocusRestored: () -> Unit = {},
+    getShowcaseState: (HomeCategory) -> HomeShowcaseState? = { null },
+    onSaveShowcaseState: (HomeCategory, HomeShowcaseState) -> Unit = { _, _ -> },
     onStopHomePreviews: () -> Unit,
     onMoveToTopNav: () -> Boolean,
     onOpenDetail: (MediaItem, String) -> Unit,
+    onOpenHeroDetail: (MediaItem, Int, Int) -> Unit = { item, _, _ -> onOpenDetail(item, "") },
+    onOpenHeroWatch: (WatchTarget, Int, Int) -> Unit = { target, _, _ -> },
     onResumeContinueWatching: (MediaItem, String) -> Unit,
     onOpenWatch: (WatchTarget) -> Unit = {},
     onOpenPlatform: (StreamingPlatform, String) -> Unit = { _, _ -> },
@@ -158,16 +166,43 @@ internal fun TVShowcaseHomeContent(
     val scope = rememberCoroutineScope()
     val stageFocusRequester = remember { FocusRequester() }
 
-    // Resolve any pending Back-from-Details position synchronously on frame 0 so the shared
-    // element transition and resting showcase slot align immediately without a sweep.
-    val initialRestore = remember { findCardPosition(rows, pendingFocusRestoreKey) }
+    // Resolve any pending Back-from-Details or saved showcase position synchronously on frame 0
+    // so the resting showcase slot and hero state align immediately without a sweep or jump.
+    val initialSavedState = remember { getShowcaseState(category) }
+    val initialHeroRestore = remember { HomeViewModel.parseHeroRestoreKey(pendingFocusRestoreKey) }
+    val initialRestore = remember {
+        if (initialHeroRestore != null) {
+            null
+        } else {
+            val lookupKey = pendingFocusRestoreKey
+                ?: initialSavedState?.lastSelectedCardKey?.takeIf { !initialSavedState.isHeroActive }
+            findCardPosition(rows, lookupKey)
+        }
+    }
+    val initialFallbackRow = remember {
+        when {
+            initialRestore != null -> initialRestore.first
+            initialSavedState != null && !initialSavedState.isHeroActive && rows.isNotEmpty() -> {
+                val byId = initialSavedState.activeRowId?.let { id -> rows.indexOfFirst { it.id == id } } ?: -1
+                if (byId >= 0) byId else initialSavedState.activeRowIndex.coerceIn(0, rows.lastIndex)
+            }
+            else -> 0
+        }
+    }
     val activeRowByCategory = remember {
         mutableStateMapOf<HomeCategory, Int>().apply {
-            if (initialRestore != null) put(category, initialRestore.first)
+            if (initialRestore != null) {
+                put(category, initialRestore.first)
+            } else if (initialSavedState != null && !initialSavedState.isHeroActive) {
+                put(category, initialFallbackRow)
+            }
         }
     }
     val selectedColByRowId = remember {
         mutableStateMapOf<String, Int>().apply {
+            initialSavedState?.selectedColByRowId?.forEach { (rowId, col) ->
+                put(rowId, col)
+            }
             if (initialRestore != null) {
                 rows.getOrNull(initialRestore.first)?.let { put(it.id, initialRestore.second) }
             }
@@ -191,7 +226,9 @@ internal fun TVShowcaseHomeContent(
             ?.take(HERO_MAX_ROTATION_ITEMS)
             .orEmpty()
     }
-    var heroIndex by remember { mutableIntStateOf(0) }
+    var heroIndex by remember {
+        mutableIntStateOf(initialHeroRestore?.first ?: initialSavedState?.heroIndex ?: 0)
+    }
     val safeHeroIndex = if (heroItems.isEmpty()) 0 else heroIndex.coerceIn(0, heroItems.lastIndex)
     val heroItem = heroItems.getOrNull(safeHeroIndex)
     val heroCardKey = if (heroSourceRow != null && heroItem != null) {
@@ -200,13 +237,23 @@ internal fun TVShowcaseHomeContent(
         ""
     }
     var isHeroActive by remember {
-        mutableStateOf(initialRestore == null && heroItem != null)
+        val shouldStartOnHero = when {
+            initialHeroRestore != null -> heroItem != null
+            initialRestore != null -> false
+            initialSavedState != null -> initialSavedState.isHeroActive && heroItem != null
+            else -> heroItem != null
+        }
+        mutableStateOf(shouldStartOnHero)
     }
     val libraryStore = app.libraryStore
     val libraryEntries by libraryStore.entries.collectAsState()
     var heroResetNonce by remember { mutableIntStateOf(0) }
-    var heroButtonsExplicitlyFocused by remember { mutableStateOf(false) }
-    var heroButtonIndex by remember { mutableIntStateOf(0) } // 0 = Play, 1 = My List, 2 = More Info
+    var heroButtonsExplicitlyFocused by remember {
+        mutableStateOf(initialHeroRestore != null || (initialSavedState?.isHeroActive == true && initialSavedState.wasHeroSelected))
+    }
+    var heroButtonIndex by remember {
+        mutableIntStateOf((initialHeroRestore?.second ?: initialSavedState?.heroButtonIndex ?: 0).coerceIn(0, 2))
+    } // 0 = Play, 1 = My List, 2 = More Info
     val heroExpandAnim = remember { Animatable(if (isHeroActive) 1f else 0f) }
     val showHeroBanner by remember {
         derivedStateOf { heroExpandAnim.value > 0.01f }
@@ -261,20 +308,73 @@ internal fun TVShowcaseHomeContent(
     }
 
     // Single continuous vertical cursor driving BOTH row scrolling and row expansion in lockstep.
-    val vPosAnim = remember { Animatable((initialRestore?.first ?: 0).toFloat()) }
+    val vPosAnim = remember { Animatable(initialFallbackRow.toFloat()) }
     var lastAppliedSnap by remember { mutableIntStateOf(0) }
+
+    // Continuously persist showcase position per category so Back navigation and tab switches
+    // restore the exact hero button or row/card without ever jumping to the top.
+    LaunchedEffect(
+        category,
+        isCategorySynced,
+        isHeroActive,
+        safeHeroIndex,
+        heroButtonIndex,
+        safeActiveRow,
+        selectedColByRowId.toMap(),
+        rows
+    ) {
+        if (!isCategorySynced || rows.isEmpty()) return@LaunchedEffect
+        val activeRow = rows.getOrNull(safeActiveRow)
+        val col = activeRow?.let { (selectedColByRowId[it.id] ?: 0).coerceIn(0, (it.itemCount - 1).coerceAtLeast(0)) } ?: 0
+        val activeKey = if (!isHeroActive && activeRow != null && activeRow.itemCount > 0) {
+            if (activeRow.isPlatformRow) {
+                activeRow.platforms.getOrNull(col)?.let { "${activeRow.id}_platform_${it.id}" }
+            } else {
+                activeRow.items.getOrNull(col)?.let { showcaseCardKeyFor(activeRow.id, it) }
+            }
+        } else {
+            null
+        }
+        onSaveShowcaseState(
+            category,
+            HomeShowcaseState(
+                isHeroActive = isHeroActive,
+                heroIndex = safeHeroIndex,
+                heroButtonIndex = heroButtonIndex,
+                activeRowIndex = safeActiveRow,
+                activeRowId = activeRow?.id,
+                selectedColByRowId = selectedColByRowId.toMap(),
+                lastSelectedCardKey = activeKey,
+                wasHeroSelected = isHeroActive
+            )
+        )
+    }
 
     LaunchedEffect(safeActiveRow, category, snapToken, rows.isEmpty()) {
         if (rows.isEmpty()) return@LaunchedEffect
-        val target = safeActiveRow.toFloat()
+        var target = safeActiveRow.toFloat()
         if (lastCategory != category || lastAppliedSnap != snapToken) {
             if (lastCategory != category) {
                 onStopHomePreviews()
                 lastCategory = category
-                heroIndex = 0
-                heroButtonsExplicitlyFocused = false
-                isHeroActive = heroItem != null
-                heroButtonIndex = 0
+                val saved = getShowcaseState(category)
+                if (saved != null) {
+                    saved.selectedColByRowId.forEach { (rId, cIdx) -> selectedColByRowId[rId] = cIdx }
+                    val restoredRow = saved.activeRowId?.let { id -> rows.indexOfFirst { it.id == id } }
+                        ?.takeIf { it >= 0 }
+                        ?: saved.activeRowIndex.coerceIn(0, rows.lastIndex)
+                    activeRowByCategory[category] = restoredRow
+                    target = restoredRow.toFloat()
+                    heroIndex = saved.heroIndex
+                    heroButtonIndex = saved.heroButtonIndex.coerceIn(0, 2)
+                    isHeroActive = saved.isHeroActive && heroItem != null
+                    heroButtonsExplicitlyFocused = isHeroActive && saved.wasHeroSelected
+                } else {
+                    heroIndex = 0
+                    heroButtonsExplicitlyFocused = false
+                    isHeroActive = heroItem != null
+                    heroButtonIndex = 0
+                }
                 heroExpandAnim.snapTo(if (isHeroActive) 1f else 0f)
             }
             lastAppliedSnap = snapToken
@@ -299,8 +399,11 @@ internal fun TVShowcaseHomeContent(
         if (focusContentTrigger > handledFocusTrigger && isCategorySynced && rows.isNotEmpty() && isStageAttached) {
             handledFocusTrigger = focusContentTrigger
             if (isHeroActive) heroButtonsExplicitlyFocused = true
-            withFrameNanos { }
-            runCatching { stageFocusRequester.requestFocus() }
+            requestFocusWithRetry(
+                focusRequester = stageFocusRequester,
+                isStillValid = { isRouteActive && isStageAttached }
+            )
+            onFocusRestored()
         }
     }
 
@@ -311,19 +414,39 @@ internal fun TVShowcaseHomeContent(
                 hasRequestedInitialFocus = true
                 return@LaunchedEffect
             }
-            withFrameNanos { }
-            val focused = runCatching {
-                stageFocusRequester.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (focused) hasRequestedInitialFocus = true
+            val focused = requestFocusWithRetry(
+                focusRequester = stageFocusRequester,
+                isStillValid = { isRouteActive && isStageAttached }
+            )
+            if (focused) {
+                hasRequestedInitialFocus = true
+                onFocusRestored()
+            }
         }
     }
 
-    // Restore exact row, card, and focus after returning from Details or the player.
+    // Restore exact hero button or row/card and focus after returning from Details, Watch, or Platform.
     LaunchedEffect(pendingFocusRestoreKey, rows, isRouteActive, isStageAttached) {
         val restoreKey = pendingFocusRestoreKey ?: return@LaunchedEffect
         if (!isRouteActive || rows.isEmpty() || !isStageAttached) return@LaunchedEffect
+        val heroRestore = HomeViewModel.parseHeroRestoreKey(restoreKey)
+        if (heroRestore != null) {
+            heroIndex = heroRestore.first
+            heroButtonIndex = heroRestore.second.coerceIn(0, 2)
+            isHeroActive = heroItem != null
+            heroButtonsExplicitlyFocused = isHeroActive
+            heroExpandAnim.snapTo(if (isHeroActive) 1f else 0f)
+            hasRequestedInitialFocus = true
+            snapToken++
+            requestFocusWithRetry(
+                focusRequester = stageFocusRequester,
+                isStillValid = { isRouteActive && isStageAttached }
+            )
+            onFocusRestored()
+            onClearPendingFocusRestore()
+            return@LaunchedEffect
+        }
+
         val match = findCardPosition(rows, restoreKey)
         if (match != null) {
             val matchedRow = rows[match.first]
@@ -333,9 +456,29 @@ internal fun TVShowcaseHomeContent(
             selectedColByRowId[matchedRow.id] = match.second
             hasRequestedInitialFocus = true
             snapToken++
-            withFrameNanos { }
-            runCatching { stageFocusRequester.requestFocus() }
+        } else {
+            // Card was removed while away (e.g. finished Continue Watching or removed from My List):
+            // stay on the saved row and nearest valid column instead of jumping back to the top.
+            val saved = getShowcaseState(category)
+            val fallbackRowIdx = saved?.activeRowId?.let { id -> rows.indexOfFirst { it.id == id } }
+                ?.takeIf { it >= 0 }
+                ?: (saved?.activeRowIndex ?: safeActiveRow).coerceIn(0, rows.lastIndex)
+            val fallbackRow = rows[fallbackRowIdx]
+            val prevCol = saved?.selectedColByRowId?.get(fallbackRow.id) ?: selectedColByRowId[fallbackRow.id] ?: 0
+            isHeroActive = false
+            heroExpandAnim.snapTo(0f)
+            activeRowByCategory[category] = fallbackRowIdx
+            if (fallbackRow.itemCount > 0) {
+                selectedColByRowId[fallbackRow.id] = prevCol.coerceIn(0, fallbackRow.itemCount - 1)
+            }
+            hasRequestedInitialFocus = true
+            snapToken++
         }
+        requestFocusWithRetry(
+            focusRequester = stageFocusRequester,
+            isStillValid = { isRouteActive && isStageAttached }
+        )
+        onFocusRestored()
         onClearPendingFocusRestore()
     }
 
@@ -345,6 +488,8 @@ internal fun TVShowcaseHomeContent(
     val latestActiveRow by rememberUpdatedState(safeActiveRow)
     val latestOnMoveToTopNav by rememberUpdatedState(onMoveToTopNav)
     val latestOnOpenDetail by rememberUpdatedState(onOpenDetail)
+    val latestOnOpenHeroDetail by rememberUpdatedState(onOpenHeroDetail)
+    val latestOnOpenHeroWatch by rememberUpdatedState(onOpenHeroWatch)
     val latestOnResume by rememberUpdatedState(onResumeContinueWatching)
     val latestOnOpenWatch by rememberUpdatedState(onOpenWatch)
     val latestOnOpenPlatform by rememberUpdatedState(onOpenPlatform)
@@ -353,6 +498,7 @@ internal fun TVShowcaseHomeContent(
     val latestProgressByKey by rememberUpdatedState(progressByKey)
     val latestOnRemove by rememberUpdatedState(onRequestRemoveContinue)
     val latestHeroItem by rememberUpdatedState(heroItem)
+    val latestHeroIndex by rememberUpdatedState(safeHeroIndex)
     val latestHeroCardKey by rememberUpdatedState(heroCardKey)
 
     var selectPressed by remember { mutableStateOf(false) }
@@ -477,13 +623,17 @@ internal fun TVShowcaseHomeContent(
                                                 0 -> {
                                                     latestOnStopHomePreviews()
                                                     val key = "${targetHero.resolvedMediaType.rawValue}:${targetHero.id}"
-                                                    latestOnOpenWatch(targetHero.toWatchTarget(latestProgressByKey[key]))
+                                                    latestOnOpenHeroWatch(
+                                                        targetHero.toWatchTarget(latestProgressByKey[key]),
+                                                        latestHeroIndex,
+                                                        0
+                                                    )
                                                 }
                                                 1 -> {
                                                     libraryStore.toggleWatchlist(targetHero)
                                                 }
                                                 else -> {
-                                                    latestOnOpenDetail(targetHero, latestHeroCardKey)
+                                                    latestOnOpenHeroDetail(targetHero, latestHeroIndex, 2)
                                                 }
                                             }
                                         }
@@ -647,7 +797,7 @@ internal fun TVShowcaseHomeContent(
                         heroButtonsExplicitlyFocused = true
                         heroButtonIndex = 0
                         onStopHomePreviews()
-                        latestOnOpenWatch(heroItem.toWatchTarget(progressByKey[activeHeroKey]))
+                        latestOnOpenHeroWatch(heroItem.toWatchTarget(progressByKey[activeHeroKey]), safeHeroIndex, 0)
                     },
                     onClickToggleWatchlist = {
                         runCatching { stageFocusRequester.requestFocus() }
@@ -661,7 +811,7 @@ internal fun TVShowcaseHomeContent(
                         isHeroActive = true
                         heroButtonsExplicitlyFocused = true
                         heroButtonIndex = 2
-                        latestOnOpenDetail(heroItem, heroCardKey)
+                        latestOnOpenHeroDetail(heroItem, safeHeroIndex, 2)
                     },
                     modifier = Modifier
                         .fillMaxWidth()

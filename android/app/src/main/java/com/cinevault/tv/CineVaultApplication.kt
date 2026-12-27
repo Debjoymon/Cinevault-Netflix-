@@ -15,6 +15,7 @@ import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.player.AudioSettingsStore
 import com.cinevault.tv.player.OfflineDownloadManager
 import com.cinevault.tv.player.SourceFilterStore
+import com.cinevault.tv.player.SpeedMeterSettingsStore
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.VideoSettingsStore
 import com.cinevault.tv.ui.theme.LayoutModeStore
@@ -81,6 +82,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val videoSettingsStore: VideoSettingsStore by lazy { VideoSettingsStore(this) }
     val sourceFilterStore: SourceFilterStore by lazy { SourceFilterStore(this) }
     val subtitleSettingsStore: SubtitleSettingsStore by lazy { SubtitleSettingsStore(this) }
+    val speedMeterSettingsStore: SpeedMeterSettingsStore by lazy { SpeedMeterSettingsStore(this) }
 
     private val appWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

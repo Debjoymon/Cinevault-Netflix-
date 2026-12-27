@@ -35,7 +35,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -65,9 +64,13 @@ import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PersonDetail
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.PersonSessionSnapshot
+import com.cinevault.tv.ui.components.ScreenSessionCache
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import kotlinx.coroutines.delay
 import java.util.Locale
 
 private enum class PersonCreditTab(val label: String) {
@@ -115,11 +118,12 @@ fun PersonScreen(
     val continueWatching by store.continueWatching.collectAsState()
     val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
 
-    var person by remember(personId) { mutableStateOf<PersonDetail?>(null) }
-    var movieCredits by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var showCredits by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var directingCredits by remember(personId) { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var isLoading by remember(personId) { mutableStateOf(true) }
+    val initialCache = remember(personId) { ScreenSessionCache.getPerson(personId) }
+    var person by remember(personId) { mutableStateOf<PersonDetail?>(initialCache?.person) }
+    var movieCredits by remember(personId) { mutableStateOf<List<MediaItem>>(initialCache?.movies.orEmpty()) }
+    var showCredits by remember(personId) { mutableStateOf<List<MediaItem>>(initialCache?.shows.orEmpty()) }
+    var directingCredits by remember(personId) { mutableStateOf<List<MediaItem>>(initialCache?.directing.orEmpty()) }
+    var isLoading by remember(personId) { mutableStateOf(initialCache == null) }
     var errorMessage by remember(personId) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
 
@@ -130,6 +134,7 @@ fun PersonScreen(
     var lastFocusedCreditKey by rememberSaveable(personId) { mutableStateOf<String?>(null) }
     var hasRequestedInitialFocus by remember(personId) { mutableStateOf(false) }
     var isTargetGridItemComposed by remember(personId, selectedTab) { mutableStateOf(false) }
+    val focusGuard = remember(personId) { PendingFocusRestoreGuard(lastFocusedCreditKey) }
 
     val gridState = rememberLazyGridState()
     val targetGridFocusRequester = remember(personId) { FocusRequester() }
@@ -138,6 +143,27 @@ fun PersonScreen(
     }
 
     LaunchedEffect(personId, reloadNonce) {
+        val cached = if (reloadNonce == 0) ScreenSessionCache.getPerson(personId) else null
+        if (cached != null) {
+            person = cached.person
+            movieCredits = cached.movies
+            showCredits = cached.shows
+            directingCredits = cached.directing
+            if (!hasInitializedTab) {
+                selectedTabName = when {
+                    cached.person.knownForDepartment.equals("Directing", ignoreCase = true) &&
+                        cached.directing.isNotEmpty() -> PersonCreditTab.DIRECTING
+                    cached.movies.isNotEmpty() -> PersonCreditTab.MOVIES
+                    cached.shows.isNotEmpty() -> PersonCreditTab.SHOWS
+                    cached.directing.isNotEmpty() -> PersonCreditTab.DIRECTING
+                    else -> PersonCreditTab.MOVIES
+                }.name
+                hasInitializedTab = true
+            }
+            errorMessage = null
+            isLoading = false
+            return@LaunchedEffect
+        }
         isLoading = true
         errorMessage = null
         try {
@@ -146,6 +172,15 @@ fun PersonScreen(
             movieCredits = bundle.movies
             showCredits = bundle.shows
             directingCredits = bundle.directing
+            ScreenSessionCache.putPerson(
+                personId = personId,
+                snapshot = PersonSessionSnapshot(
+                    person = bundle.person,
+                    movies = bundle.movies,
+                    shows = bundle.shows,
+                    directing = bundle.directing
+                )
+            )
             if (!hasInitializedTab) {
                 selectedTabName = when {
                     bundle.person.knownForDepartment.equals("Directing", ignoreCase = true) &&
@@ -201,23 +236,33 @@ fun PersonScreen(
         }
     }
 
-    LaunchedEffect(isLoading, activeItems.isNotEmpty()) {
-        if (isLoading || hasRequestedInitialFocus || activeItems.isEmpty()) return@LaunchedEffect
-        if (targetCreditIndex > 0) {
-            gridState.scrollToItem(targetCreditIndex)
+    LaunchedEffect(isRouteActive, isLoading, activeItems.size) {
+        if (!isRouteActive) {
+            hasRequestedInitialFocus = false
+            return@LaunchedEffect
         }
-        for (attempt in 0 until 8) {
-            withFrameNanos { }
-            val ok = runCatching {
-                targetGridFocusRequester.requestFocus()
-                true
-            }.getOrDefault(false)
+        if (isLoading || hasRequestedInitialFocus) return@LaunchedEffect
+        focusGuard.arm(lastFocusedCreditKey)
+        if (activeItems.isNotEmpty()) {
+            gridState.scrollIfNeededForFocus(targetCreditIndex)
+            val ok = requestFocusWithRetry(
+                focusRequester = targetGridFocusRequester,
+                isStillValid = { isRouteActive }
+            )
             if (ok) {
                 hasRequestedInitialFocus = true
-                break
             }
-            delay(35L)
+        } else if (availableTabs.isNotEmpty()) {
+            val ok = requestFocusWithRetry(
+                focusRequester = activeTabRequester,
+                maxAttempts = 8,
+                isStillValid = { isRouteActive }
+            )
+            if (ok) {
+                hasRequestedInitialFocus = true
+            }
         }
+        focusGuard.markRestored()
     }
 
     BoxWithConstraints(
@@ -512,11 +557,12 @@ fun PersonScreen(
                                         countText = count.toString(),
                                         isSelected = isSelected,
                                         onFocused = {
-                                            if (selectedTab != tab) {
+                                            if (!focusGuard.isRestoring && selectedTab != tab) {
                                                 selectedTabName = tab.name
                                             }
                                         },
                                         onClick = {
+                                            focusGuard.markRestored()
                                             if (selectedTab != tab) {
                                                 selectedTabName = tab.name
                                             }
@@ -580,7 +626,9 @@ fun PersonScreen(
                                     focusRequester = if (index == targetCreditIndex) targetGridFocusRequester else null,
                                     surfaceModifier = Modifier
                                         .onFocusChanged {
-                                            if (it.hasFocus) lastFocusedCreditKey = creditKey
+                                            if (it.hasFocus && focusGuard.shouldRecordFocus(creditKey)) {
+                                                lastFocusedCreditKey = creditKey
+                                            }
                                         }
                                         .focusProperties {
                                             if (isFirstCol) left = activeTabRequester
@@ -591,6 +639,7 @@ fun PersonScreen(
                                     progressItem = progressById[credit.id],
                                     onClick = {
                                         lastFocusedCreditKey = creditKey
+                                        focusGuard.markRestored()
                                         onOpenDetail(credit)
                                     }
                                 )

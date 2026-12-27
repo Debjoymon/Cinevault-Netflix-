@@ -65,7 +65,33 @@ data class HomeUiState(
     val isKeyMissing: Boolean = false
 )
 
+data class HomeShowcaseState(
+    val isHeroActive: Boolean = true,
+    val heroIndex: Int = 0,
+    val heroButtonIndex: Int = 0,
+    val activeRowIndex: Int = 0,
+    val activeRowId: String? = null,
+    val selectedColByRowId: Map<String, Int> = emptyMap(),
+    val lastSelectedCardKey: String? = null,
+    val wasHeroSelected: Boolean = false
+)
+
 class HomeViewModel : ViewModel() {
+    companion object {
+        const val HERO_RESTORE_PREFIX = "__hero__:"
+
+        fun heroRestoreKey(heroIndex: Int, buttonIndex: Int): String =
+            "$HERO_RESTORE_PREFIX$heroIndex:$buttonIndex"
+
+        fun parseHeroRestoreKey(key: String?): Pair<Int, Int>? {
+            if (key == null || !key.startsWith(HERO_RESTORE_PREFIX)) return null
+            val parts = key.removePrefix(HERO_RESTORE_PREFIX).split(":")
+            if (parts.size != 2) return null
+            val hIdx = parts[0].toIntOrNull() ?: return null
+            val bIdx = parts[1].toIntOrNull() ?: return null
+            return hIdx to bIdx
+        }
+    }
     private val app = CineVaultApplication.instance
     private val tmdb = app.tmdbService
     private val store = app.libraryStore
@@ -82,6 +108,8 @@ class HomeViewModel : ViewModel() {
 
     private val _pendingFocusRestoreKey = MutableStateFlow<String?>(null)
     val pendingFocusRestoreKey: StateFlow<String?> = _pendingFocusRestoreKey.asStateFlow()
+
+    private val showcaseStates = HashMap<HomeCategory, HomeShowcaseState>()
 
     private var lastLoadedApiKey: String? = null
     private var lastFetchedRecSeedKeys: List<String> = emptyList()
@@ -479,7 +507,32 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    fun getShowcaseState(category: HomeCategory): HomeShowcaseState? = showcaseStates[category]
+
+    fun saveShowcaseState(category: HomeCategory, state: HomeShowcaseState) {
+        showcaseStates[category] = state
+    }
+
+    fun recordHeroSelection(category: HomeCategory, heroIndex: Int, heroButtonIndex: Int) {
+        val current = showcaseStates[category] ?: HomeShowcaseState()
+        showcaseStates[category] = current.copy(
+            isHeroActive = true,
+            heroIndex = heroIndex,
+            heroButtonIndex = heroButtonIndex,
+            wasHeroSelected = true,
+            lastSelectedCardKey = null
+        )
+        _pendingFocusRestoreKey.value = heroRestoreKey(heroIndex, heroButtonIndex)
+    }
+
     fun recordCardSelection(cardKey: String) {
+        val cat = _category.value
+        val current = showcaseStates[cat] ?: HomeShowcaseState()
+        showcaseStates[cat] = current.copy(
+            isHeroActive = false,
+            wasHeroSelected = false,
+            lastSelectedCardKey = cardKey
+        )
         _pendingFocusRestoreKey.value = cardKey
     }
 

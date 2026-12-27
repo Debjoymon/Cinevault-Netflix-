@@ -67,6 +67,7 @@ fun HomeScreen(
     suppressInitialFocus: Boolean = false,
     sharedTrailerPlayerHolder: TrailerPreviewPlayerHolder? = null,
     isRouteActive: Boolean = true,
+    onFocusRestored: () -> Unit = {},
     homeViewModel: HomeViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -119,6 +120,19 @@ fun HomeScreen(
         activeSharedCardKey?.value = cardKey
         homeViewModel.recordCardSelection(cardKey)
         onOpenDetail(item)
+    }
+
+    fun openDetailFromHero(item: MediaItem, heroIdx: Int, buttonIdx: Int) {
+        stopHomePreviews()
+        activeSharedCardKey?.value = null
+        homeViewModel.recordHeroSelection(uiState.category, heroIdx, buttonIdx)
+        onOpenDetail(item)
+    }
+
+    fun openWatchFromHero(target: WatchTarget, heroIdx: Int, buttonIdx: Int) {
+        stopHomePreviews()
+        homeViewModel.recordHeroSelection(uiState.category, heroIdx, buttonIdx)
+        onOpenWatch(target)
     }
 
     fun resumeContinueWatching(item: MediaItem, cardKey: String) {
@@ -189,9 +203,14 @@ fun HomeScreen(
                     trailerRepository = trailerRepository,
                     trailerPlayerHolder = trailerPlayerHolder,
                     onClearPendingFocusRestore = { homeViewModel.clearPendingFocusRestore() },
+                    onFocusRestored = onFocusRestored,
+                    getShowcaseState = { homeViewModel.getShowcaseState(it) },
+                    onSaveShowcaseState = { cat, state -> homeViewModel.saveShowcaseState(cat, state) },
                     onStopHomePreviews = ::stopHomePreviews,
                     onMoveToTopNav = onMoveToTopNav,
                     onOpenDetail = ::openDetailFromHome,
+                    onOpenHeroDetail = ::openDetailFromHero,
+                    onOpenHeroWatch = ::openWatchFromHero,
                     onResumeContinueWatching = ::resumeContinueWatching,
                     onOpenWatch = { target ->
                         stopHomePreviews()

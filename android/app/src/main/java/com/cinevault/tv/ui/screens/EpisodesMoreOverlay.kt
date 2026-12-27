@@ -71,7 +71,10 @@ import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.SeasonInfo
 import com.cinevault.tv.model.VideoItem
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -128,6 +131,7 @@ internal fun EpisodesMoreOverlay(
     watchedEpisodeKeys: Set<String> = emptySet(),
     isShowWatched: Boolean = false,
     tmdbId: Int = 0,
+    isRouteActive: Boolean = true,
     onMarkSeasonWatched: (Int, Boolean) -> Unit = { _, _ -> },
     onSelectSeason: (Int) -> Unit,
     onPlayEpisode: (EpisodeItem, Double) -> Unit,
@@ -141,6 +145,7 @@ internal fun EpisodesMoreOverlay(
     }
     var lastFocusedEpisodeKey by rememberSaveable(tmdbId) { mutableStateOf<String?>(null) }
     var lastFocusedTrailerId by rememberSaveable(tmdbId) { mutableStateOf<String?>(null) }
+    val focusGuard = remember(tmdbId) { PendingFocusRestoreGuard() }
     val episodeListState = rememberLazyListState()
     val trailerListState = rememberLazyListState()
 
@@ -191,33 +196,51 @@ internal fun EpisodesMoreOverlay(
 
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
-    // Request initial focus once on overlay open (restoring last focused episode/trailer) so switching seasons doesn't yank focus off the rail.
-    LaunchedEffect(activePane, loadingEpisodes, episodes.isNotEmpty(), videos.isNotEmpty()) {
+    // Request initial focus once on overlay open or Back return (restoring last focused episode/trailer)
+    // without yanking focus off the left rail while switching seasons.
+    LaunchedEffect(isRouteActive, activePane, loadingEpisodes, episodes.size, videos.size) {
+        if (!isRouteActive) {
+            hasRequestedInitialFocus = false
+            return@LaunchedEffect
+        }
         if (hasRequestedInitialFocus) return@LaunchedEffect
-        val targetRequester = when {
-            activePane == EpisodesMorePane.EPISODES && loadingEpisodes -> return@LaunchedEffect
+        if (activePane == EpisodesMorePane.EPISODES && (loadingEpisodes || (episodes.isEmpty() && isTV && seasonNumbers.isNotEmpty() && lastFocusedEpisodeKey != null))) {
+            return@LaunchedEffect
+        }
+        val targetRequester: FocusRequester
+        val expectedKey: String?
+        val canLockInitialFocus: Boolean
+        when {
             activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty() -> {
-                episodeListState.scrollToItem(targetEpisodeIndex.coerceIn(0, episodes.lastIndex))
-                targetEpisodeFocusRequester
+                val safeIdx = targetEpisodeIndex.coerceIn(0, episodes.lastIndex)
+                val targetEp = episodes[safeIdx]
+                expectedKey = "ep_${targetEp.seasonNumber}_${targetEp.episodeNumber}"
+                episodeListState.scrollIfNeededForFocus(safeIdx)
+                targetRequester = targetEpisodeFocusRequester
+                canLockInitialFocus = true
             }
             activePane == EpisodesMorePane.TRAILERS && videos.isNotEmpty() -> {
-                trailerListState.scrollToItem(targetTrailerIndex.coerceIn(0, videos.lastIndex))
-                targetTrailerFocusRequester
+                val safeIdx = targetTrailerIndex.coerceIn(0, videos.lastIndex)
+                expectedKey = "vid_${videos[safeIdx].id}"
+                trailerListState.scrollIfNeededForFocus(safeIdx)
+                targetRequester = targetTrailerFocusRequester
+                canLockInitialFocus = true
             }
-            else -> activeRailFocusRequester
-        }
-        for (attempt in 0 until 8) {
-            withFrameNanos { }
-            val ok = runCatching {
-                targetRequester.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (ok) {
-                hasRequestedInitialFocus = true
-                break
+            else -> {
+                expectedKey = null
+                targetRequester = activeRailFocusRequester
+                canLockInitialFocus = !(activePane == EpisodesMorePane.EPISODES && isTV && seasonNumbers.isNotEmpty())
             }
-            delay(35L)
         }
+        focusGuard.arm(expectedKey)
+        val ok = requestFocusWithRetry(
+            focusRequester = targetRequester,
+            isStillValid = { isRouteActive }
+        )
+        if (ok && canLockInitialFocus) {
+            hasRequestedInitialFocus = true
+        }
+        focusGuard.markRestored()
     }
 
     val backdropRequest = remember(backdropUrl) {
@@ -613,7 +636,11 @@ internal fun EpisodesMoreOverlay(
                                             if (index == targetEpisodeIndex) Modifier.focusRequester(targetEpisodeFocusRequester)
                                             else Modifier
                                         )
-                                        .onFocusChanged { if (it.hasFocus) lastFocusedEpisodeKey = epKey }
+                                        .onFocusChanged {
+                                            if (it.hasFocus && focusGuard.shouldRecordFocus("ep_$epKey")) {
+                                                lastFocusedEpisodeKey = epKey
+                                            }
+                                        }
                                         .focusProperties {
                                             if (index == 0) up = FocusRequester.Cancel
                                             if (index == episodes.lastIndex) down = FocusRequester.Cancel
@@ -679,7 +706,11 @@ internal fun EpisodesMoreOverlay(
                                             if (index == targetTrailerIndex) Modifier.focusRequester(targetTrailerFocusRequester)
                                             else Modifier
                                         )
-                                        .onFocusChanged { if (it.hasFocus) lastFocusedTrailerId = video.id }
+                                        .onFocusChanged {
+                                            if (it.hasFocus && focusGuard.shouldRecordFocus("vid_${video.id}")) {
+                                                lastFocusedTrailerId = video.id
+                                            }
+                                        }
                                         .focusProperties {
                                             if (index == 0) up = FocusRequester.Cancel
                                             if (index == videos.lastIndex) down = FocusRequester.Cancel

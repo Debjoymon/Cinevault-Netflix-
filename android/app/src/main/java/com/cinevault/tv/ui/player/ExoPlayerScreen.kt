@@ -2,7 +2,10 @@ package com.cinevault.tv.ui.player
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.net.TrafficStats
 import android.os.Build
+import android.os.Process
+import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -69,8 +72,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -78,6 +83,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,7 +111,9 @@ import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.ExoBufferConfig
 import com.cinevault.tv.player.HdrToSdrMode
 import com.cinevault.tv.player.SubtitleStyleConfig
+import com.cinevault.tv.player.formatNetworkSpeed
 import com.cinevault.tv.player.formatPlaybackSpeed
+import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -159,6 +167,7 @@ fun ExoPlayerScreen(
     val audioSettings = remember { CineVaultApplication.instance.audioSettingsStore }
     val videoSettings = remember { CineVaultApplication.instance.videoSettingsStore }
     val subtitleSettings = remember { CineVaultApplication.instance.subtitleSettingsStore }
+    val speedMeterSettings = remember { CineVaultApplication.instance.speedMeterSettingsStore }
     val audioDecoderMode by audioSettings.decoderMode.collectAsState()
     val audioPassthroughEnabled by audioSettings.passthroughEnabled.collectAsState()
     val hdrToSdrMode by videoSettings.hdrToSdrMode.collectAsState()
@@ -168,6 +177,33 @@ fun ExoPlayerScreen(
     val subtitlesOffByDefault by subtitleSettings.subtitlesOffByDefault.collectAsState()
     val onlyShowPreferredSubtitles by subtitleSettings.onlyShowPreferredLanguages.collectAsState()
     val subtitleStyleConfig by subtitleSettings.styleConfig.collectAsState()
+    val speedMeterEnabled by speedMeterSettings.enabled.collectAsState()
+    val speedMeterSize by speedMeterSettings.size.collectAsState()
+    var speedMeterText by remember { mutableStateOf("0 KB/s") }
+
+    LaunchedEffect(speedMeterEnabled) {
+        if (!speedMeterEnabled) return@LaunchedEffect
+        val uid = Process.myUid()
+        fun readRxBytes(): Long {
+            val uidBytes = TrafficStats.getUidRxBytes(uid)
+            if (uidBytes >= 0L) return uidBytes
+            val totalBytes = TrafficStats.getTotalRxBytes()
+            return if (totalBytes >= 0L) totalBytes else 0L
+        }
+        var lastBytes = readRxBytes()
+        var lastTimeMs = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(1_000L)
+            val nowBytes = readRxBytes()
+            val nowTimeMs = SystemClock.elapsedRealtime()
+            val dtMs = (nowTimeMs - lastTimeMs).coerceAtLeast(1L)
+            val deltaBytes = (nowBytes - lastBytes).coerceAtLeast(0L)
+            val bytesPerSec = (deltaBytes * 1_000L) / dtMs
+            speedMeterText = formatNetworkSpeed(bytesPerSec)
+            lastBytes = nowBytes
+            lastTimeMs = nowTimeMs
+        }
+    }
 
     var reloadSeed by remember(streamUrl) { mutableIntStateOf(0) }
     var pendingReloadSeed by remember(streamUrl) { mutableStateOf<Int?>(null) }
@@ -175,6 +211,7 @@ fun ExoPlayerScreen(
     var timeoutRetryCount by remember(streamUrl) { mutableIntStateOf(0) }
     var stallRetryStage by remember(streamUrl) { mutableIntStateOf(0) }
     var runtimeRetryStage by remember(streamUrl) { mutableIntStateOf(0) }
+    var audioErrorRetryStage by remember(streamUrl) { mutableIntStateOf(0) }
     var containerRetryCount by remember(streamUrl) { mutableIntStateOf(0) }
     var sessionForcedMimeType by remember(streamUrl) { mutableStateOf<String?>(null) }
     var sessionStreamUrlOverride by remember(streamUrl) { mutableStateOf<String?>(null) }
@@ -184,6 +221,8 @@ fun ExoPlayerScreen(
     var sessionDisableVideoEffects by remember(streamUrl) { mutableStateOf(false) }
     var sessionDisableLibass by remember(streamUrl) { mutableStateOf(false) }
     var sessionPreferSafeAudio by remember(streamUrl) { mutableStateOf(false) }
+    var sessionPreferSoftwareAudioCodec by remember(streamUrl) { mutableStateOf(false) }
+    var sessionDisableAsyncMediaCodec by remember(streamUrl) { mutableStateOf(false) }
     var sessionBypassStreamCache by remember(streamUrl) { mutableStateOf(true) }
     var pendingRecoveryBanner by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingStartPosMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
@@ -221,8 +260,8 @@ fun ExoPlayerScreen(
         density: Float
     ) {
         subView.setViewType(SubtitleView.VIEW_TYPE_CANVAS)
-        subView.setApplyEmbeddedStyles(false)
-        subView.setApplyEmbeddedFontSizes(false)
+        subView.setApplyEmbeddedStyles(config.useEmbeddedStyles)
+        subView.setApplyEmbeddedFontSizes(config.useEmbeddedStyles)
         subView.setStyle(config.toCaptionStyleCompat())
         val sizeScale = config.fontSizePercent.coerceIn(
             SubtitleStyleConfig.MIN_FONT_SIZE_PERCENT,
@@ -235,7 +274,11 @@ fun ExoPlayerScreen(
         ) / 100f).coerceAtLeast(0.055f)
         val controlsMinFraction = if (controlsVisible) 0.27f else 0.055f
         subView.setBottomPaddingFraction(maxOf(userBottomFraction, controlsMinFraction))
-        val sidePadPx = (32 * density).toInt()
+        val sidePadDp = config.horizontalMarginDp.coerceIn(
+            SubtitleStyleConfig.MIN_HORIZONTAL_MARGIN_DP,
+            SubtitleStyleConfig.MAX_HORIZONTAL_MARGIN_DP
+        )
+        val sidePadPx = (sidePadDp * density).toInt()
         val topPadPx = (24 * density).toInt()
         subView.setPadding(sidePadPx, topPadPx, sidePadPx, 0)
     }
@@ -303,6 +346,8 @@ fun ExoPlayerScreen(
             subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value,
             initialShowControls = initialShowControls,
             preferSafeStereoAudio = sessionPreferSafeAudio,
+            preferSoftwareAudioCodec = sessionPreferSoftwareAudioCodec,
+            disableAsyncMediaCodec = sessionDisableAsyncMediaCodec,
             autoPrepare = false,
             bypassStreamingCache = sessionBypassStreamCache,
             bufferConfig = effectiveBufferConfig,
@@ -341,6 +386,8 @@ fun ExoPlayerScreen(
                             stallRetryStage = 2
                             sessionPassthroughOverride = false
                             sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
+                            sessionPreferSoftwareAudioCodec = true
+                            sessionDisableAsyncMediaCodec = true
                             sessionDisableLibass = true
                             sessionPreferSafeAudio = true
                             sessionBypassStreamCache = true
@@ -367,6 +414,7 @@ fun ExoPlayerScreen(
                             sessionBypassStreamCache = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
+                            sessionDisableAsyncMediaCodec = true
                             requestEngineRestart(
                                 sourceEngine = current,
                                 banner = "Retrying playback in compatibility mode"
@@ -379,6 +427,8 @@ fun ExoPlayerScreen(
                             sessionBypassStreamCache = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
+                            sessionPreferSoftwareAudioCodec = true
+                            sessionDisableAsyncMediaCodec = true
                             sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
                             requestEngineRestart(
                                 sourceEngine = current,
@@ -391,6 +441,56 @@ fun ExoPlayerScreen(
                     }
                 } else {
                     onCloseWithError(errMsg)
+                }
+            },
+            onRecoverableAudioError = { isAudioTrackError, codecLabel ->
+                val current = previousEngineRef[0]
+                if (current == null || restartInFlight) {
+                    false
+                } else {
+                    val label = codecLabel ?: "audio"
+                    when (audioErrorRetryStage) {
+                        0 -> {
+                            audioErrorRetryStage = 1
+                            sessionPassthroughOverride = false
+                            sessionPreferSafeAudio = true
+                            sessionPreferSoftwareAudioCodec = true
+                            sessionDisableAsyncMediaCodec = true
+                            if (current.audioDecoderMode == AudioDecoderMode.SOFTWARE_FIRST) {
+                                // FFmpeg failed or lacked this codec; fall back to built-in Google software MediaCodec.
+                                sessionDecoderOverride = AudioDecoderMode.DEVICE_ONLY
+                            }
+                            requestEngineRestart(
+                                sourceEngine = current,
+                                banner = if (isAudioTrackError) {
+                                    "Audio output reset · Switched to PCM"
+                                } else {
+                                    "Switched to software $label decoder"
+                                }
+                            )
+                            true
+                        }
+                        1 -> {
+                            if (isFfmpegExtensionAvailable() &&
+                                current.audioDecoderMode != AudioDecoderMode.SOFTWARE_FIRST
+                            ) {
+                                audioErrorRetryStage = 2
+                                sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
+                                sessionPassthroughOverride = false
+                                sessionPreferSafeAudio = true
+                                sessionPreferSoftwareAudioCodec = true
+                                sessionDisableAsyncMediaCodec = true
+                                requestEngineRestart(
+                                    sourceEngine = current,
+                                    banner = "Retrying $label with FFmpeg decoder"
+                                )
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
                 }
             },
             onVideoEffectsFallback = {
@@ -443,8 +543,11 @@ fun ExoPlayerScreen(
             showTrackPicker = false
             return
         }
+        audioErrorRetryStage = 0
         sessionDecoderOverride = newMode
         sessionPassthroughOverride = newPassthrough
+        sessionPreferSoftwareAudioCodec = (newMode == AudioDecoderMode.SOFTWARE_FIRST)
+        sessionDisableAsyncMediaCodec = (newMode == AudioDecoderMode.SOFTWARE_FIRST)
         audioSettings.setDecoderMode(newMode)
         audioSettings.setPassthroughEnabled(newPassthrough)
         showTrackPicker = false
@@ -1452,6 +1555,28 @@ fun ExoPlayerScreen(
             }
         }
 
+        // Live Internet Speed Meter (upper-right corner, white text, size & toggle in Settings -> Playback)
+        if (speedMeterEnabled && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null) {
+            Text(
+                text = speedMeterText,
+                maxLines = 1,
+                style = TextStyle(
+                    color = Color.White,
+                    fontSize = speedMeterSize.fontSizeSp.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.85f),
+                        offset = Offset(1.5f, 1.5f),
+                        blurRadius = 4f
+                    )
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 24.dp, end = 36.dp)
+            )
+        }
+
         // Skip Recap & Up Next Credits Floating Action Prompts
         Column(
             horizontalAlignment = Alignment.End,
@@ -1552,14 +1677,14 @@ fun ExoPlayerScreen(
                 AudioPlaybackErrorOverlay(
                     error = audioErr,
                     currentTimeSeconds = errorCurrentTime,
-                    currentDecoderMode = audioDecoderMode,
-                    passthroughEnabled = audioPassthroughEnabled,
+                    currentDecoderMode = effectiveDecoderMode,
+                    passthroughEnabled = effectivePassthrough,
                     canDismiss = engine.canDismissAudioError(),
                     onSwitchDecoderMode = { mode ->
-                        reloadWithAudioSettings(mode, audioPassthroughEnabled)
+                        reloadWithAudioSettings(mode, effectivePassthrough)
                     },
                     onDisablePassthrough = {
-                        reloadWithAudioSettings(audioDecoderMode, false)
+                        reloadWithAudioSettings(effectiveDecoderMode, false)
                     },
                     onPickAnotherTrack = {
                         trackPickerInitialTab = 1
@@ -1587,7 +1712,7 @@ fun ExoPlayerScreen(
             AudioSubtitleSwitcherDialog(
                 engine = engine,
                 initialTab = trackPickerInitialTab,
-                currentDecoderMode = audioDecoderMode,
+                currentDecoderMode = effectiveDecoderMode,
                 subtitleSettings = subtitleSettings,
                 subtitleStyleConfig = subtitleStyleConfig,
                 preferredSubLanguages = preferredSubLanguages,
@@ -1596,7 +1721,7 @@ fun ExoPlayerScreen(
                 isLoadingExternalSubtitlesList = isLoadingExternalSubtitlesList,
                 onRefreshExternalSubtitles = onRefreshExternalSubtitles,
                 onSelectDecoderMode = { mode ->
-                    reloadWithAudioSettings(mode, audioPassthroughEnabled)
+                    reloadWithAudioSettings(mode, effectivePassthrough)
                 },
                 onDismiss = { dismissTrackPickerAndRestoreFocus() }
             )

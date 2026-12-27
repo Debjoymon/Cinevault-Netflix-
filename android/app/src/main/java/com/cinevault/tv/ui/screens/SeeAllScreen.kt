@@ -24,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -40,6 +39,9 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.LocalTVViewport
@@ -66,6 +68,7 @@ fun SeeAllScreen(
     val targetCardFocus = remember(title) { FocusRequester() }
     val backFocus = remember(title) { FocusRequester() }
     var hasRestoredFocus by remember(title) { mutableStateOf(false) }
+    val focusGuard = remember(title) { PendingFocusRestoreGuard(lastFocusedKey) }
 
     val targetIndex = remember(items, lastFocusedKey) {
         val key = lastFocusedKey
@@ -77,18 +80,35 @@ fun SeeAllScreen(
     }
 
     LaunchedEffect(isRouteActive, items.size) {
-        if (!isRouteActive || hasRestoredFocus) return@LaunchedEffect
-        hasRestoredFocus = true
-        if (items.isNotEmpty()) {
-            if (targetIndex > 0) {
-                gridState.scrollToItem(targetIndex)
-            }
-            withFrameNanos { }
-            runCatching { targetCardFocus.requestFocus() }
-        } else {
-            withFrameNanos { }
-            runCatching { backFocus.requestFocus() }
+        if (!isRouteActive) {
+            hasRestoredFocus = false
+            return@LaunchedEffect
         }
+        if (hasRestoredFocus) return@LaunchedEffect
+        focusGuard.arm(lastFocusedKey)
+        if (items.isNotEmpty()) {
+            gridState.scrollIfNeededForFocus(targetIndex)
+            val focused = requestFocusWithRetry(
+                focusRequester = targetCardFocus,
+                isStillValid = { isRouteActive }
+            )
+            if (focused) {
+                hasRestoredFocus = true
+            } else if (isRouteActive) {
+                hasRestoredFocus = requestFocusWithRetry(
+                    focusRequester = backFocus,
+                    maxAttempts = 6,
+                    isStillValid = { isRouteActive }
+                )
+            }
+        } else {
+            hasRestoredFocus = requestFocusWithRetry(
+                focusRequester = backFocus,
+                maxAttempts = 8,
+                isStillValid = { isRouteActive }
+            )
+        }
+        focusGuard.markRestored()
     }
 
     Column(
@@ -140,12 +160,15 @@ fun SeeAllScreen(
                     cardKey = "seeall_${title}_${typeKey}_${item.id}",
                     focusRequester = if (index == targetIndex) targetCardFocus else null,
                     surfaceModifier = Modifier.onFocusChanged {
-                        if (it.hasFocus) lastFocusedKey = itemKey
+                        if (it.hasFocus && focusGuard.shouldRecordFocus(itemKey)) {
+                            lastFocusedKey = itemKey
+                        }
                     },
                     libraryEntry = entries["$typeKey:${item.id}"],
                     progressItem = progressById[item.id],
                     onClick = {
                         lastFocusedKey = itemKey
+                        focusGuard.markRestored()
                         onOpenDetail(item)
                     }
                 )

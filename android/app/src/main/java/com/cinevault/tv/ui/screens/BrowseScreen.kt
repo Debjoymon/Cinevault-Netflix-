@@ -83,8 +83,13 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PagedMediaSnapshot
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.ProvideTVStableScroll
+import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.prefetchPosterCards
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -162,7 +167,9 @@ private val browseSorts = listOf(
 fun BrowseScreen(
     onOpenDetail: (MediaItem) -> Unit,
     onMoveToTopNav: () -> Boolean = { false },
-    focusContentTrigger: Int = 0
+    focusContentTrigger: Int = 0,
+    isRouteActive: Boolean = true,
+    onFocusRestored: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -180,9 +187,22 @@ fun BrowseScreen(
     var selectedHubId by rememberSaveable { mutableStateOf<String?>(null) }
     var lastLoadedFilterKey by rememberSaveable { mutableStateOf("") }
     var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var currentPage by remember { mutableIntStateOf(1) }
-    var canLoadMore by remember { mutableStateOf(false) }
+
+    val initialFilterKey = remember {
+        "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}"
+    }
+    val initialCached = remember { ScreenSessionCache.getPagedMedia("browse_screen") }
+    val cacheMatchesInitial = initialCached != null && initialCached.filterKey == initialFilterKey
+
+    var results by remember {
+        mutableStateOf(if (cacheMatchesInitial) initialCached!!.items else emptyList())
+    }
+    var currentPage by remember {
+        mutableIntStateOf(if (cacheMatchesInitial) initialCached!!.page else 1)
+    }
+    var canLoadMore by remember {
+        mutableStateOf(if (cacheMatchesInitial) initialCached!!.canLoadMore else false)
+    }
     var isLoading by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -191,6 +211,7 @@ fun BrowseScreen(
     val gridState = rememberLazyGridState()
     val firstFilterFocus = remember { FocusRequester() }
     val targetCardFocus = remember { FocusRequester() }
+    val focusGuard = remember { PendingFocusRestoreGuard(lastFocusedCardKey) }
     var hasRestoredCardFocus by remember { mutableStateOf(false) }
     val selectedHub = remember(selectedHubId) { moodGenreHubs.firstOrNull { it.id == selectedHubId } }
     val selectedLangLabel = remember(selectedLang) {
@@ -200,7 +221,8 @@ fun BrowseScreen(
 
     LaunchedEffect(focusContentTrigger) {
         if (focusContentTrigger > 0) {
-            runCatching { firstFilterFocus.requestFocus() }
+            requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
+            onFocusRestored()
         }
     }
 
@@ -210,6 +232,18 @@ fun BrowseScreen(
         lastLoadedFilterKey = filterKey
         if (filterChanged) {
             lastFocusedCardKey = null
+            focusGuard.markRestored()
+        }
+
+        // Reuse session-cached paginated results on Back so page 2+ items stay mounted on frame 0.
+        val cached = ScreenSessionCache.getPagedMedia("browse_screen")
+        if (retryToken == 0 && !filterChanged && cached != null && cached.filterKey == filterKey && cached.items.isNotEmpty()) {
+            results = cached.items
+            currentPage = cached.page
+            canLoadMore = cached.canLoadMore
+            errorMessage = null
+            isLoading = false
+            return@LaunchedEffect
         }
 
         isLoading = true
@@ -228,6 +262,10 @@ fun BrowseScreen(
             results = fetched.items
             currentPage = fetched.page
             canLoadMore = fetched.hasMore
+            ScreenSessionCache.putPagedMedia(
+                "browse_screen",
+                PagedMediaSnapshot(filterKey, fetched.items, fetched.page, fetched.hasMore)
+            )
             if (filterChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
@@ -241,18 +279,39 @@ fun BrowseScreen(
         isLoading = false
     }
 
-    LaunchedEffect(isLoading, results.size) {
-        if (hasRestoredCardFocus || isLoading || results.isEmpty()) return@LaunchedEffect
-        val targetKey = lastFocusedCardKey ?: return@LaunchedEffect
+    LaunchedEffect(isRouteActive, isLoading, results.size) {
+        if (!isRouteActive) {
+            hasRestoredCardFocus = false
+            return@LaunchedEffect
+        }
+        if (hasRestoredCardFocus || isLoading) return@LaunchedEffect
+        val targetKey = lastFocusedCardKey
+        if (targetKey == null) {
+            onFocusRestored()
+            return@LaunchedEffect
+        }
+        if (results.isEmpty()) return@LaunchedEffect
         val targetIdx = results.indexOfFirst { item ->
             val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
             "${typeKey}_${item.id}" == targetKey
         }
         if (targetIdx >= 0) {
+            focusGuard.arm(targetKey)
+            gridState.scrollIfNeededForFocus(targetIdx + 1)
+            val ok = requestFocusWithRetry(
+                focusRequester = targetCardFocus,
+                isStillValid = { isRouteActive }
+            )
+            if (ok) {
+                hasRestoredCardFocus = true
+            }
+            focusGuard.markRestored()
+            onFocusRestored()
+        } else {
+            focusGuard.markRestored()
+            requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
             hasRestoredCardFocus = true
-            gridState.scrollToItem(targetIdx + 1)
-            withFrameNanos { }
-            runCatching { targetCardFocus.requestFocus() }
+            onFocusRestored()
         }
     }
 
@@ -277,9 +336,15 @@ fun BrowseScreen(
                 if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == hubSnap?.id) {
                     val existingKeys = results.mapTo(HashSet(results.size)) { "${it.mediaType ?: "m"}:${it.id}" }
                     val uniqueMore = more.items.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
-                    results = results + uniqueMore
+                    val updated = results + uniqueMore
+                    results = updated
                     currentPage = more.page
                     canLoadMore = more.hasMore && uniqueMore.isNotEmpty()
+                    val filterKey = "$typeSnap|$sortSnap|${langSnap.orEmpty()}|${hubSnap?.id.orEmpty()}"
+                    ScreenSessionCache.putPagedMedia(
+                        "browse_screen",
+                        PagedMediaSnapshot(filterKey, updated, currentPage, canLoadMore)
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -605,7 +670,9 @@ fun BrowseScreen(
                         cardKey = "browse_${typeKey}_${item.id}",
                         focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
                         surfaceModifier = Modifier.onFocusChanged {
-                            if (it.hasFocus) lastFocusedCardKey = cardFocusKey
+                            if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
+                                lastFocusedCardKey = cardFocusKey
+                            }
                         },
                         libraryEntry = entries["$typeKey:${item.id}"],
                         progressItem = progressById[item.id],

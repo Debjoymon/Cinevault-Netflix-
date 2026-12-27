@@ -58,7 +58,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -109,14 +108,20 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.CinematicHeroBanner
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PagedMediaSnapshot
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.PlatformHubSessionSnapshot
 import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
+import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.prefetchPosterCards
 import com.cinevault.tv.ui.components.rememberHeroAutoRotate
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -204,17 +209,24 @@ fun StreamingPlatformScreen(
     var lastFocusedGridKey by rememberSaveable(platform.id) { mutableStateOf<String?>(null) }
     var retryNonce by remember(platform.id) { mutableIntStateOf(0) }
 
+    val hubCacheKey = remember(platform.id, selectedMediaType) { "platform_hub_${platform.id}_$selectedMediaType" }
+    val initialHubSession = remember(hubCacheKey) { ScreenSessionCache.getPlatformHub(hubCacheKey) }
+
     var providerLogoUrl by remember(platform.id) { mutableStateOf<String?>(null) }
-    var resolvedRegion by remember(platform.id) { mutableStateOf(tmdb.defaultWatchRegion()) }
+    var resolvedRegion by remember(platform.id) {
+        mutableStateOf(initialHubSession?.region ?: tmdb.defaultWatchRegion())
+    }
 
     // Hub mode state (curated Home-like horizontal rows)
     var hubFeed by remember(platform.id, selectedMediaType) {
-        mutableStateOf<StreamingPlatformFeed?>(tmdb.cachedStreamingPlatformHub(platform.id, selectedMediaType))
+        mutableStateOf<StreamingPlatformFeed?>(
+            initialHubSession?.feed ?: tmdb.cachedStreamingPlatformHub(platform.id, selectedMediaType)
+        )
     }
     var hubRows by remember(platform.id, selectedMediaType) {
-        mutableStateOf<List<StreamingPlatformRow>>(hubFeed?.rows.orEmpty())
+        mutableStateOf<List<StreamingPlatformRow>>(initialHubSession?.rows ?: hubFeed?.rows.orEmpty())
     }
-    var isHubLoading by remember(platform.id, selectedMediaType) { mutableStateOf(hubFeed == null) }
+    var isHubLoading by remember(platform.id, selectedMediaType) { mutableStateOf(hubFeed == null && hubRows.isEmpty()) }
     var hubError by remember(platform.id, selectedMediaType) { mutableStateOf<String?>(null) }
     val loadingRowIds = remember(platform.id, selectedMediaType) { mutableStateMapOf<String, Boolean>() }
 
@@ -225,9 +237,16 @@ fun StreamingPlatformScreen(
     }
     val effectiveGridSort = if (browseMode == "hub") "popular" else browseMode
 
-    var gridItems by remember(platform.id) { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var gridPage by remember(platform.id) { mutableIntStateOf(1) }
-    var gridCanLoadMore by remember(platform.id) { mutableStateOf(false) }
+    val gridCacheKey = remember(platform.id) { "platform_grid_${platform.id}" }
+    val currentGridFilterKey = "$selectedMediaType|${selectedGenreId.orEmpty()}|$effectiveGridSort"
+    val initialGridCache = remember(gridCacheKey) {
+        ScreenSessionCache.getPagedMedia(gridCacheKey)?.takeIf {
+            it.filterKey == currentGridFilterKey && it.items.isNotEmpty()
+        }
+    }
+    var gridItems by remember(platform.id) { mutableStateOf<List<MediaItem>>(initialGridCache?.items.orEmpty()) }
+    var gridPage by remember(platform.id) { mutableIntStateOf(initialGridCache?.page ?: 1) }
+    var gridCanLoadMore by remember(platform.id) { mutableStateOf(initialGridCache?.canLoadMore ?: false) }
     var isGridLoading by remember(platform.id) { mutableStateOf(false) }
     var isGridLoadingMore by remember(platform.id) { mutableStateOf(false) }
     var gridError by remember(platform.id) { mutableStateOf<String?>(null) }
@@ -237,6 +256,7 @@ fun StreamingPlatformScreen(
     val targetGridCardFocus = remember(platform.id) { FocusRequester() }
     var hasRequestedInitialFocus by remember(platform.id) { mutableStateOf(false) }
     var hasRestoredGridCardFocus by remember(platform.id) { mutableStateOf(false) }
+    val gridFocusGuard = remember(platform.id) { PendingFocusRestoreGuard(lastFocusedGridKey) }
 
     // Persistent hub showcase stage state across DetailScreen navigation
     var hubActiveRow by rememberSaveable(platform.id, selectedMediaType) { mutableIntStateOf(0) }
@@ -268,9 +288,17 @@ fun StreamingPlatformScreen(
     }
 
     LaunchedEffect(isRouteActive, hasRequestedInitialFocus, isGridMode) {
-        if (isRouteActive && !hasRequestedInitialFocus && isGridMode && lastFocusedGridKey == null) {
-            withFrameNanos { }
-            if (runCatching { initialFocusRequester.requestFocus(); true }.getOrDefault(false)) {
+        if (!isRouteActive) {
+            hasRequestedInitialFocus = false
+            return@LaunchedEffect
+        }
+        if (!hasRequestedInitialFocus && isGridMode && lastFocusedGridKey == null) {
+            val focused = requestFocusWithRetry(
+                focusRequester = initialFocusRequester,
+                maxAttempts = 12,
+                isStillValid = { isRouteActive && isGridMode && lastFocusedGridKey == null }
+            )
+            if (focused) {
                 hasRequestedInitialFocus = true
             }
         }
@@ -278,14 +306,29 @@ fun StreamingPlatformScreen(
 
     // Load Hub curated rows when in Hub mode (or on media type change)
     LaunchedEffect(platform.id, selectedMediaType, retryNonce) {
-        val cached = tmdb.cachedStreamingPlatformHub(platform.id, selectedMediaType)
-        if (cached != null && retryNonce == 0) {
-            hubFeed = cached
-            hubRows = cached.rows
-            resolvedRegion = cached.region
-            isHubLoading = false
-            hubError = null
-            return@LaunchedEffect
+        if (retryNonce == 0) {
+            val sessionCached = ScreenSessionCache.getPlatformHub(hubCacheKey)
+            if (sessionCached != null) {
+                hubFeed = sessionCached.feed
+                hubRows = sessionCached.rows
+                resolvedRegion = sessionCached.region
+                isHubLoading = false
+                hubError = null
+                return@LaunchedEffect
+            }
+            val cached = tmdb.cachedStreamingPlatformHub(platform.id, selectedMediaType)
+            if (cached != null) {
+                hubFeed = cached
+                hubRows = cached.rows
+                resolvedRegion = cached.region
+                ScreenSessionCache.putPlatformHub(
+                    hubCacheKey,
+                    PlatformHubSessionSnapshot(feed = cached, rows = cached.rows, region = cached.region)
+                )
+                isHubLoading = false
+                hubError = null
+                return@LaunchedEffect
+            }
         }
         isHubLoading = true
         hubError = null
@@ -295,6 +338,10 @@ fun StreamingPlatformScreen(
             hubFeed = loaded
             hubRows = loaded.rows
             resolvedRegion = loaded.region
+            ScreenSessionCache.putPlatformHub(
+                hubCacheKey,
+                PlatformHubSessionSnapshot(feed = loaded, rows = loaded.rows, region = loaded.region)
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -311,6 +358,24 @@ fun StreamingPlatformScreen(
         lastLoadedGridFilterKey = filterKey
         if (filterChanged) {
             lastFocusedGridKey = null
+            gridFocusGuard.markRestored()
+        }
+
+        val cached = if (retryNonce == 0 && !filterChanged) {
+            ScreenSessionCache.getPagedMedia(gridCacheKey)?.takeIf {
+                it.filterKey == filterKey && it.items.isNotEmpty()
+            }
+        } else {
+            null
+        }
+        if (cached != null) {
+            gridItems = cached.items
+            gridPage = cached.page
+            gridCanLoadMore = cached.canLoadMore
+            gridError = null
+            isGridLoading = false
+            isGridLoadingMore = false
+            return@LaunchedEffect
         }
 
         isGridLoading = true
@@ -333,6 +398,15 @@ fun StreamingPlatformScreen(
             gridItems = paged.items
             gridPage = paged.page
             gridCanLoadMore = paged.hasMore
+            ScreenSessionCache.putPagedMedia(
+                gridCacheKey,
+                PagedMediaSnapshot(
+                    filterKey = filterKey,
+                    items = paged.items,
+                    page = paged.page,
+                    canLoadMore = paged.hasMore
+                )
+            )
             if (filterChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
@@ -347,7 +421,11 @@ fun StreamingPlatformScreen(
     }
 
     LaunchedEffect(isRouteActive, isGridMode, isGridLoading, gridItems.size) {
-        if (!isRouteActive || !isGridMode || isGridLoading || hasRestoredGridCardFocus || gridItems.isEmpty()) {
+        if (!isRouteActive) {
+            hasRestoredGridCardFocus = false
+            return@LaunchedEffect
+        }
+        if (!isGridMode || isGridLoading || hasRestoredGridCardFocus || gridItems.isEmpty()) {
             return@LaunchedEffect
         }
         val targetKey = lastFocusedGridKey ?: return@LaunchedEffect
@@ -356,11 +434,17 @@ fun StreamingPlatformScreen(
             "${typeKey}_${item.id}" == targetKey
         }
         if (targetIdx >= 0) {
-            hasRestoredGridCardFocus = true
-            hasRequestedInitialFocus = true
-            gridState.scrollToItem(targetIdx + 1)
-            withFrameNanos { }
-            runCatching { targetGridCardFocus.requestFocus() }
+            gridFocusGuard.arm(targetKey)
+            gridState.scrollIfNeededForFocus(targetIdx + 1)
+            val focused = requestFocusWithRetry(
+                focusRequester = targetGridCardFocus,
+                isStillValid = { isRouteActive && isGridMode }
+            )
+            if (focused) {
+                hasRestoredGridCardFocus = true
+                hasRequestedInitialFocus = true
+            }
+            gridFocusGuard.markRestored()
         }
     }
 
@@ -371,6 +455,7 @@ fun StreamingPlatformScreen(
         val genreSnap = selectedGenre
         val sortSnap = effectiveGridSort
         val regionSnap = resolvedRegion
+        val filterSnap = "$typeSnap|${genreSnap?.id.orEmpty()}|$sortSnap"
         isGridLoadingMore = true
         scope.launch {
             try {
@@ -387,11 +472,20 @@ fun StreamingPlatformScreen(
                 if (selectedMediaType == typeSnap && selectedGenreId == genreSnap?.id && effectiveGridSort == sortSnap) {
                     val existingKeys = gridItems.mapTo(HashSet(gridItems.size)) { "${it.mediaType ?: "m"}:${it.id}" }
                     val uniqueMore = paged.items.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
-                    if (uniqueMore.isNotEmpty()) {
-                        gridItems = gridItems + uniqueMore
-                    }
+                    val updatedItems = if (uniqueMore.isNotEmpty()) gridItems + uniqueMore else gridItems
+                    gridItems = updatedItems
                     gridPage = paged.page
-                    gridCanLoadMore = paged.hasMore && uniqueMore.isNotEmpty()
+                    val updatedCanLoadMore = paged.hasMore && uniqueMore.isNotEmpty()
+                    gridCanLoadMore = updatedCanLoadMore
+                    ScreenSessionCache.putPagedMedia(
+                        gridCacheKey,
+                        PagedMediaSnapshot(
+                            filterKey = filterSnap,
+                            items = updatedItems,
+                            page = paged.page,
+                            canLoadMore = updatedCanLoadMore
+                        )
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -443,7 +537,7 @@ fun StreamingPlatformScreen(
                     page = nextPage
                 )
                 if (selectedMediaType == typeSnap) {
-                    hubRows = hubRows.map { row ->
+                    val updatedRows = hubRows.map { row ->
                         if (row.spec.id != rowId) {
                             row
                         } else {
@@ -459,6 +553,18 @@ fun StreamingPlatformScreen(
                                 canLoadMore = paged.hasMore && uniqueMore.isNotEmpty()
                             )
                         }
+                    }
+                    hubRows = updatedRows
+                    val currentFeed = hubFeed
+                    if (currentFeed != null) {
+                        ScreenSessionCache.putPlatformHub(
+                            "platform_hub_${platform.id}_$typeSnap",
+                            PlatformHubSessionSnapshot(
+                                feed = currentFeed,
+                                rows = updatedRows,
+                                region = regionSnap
+                            )
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -484,7 +590,7 @@ fun StreamingPlatformScreen(
             .filter { !it.backdropURL.isNullOrBlank() || !it.posterURL.isNullOrBlank() }
             .take(6)
     }
-    var platformHeroIndex by remember(platform.id, selectedMediaType) { mutableIntStateOf(0) }
+    var platformHeroIndex by rememberSaveable(platform.id, selectedMediaType) { mutableIntStateOf(0) }
     val safePlatformHeroIndex = if (heroItems.isEmpty()) 0 else platformHeroIndex.coerceIn(0, heroItems.lastIndex)
     val spotlightItem = heroItems.getOrNull(safePlatformHeroIndex)
 
@@ -588,8 +694,11 @@ fun StreamingPlatformScreen(
                 // Loading / Error / Empty state with floating top bar intact
                 LaunchedEffect(isRouteActive) {
                     if (isRouteActive) {
-                        withFrameNanos { }
-                        runCatching { initialFocusRequester.requestFocus() }
+                        requestFocusWithRetry(
+                            focusRequester = initialFocusRequester,
+                            maxAttempts = 8,
+                            isStillValid = { isRouteActive && !isGridMode }
+                        )
                     }
                 }
                 Column(
@@ -782,12 +891,15 @@ fun StreamingPlatformScreen(
                                 accentColor = accentColor,
                                 focusRequester = if (gridFocusKey == lastFocusedGridKey) targetGridCardFocus else null,
                                 surfaceModifier = Modifier.onFocusChanged {
-                                    if (it.hasFocus) lastFocusedGridKey = gridFocusKey
+                                    if (it.hasFocus && gridFocusGuard.shouldRecordFocus(gridFocusKey)) {
+                                        lastFocusedGridKey = gridFocusKey
+                                    }
                                 },
                                 libraryEntry = entries["$typeKey:${item.id}"],
                                 progressItem = progressById[item.id],
                                 onClick = {
                                     lastFocusedGridKey = gridFocusKey
+                                    gridFocusGuard.markRestored()
                                     onOpenDetail(item)
                                 }
                             )
@@ -1131,7 +1243,7 @@ private fun PlatformShowcaseStage(
     }
 
     var isStageFocused by remember { mutableStateOf(false) }
-    var heroButtonIndex by remember(platform.id) { mutableIntStateOf(0) } // 0 = Play, 1 = My List, 2 = Details
+    var heroButtonIndex by rememberSaveable(platform.id) { mutableIntStateOf(0) } // 0 = Play, 1 = My List, 2 = Details
     val safeActiveRow = activeRow.coerceIn(0, homeRows.lastIndex)
     val safeHeroIndex = heroIndex.coerceIn(0, heroItems.lastIndex)
     val heroItem = heroItems[safeHeroIndex]
@@ -1156,8 +1268,10 @@ private fun PlatformShowcaseStage(
 
     LaunchedEffect(isRouteActive, platform.id) {
         if (isRouteActive && !isGenreDrawerOpen) {
-            withFrameNanos { }
-            runCatching { stageFocusRequester.requestFocus() }
+            requestFocusWithRetry(
+                focusRequester = stageFocusRequester,
+                isStillValid = { isRouteActive && !isGenreDrawerOpen }
+            )
         }
     }
 
@@ -1165,19 +1279,21 @@ private fun PlatformShowcaseStage(
         if (isGenreDrawerOpen) {
             wasGenreDrawerOpen = true
             closeDrawerToStage = false
-            withFrameNanos { }
-            runCatching { genreBarFocusRequester.requestFocus() }
+            requestFocusWithRetry(
+                focusRequester = genreBarFocusRequester,
+                maxAttempts = 10,
+                isStillValid = { isRouteActive && isGenreDrawerOpen }
+            )
         } else if (wasGenreDrawerOpen) {
             wasGenreDrawerOpen = false
             val moveToStage = closeDrawerToStage
             closeDrawerToStage = false
             if (isRouteActive) {
-                withFrameNanos { }
-                if (moveToStage) {
-                    runCatching { stageFocusRequester.requestFocus() }
-                } else {
-                    runCatching { genresChipFocusRequester.requestFocus() }
-                }
+                requestFocusWithRetry(
+                    focusRequester = if (moveToStage) stageFocusRequester else genresChipFocusRequester,
+                    maxAttempts = 10,
+                    isStillValid = { isRouteActive && !isGenreDrawerOpen }
+                )
             }
         }
     }

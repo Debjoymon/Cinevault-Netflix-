@@ -100,6 +100,9 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.player.ExoPlayerScreen
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
@@ -273,6 +276,7 @@ fun WatchScreen(
     val sourceListState = rememberLazyListState()
     var lastFocusedStreamId by rememberSaveable(target.id) { mutableStateOf<String?>(null) }
     val targetStreamFocus = remember(target.id) { FocusRequester() }
+    val streamFocusGuard = remember(target.id) { PendingFocusRestoreGuard(lastFocusedStreamId) }
     var wasPlayerMounted by remember(target.id) { mutableStateOf(false) }
 
     val initialSourceIndex = remember(target.id) {
@@ -491,10 +495,25 @@ fun WatchScreen(
     LaunchedEffect(isPlayerMounted, isRouteActive, filteredStreams.size) {
         if (isPlayerMounted) {
             wasPlayerMounted = true
-        } else if (wasPlayerMounted && isRouteActive && lastFocusedStreamId != null) {
+        } else if (wasPlayerMounted && isRouteActive && filteredStreams.isNotEmpty()) {
             wasPlayerMounted = false
-            withFrameNanos { }
-            runCatching { targetStreamFocus.requestFocus() }
+            val targetId = lastFocusedStreamId ?: return@LaunchedEffect
+            val streamIdx = filteredStreams.indexOfFirst { it.id == targetId }
+            if (streamIdx >= 0) {
+                var headerCount = 1 // header
+                if (playbackError != null) headerCount++
+                if (target.mediaType == MediaType.TV) headerCount++
+                if (excludedSourceCount > 0 || bypassSourceFilters) headerCount++
+                if (availableResolutions.isNotEmpty()) headerCount++
+                if (availableLanguages.isNotEmpty()) headerCount++
+                streamFocusGuard.arm(targetId)
+                sourceListState.scrollIfNeededForFocus(headerCount + streamIdx)
+                requestFocusWithRetry(
+                    focusRequester = targetStreamFocus,
+                    isStillValid = { isRouteActive && !isPlayerMounted }
+                )
+                streamFocusGuard.markRestored()
+            }
         }
     }
 
@@ -1117,7 +1136,11 @@ fun WatchScreen(
                             } else {
                                 Modifier
                             },
-                            onFocused = { lastFocusedStreamId = stream.id },
+                            onFocused = {
+                                if (streamFocusGuard.shouldRecordFocus(stream.id)) {
+                                    lastFocusedStreamId = stream.id
+                                }
+                            },
                             onPlay = {
                                 lastFocusedStreamId = stream.id
                                 playbackError = null

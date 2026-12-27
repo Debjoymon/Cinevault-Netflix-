@@ -292,10 +292,14 @@ data class SubtitleStyleConfig(
     val textOpacityPercent: Int = DEFAULT_TEXT_OPACITY_PERCENT,
     val backgroundColorId: String = "black",
     val backgroundOpacityPercent: Int = DEFAULT_BG_OPACITY_PERCENT,
+    val windowColorId: String = "black",
+    val windowOpacityPercent: Int = DEFAULT_WINDOW_OPACITY_PERCENT,
     val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.OUTLINE,
     val edgeColorId: String = "black",
     val fontOption: SubtitleFontOption = SubtitleFontOption.SANS_SERIF,
-    val verticalPositionPercent: Int = DEFAULT_VERTICAL_POSITION_PERCENT
+    val verticalPositionPercent: Int = DEFAULT_VERTICAL_POSITION_PERCENT,
+    val horizontalMarginDp: Int = DEFAULT_HORIZONTAL_MARGIN_DP,
+    val useEmbeddedStyles: Boolean = false
 ) {
     val textPreset: SubtitleColorPreset
         get() = SUBTITLE_TEXT_COLOR_PRESETS.firstOrNull { it.id == textColorId }
@@ -303,6 +307,10 @@ data class SubtitleStyleConfig(
 
     val backgroundPreset: SubtitleColorPreset
         get() = SUBTITLE_BG_COLOR_PRESETS.firstOrNull { it.id == backgroundColorId }
+            ?: SUBTITLE_BG_COLOR_PRESETS.first()
+
+    val windowPreset: SubtitleColorPreset
+        get() = SUBTITLE_BG_COLOR_PRESETS.firstOrNull { it.id == windowColorId }
             ?: SUBTITLE_BG_COLOR_PRESETS.first()
 
     val edgePreset: SubtitleColorPreset
@@ -320,11 +328,16 @@ data class SubtitleStyleConfig(
         } else {
             backgroundPreset.toAndroidColor(backgroundOpacityPercent)
         }
+        val windowColor = if (windowOpacityPercent <= 0) {
+            AndroidColor.TRANSPARENT
+        } else {
+            windowPreset.toAndroidColor(windowOpacityPercent)
+        }
         val edgeColor = edgePreset.toAndroidColor(textOpacityPercent.coerceAtLeast(85))
         return CaptionStyleCompat(
             fgColor,
             bgColor,
-            AndroidColor.TRANSPARENT,
+            windowColor,
             edgeStyle.captionEdgeType,
             edgeColor,
             fontOption.toAndroidTypeface()
@@ -337,11 +350,110 @@ data class SubtitleStyleConfig(
         const val DEFAULT_FONT_SIZE_PERCENT = 100
         const val DEFAULT_TEXT_OPACITY_PERCENT = 100
         const val DEFAULT_BG_OPACITY_PERCENT = 65
+        const val DEFAULT_WINDOW_OPACITY_PERCENT = 0
         const val MIN_VERTICAL_POSITION_PERCENT = 0
         const val MAX_VERTICAL_POSITION_PERCENT = 80
         const val DEFAULT_VERTICAL_POSITION_PERCENT = 6
+        const val MIN_HORIZONTAL_MARGIN_DP = 8
+        const val MAX_HORIZONTAL_MARGIN_DP = 120
+        const val DEFAULT_HORIZONTAL_MARGIN_DP = 32
     }
 }
+
+@Immutable
+data class SubtitleStylePreset(
+    val id: String,
+    val label: String,
+    val config: SubtitleStyleConfig
+)
+
+val SUBTITLE_STYLE_PRESETS: List<SubtitleStylePreset> = listOf(
+    SubtitleStylePreset(
+        id = "classic",
+        label = "Classic",
+        config = SubtitleStyleConfig()
+    ),
+    SubtitleStylePreset(
+        id = "netflix",
+        label = "Netflix",
+        config = SubtitleStyleConfig(
+            fontSizePercent = 110,
+            textColorId = "white",
+            textOpacityPercent = 100,
+            backgroundColorId = "black",
+            backgroundOpacityPercent = 0,
+            windowOpacityPercent = 0,
+            edgeStyle = SubtitleEdgeStyle.DROP_SHADOW,
+            edgeColorId = "black",
+            fontOption = SubtitleFontOption.BOLD,
+            verticalPositionPercent = 8
+        )
+    ),
+    SubtitleStylePreset(
+        id = "high_contrast",
+        label = "High Contrast",
+        config = SubtitleStyleConfig(
+            fontSizePercent = 115,
+            textColorId = "yellow",
+            textOpacityPercent = 100,
+            backgroundColorId = "black",
+            backgroundOpacityPercent = 95,
+            windowOpacityPercent = 0,
+            edgeStyle = SubtitleEdgeStyle.OUTLINE,
+            edgeColorId = "black",
+            fontOption = SubtitleFontOption.BOLD,
+            verticalPositionPercent = 8
+        )
+    ),
+    SubtitleStylePreset(
+        id = "yellow",
+        label = "Yellow",
+        config = SubtitleStyleConfig(
+            fontSizePercent = 105,
+            textColorId = "yellow",
+            textOpacityPercent = 100,
+            backgroundColorId = "black",
+            backgroundOpacityPercent = 0,
+            windowOpacityPercent = 0,
+            edgeStyle = SubtitleEdgeStyle.OUTLINE,
+            edgeColorId = "black",
+            fontOption = SubtitleFontOption.SANS_SERIF,
+            verticalPositionPercent = 6
+        )
+    ),
+    SubtitleStylePreset(
+        id = "cinema_box",
+        label = "Cinema Box",
+        config = SubtitleStyleConfig(
+            fontSizePercent = 105,
+            textColorId = "warm_white",
+            textOpacityPercent = 100,
+            backgroundColorId = "charcoal",
+            backgroundOpacityPercent = 75,
+            windowOpacityPercent = 0,
+            edgeStyle = SubtitleEdgeStyle.NONE,
+            edgeColorId = "black",
+            fontOption = SubtitleFontOption.SERIF,
+            verticalPositionPercent = 8
+        )
+    ),
+    SubtitleStylePreset(
+        id = "minimal",
+        label = "Minimal",
+        config = SubtitleStyleConfig(
+            fontSizePercent = 95,
+            textColorId = "warm_white",
+            textOpacityPercent = 95,
+            backgroundColorId = "black",
+            backgroundOpacityPercent = 0,
+            windowOpacityPercent = 0,
+            edgeStyle = SubtitleEdgeStyle.DROP_SHADOW,
+            edgeColorId = "black",
+            fontOption = SubtitleFontOption.SANS_SERIF,
+            verticalPositionPercent = 6
+        )
+    )
+)
 
 class SubtitleSettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -389,11 +501,17 @@ class SubtitleSettingsStore(context: Context) {
             backgroundColorId = prefs.getString(KEY_STYLE_BG_COLOR, "black") ?: "black",
             backgroundOpacityPercent = prefs.getInt(KEY_STYLE_BG_OPACITY, SubtitleStyleConfig.DEFAULT_BG_OPACITY_PERCENT)
                 .coerceIn(0, 100),
+            windowColorId = prefs.getString(KEY_STYLE_WINDOW_COLOR, "black") ?: "black",
+            windowOpacityPercent = prefs.getInt(KEY_STYLE_WINDOW_OPACITY, SubtitleStyleConfig.DEFAULT_WINDOW_OPACITY_PERCENT)
+                .coerceIn(0, 100),
             edgeStyle = SubtitleEdgeStyle.fromPref(prefs.getString(KEY_STYLE_EDGE_TYPE, null)),
             edgeColorId = prefs.getString(KEY_STYLE_EDGE_COLOR, "black") ?: "black",
             fontOption = SubtitleFontOption.fromPref(prefs.getString(KEY_STYLE_FONT_OPTION, null)),
             verticalPositionPercent = prefs.getInt(KEY_STYLE_VERTICAL_POS, SubtitleStyleConfig.DEFAULT_VERTICAL_POSITION_PERCENT)
-                .coerceIn(SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT, SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT)
+                .coerceIn(SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT, SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT),
+            horizontalMarginDp = prefs.getInt(KEY_STYLE_HORIZONTAL_MARGIN, SubtitleStyleConfig.DEFAULT_HORIZONTAL_MARGIN_DP)
+                .coerceIn(SubtitleStyleConfig.MIN_HORIZONTAL_MARGIN_DP, SubtitleStyleConfig.MAX_HORIZONTAL_MARGIN_DP),
+            useEmbeddedStyles = prefs.getBoolean(KEY_STYLE_USE_EMBEDDED, false)
         )
     }
 
@@ -406,11 +524,37 @@ class SubtitleSettingsStore(context: Context) {
             .putInt(KEY_STYLE_TEXT_OPACITY, updated.textOpacityPercent)
             .putString(KEY_STYLE_BG_COLOR, updated.backgroundColorId)
             .putInt(KEY_STYLE_BG_OPACITY, updated.backgroundOpacityPercent)
+            .putString(KEY_STYLE_WINDOW_COLOR, updated.windowColorId)
+            .putInt(KEY_STYLE_WINDOW_OPACITY, updated.windowOpacityPercent)
             .putString(KEY_STYLE_EDGE_TYPE, updated.edgeStyle.prefValue)
             .putString(KEY_STYLE_EDGE_COLOR, updated.edgeColorId)
             .putString(KEY_STYLE_FONT_OPTION, updated.fontOption.prefValue)
             .putInt(KEY_STYLE_VERTICAL_POS, updated.verticalPositionPercent)
+            .putInt(KEY_STYLE_HORIZONTAL_MARGIN, updated.horizontalMarginDp)
+            .putBoolean(KEY_STYLE_USE_EMBEDDED, updated.useEmbeddedStyles)
             .apply()
+    }
+
+    fun applyStyleConfig(config: SubtitleStyleConfig) {
+        persistStyleConfig(
+            config.copy(
+                fontSizePercent = config.fontSizePercent.coerceIn(
+                    SubtitleStyleConfig.MIN_FONT_SIZE_PERCENT,
+                    SubtitleStyleConfig.MAX_FONT_SIZE_PERCENT
+                ),
+                textOpacityPercent = config.textOpacityPercent.coerceIn(25, 100),
+                backgroundOpacityPercent = config.backgroundOpacityPercent.coerceIn(0, 100),
+                windowOpacityPercent = config.windowOpacityPercent.coerceIn(0, 100),
+                verticalPositionPercent = config.verticalPositionPercent.coerceIn(
+                    SubtitleStyleConfig.MIN_VERTICAL_POSITION_PERCENT,
+                    SubtitleStyleConfig.MAX_VERTICAL_POSITION_PERCENT
+                ),
+                horizontalMarginDp = config.horizontalMarginDp.coerceIn(
+                    SubtitleStyleConfig.MIN_HORIZONTAL_MARGIN_DP,
+                    SubtitleStyleConfig.MAX_HORIZONTAL_MARGIN_DP
+                )
+            )
+        )
     }
 
     fun setFontSizePercent(percent: Int) {
@@ -442,6 +586,16 @@ class SubtitleSettingsStore(context: Context) {
         persistStyleConfig(_styleConfig.value.copy(backgroundOpacityPercent = percent.coerceIn(0, 100)))
     }
 
+    fun setWindowColor(id: String) {
+        val current = _styleConfig.value
+        val nextOpacity = if (current.windowOpacityPercent == 0) 40 else current.windowOpacityPercent
+        persistStyleConfig(current.copy(windowColorId = id, windowOpacityPercent = nextOpacity))
+    }
+
+    fun setWindowOpacityPercent(percent: Int) {
+        persistStyleConfig(_styleConfig.value.copy(windowOpacityPercent = percent.coerceIn(0, 100)))
+    }
+
     fun setEdgeStyle(style: SubtitleEdgeStyle) {
         persistStyleConfig(_styleConfig.value.copy(edgeStyle = style))
     }
@@ -463,6 +617,21 @@ class SubtitleSettingsStore(context: Context) {
                 )
             )
         )
+    }
+
+    fun setHorizontalMarginDp(dp: Int) {
+        persistStyleConfig(
+            _styleConfig.value.copy(
+                horizontalMarginDp = dp.coerceIn(
+                    SubtitleStyleConfig.MIN_HORIZONTAL_MARGIN_DP,
+                    SubtitleStyleConfig.MAX_HORIZONTAL_MARGIN_DP
+                )
+            )
+        )
+    }
+
+    fun setUseEmbeddedStyles(enabled: Boolean) {
+        persistStyleConfig(_styleConfig.value.copy(useEmbeddedStyles = enabled))
     }
 
     fun resetStyleConfig() {
@@ -533,10 +702,14 @@ class SubtitleSettingsStore(context: Context) {
         private const val KEY_STYLE_TEXT_OPACITY = "subtitle_style_text_opacity"
         private const val KEY_STYLE_BG_COLOR = "subtitle_style_bg_color"
         private const val KEY_STYLE_BG_OPACITY = "subtitle_style_bg_opacity"
+        private const val KEY_STYLE_WINDOW_COLOR = "subtitle_style_window_color"
+        private const val KEY_STYLE_WINDOW_OPACITY = "subtitle_style_window_opacity"
         private const val KEY_STYLE_EDGE_TYPE = "subtitle_style_edge_type"
         private const val KEY_STYLE_EDGE_COLOR = "subtitle_style_edge_color"
         private const val KEY_STYLE_FONT_OPTION = "subtitle_style_font_option"
         private const val KEY_STYLE_VERTICAL_POS = "subtitle_style_vertical_pos"
+        private const val KEY_STYLE_HORIZONTAL_MARGIN = "subtitle_style_horizontal_margin"
+        private const val KEY_STYLE_USE_EMBEDDED = "subtitle_style_use_embedded"
     }
 }
 

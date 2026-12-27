@@ -60,6 +60,11 @@ import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
+import com.cinevault.tv.ui.components.PagedMediaSnapshot
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.ReviewsSessionSnapshot
+import com.cinevault.tv.ui.components.ScreenSessionCache
+import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.util.PerfLogger
@@ -189,11 +194,16 @@ fun DetailScreen(
         mutableStateOf<List<VideoItem>>(initialMovieBundle?.videos ?: initialTVBundle?.videos ?: emptyList())
     }
     var manualTrailerVideo by remember(uniqueMediaKey) { mutableStateOf<VideoItem?>(null) }
+    val recsCacheKey = "detail_recs_$uniqueMediaKey"
+    val cachedRecsSnapshot = remember(recsCacheKey) { ScreenSessionCache.getPagedMedia(recsCacheKey) }
     var recs by remember(uniqueMediaKey) {
-        mutableStateOf(tmdb.cachedRecommendations(item.id, item.resolvedMediaType).orEmpty())
+        mutableStateOf(
+            cachedRecsSnapshot?.items
+                ?: tmdb.cachedRecommendations(item.id, item.resolvedMediaType).orEmpty()
+        )
     }
-    var recsPage by remember(uniqueMediaKey) { mutableIntStateOf(1) }
-    var recsHasMore by remember(uniqueMediaKey) { mutableStateOf(true) }
+    var recsPage by remember(uniqueMediaKey) { mutableIntStateOf(cachedRecsSnapshot?.page ?: 1) }
+    var recsHasMore by remember(uniqueMediaKey) { mutableStateOf(cachedRecsSnapshot?.canLoadMore ?: true) }
     var isLoadingMoreRecs by remember(uniqueMediaKey) { mutableStateOf(false) }
     var isRecsLoaded by remember(uniqueMediaKey) { mutableStateOf(recs.isNotEmpty()) }
     var isDetailLoaded by remember(uniqueMediaKey) {
@@ -204,7 +214,11 @@ fun DetailScreen(
 
     var selectedSeason by rememberSaveable(uniqueMediaKey) { mutableIntStateOf(1) }
     var hasInitializedSeason by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
-    var episodes by remember(uniqueMediaKey) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
+    var episodes by remember(uniqueMediaKey) {
+        mutableStateOf(
+            ScreenSessionCache.getEpisodes(uniqueMediaKey, selectedSeason).orEmpty()
+        )
+    }
     var loadingEpisodes by remember(uniqueMediaKey) { mutableStateOf(false) }
     var showEpisodesMoreOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
     var episodesMoreInitialPaneName by rememberSaveable(uniqueMediaKey) {
@@ -218,11 +232,15 @@ fun DetailScreen(
     var showCastCrewStudiosOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
     var showReviewsOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
 
+    val cachedReviewsSnapshot = remember(uniqueMediaKey) { ScreenSessionCache.getReviews(uniqueMediaKey) }
     var reviews by remember(uniqueMediaKey) {
-        mutableStateOf(tmdb.cachedReviews(item.id, item.resolvedMediaType).orEmpty())
+        mutableStateOf(
+            cachedReviewsSnapshot?.reviews
+                ?: tmdb.cachedReviews(item.id, item.resolvedMediaType).orEmpty()
+        )
     }
-    var reviewsPage by remember(uniqueMediaKey) { mutableIntStateOf(1) }
-    var reviewsHasMore by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var reviewsPage by remember(uniqueMediaKey) { mutableIntStateOf(cachedReviewsSnapshot?.page ?: 1) }
+    var reviewsHasMore by remember(uniqueMediaKey) { mutableStateOf(cachedReviewsSnapshot?.hasMore ?: false) }
     var isLoadingMoreReviews by remember(uniqueMediaKey) { mutableStateOf(false) }
     var activeReview by remember(uniqueMediaKey) { mutableStateOf<TitleReview?>(null) }
 
@@ -297,9 +315,19 @@ fun DetailScreen(
                         ?: bundle.detail.seasons?.firstOrNull { it.seasonNumber > 0 }?.seasonNumber
                         ?: 1).also { selectedSeason = it }
                 }
-                loadingEpisodes = true
-                episodes = runCatching { tmdb.fetchSeasonEpisodes(item.id, targetSeason) }.getOrDefault(emptyList())
-                loadingEpisodes = false
+                val cachedSeasonEps = ScreenSessionCache.getEpisodes(uniqueMediaKey, targetSeason)
+                if (cachedSeasonEps != null && reloadNonce == 0) {
+                    episodes = cachedSeasonEps
+                    loadingEpisodes = false
+                } else {
+                    loadingEpisodes = episodes.isEmpty()
+                    val loaded = runCatching { tmdb.fetchSeasonEpisodes(item.id, targetSeason) }.getOrDefault(emptyList())
+                    episodes = loaded
+                    if (loaded.isNotEmpty()) {
+                        ScreenSessionCache.putEpisodes(uniqueMediaKey, targetSeason, loaded)
+                    }
+                    loadingEpisodes = false
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -612,8 +640,14 @@ fun DetailScreen(
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
         if (recs.isNotEmpty() && reloadNonce == 0) {
             isRecsLoaded = true
-            recsPage = 1
-            recsHasMore = true
+            if (cachedRecsSnapshot == null) {
+                recsPage = 1
+                recsHasMore = true
+                ScreenSessionCache.putPagedMedia(
+                    recsCacheKey,
+                    PagedMediaSnapshot(uniqueMediaKey, recs, recsPage, recsHasMore)
+                )
+            }
             return@LaunchedEffect
         }
         isRecsLoaded = false
@@ -627,6 +661,12 @@ fun DetailScreen(
             }
             recsPage = paged.page
             recsHasMore = paged.hasMore
+            if (recs.isNotEmpty()) {
+                ScreenSessionCache.putPagedMedia(
+                    recsCacheKey,
+                    PagedMediaSnapshot(uniqueMediaKey, recs, recsPage, recsHasMore)
+                )
+            }
         } finally {
             isRecsLoaded = true
         }
@@ -648,6 +688,10 @@ fun DetailScreen(
                     }
                     recsPage = paged.page
                     recsHasMore = paged.hasMore && uniqueMore.isNotEmpty()
+                    ScreenSessionCache.putPagedMedia(
+                        recsCacheKey,
+                        PagedMediaSnapshot(uniqueMediaKey, recs, recsPage, recsHasMore)
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -662,8 +706,14 @@ fun DetailScreen(
     // Lazily load TMDB written reviews
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
         if (reviews.isNotEmpty() && reloadNonce == 0) {
-            reviewsPage = 1
-            reviewsHasMore = reviews.size >= 18
+            if (cachedReviewsSnapshot == null) {
+                reviewsPage = 1
+                reviewsHasMore = reviews.size >= 18
+                ScreenSessionCache.putReviews(
+                    uniqueMediaKey,
+                    ReviewsSessionSnapshot(reviews, reviewsPage, reviewsHasMore)
+                )
+            }
             return@LaunchedEffect
         }
         reviewsPage = 1
@@ -675,6 +725,12 @@ fun DetailScreen(
         }
         reviewsPage = paged.page
         reviewsHasMore = paged.hasMore
+        if (reviews.isNotEmpty()) {
+            ScreenSessionCache.putReviews(
+                uniqueMediaKey,
+                ReviewsSessionSnapshot(reviews, reviewsPage, reviewsHasMore)
+            )
+        }
     }
 
     fun loadMoreReviews() {
@@ -693,6 +749,10 @@ fun DetailScreen(
                     }
                     reviewsPage = paged.page
                     reviewsHasMore = paged.hasMore && uniqueMore.isNotEmpty()
+                    ScreenSessionCache.putReviews(
+                        uniqueMediaKey,
+                        ReviewsSessionSnapshot(reviews, reviewsPage, reviewsHasMore)
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -907,65 +967,75 @@ fun DetailScreen(
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
     var lastFocusedHeroSlot by rememberSaveable(uniqueMediaKey) { mutableStateOf("play") }
+    val heroFocusGuard = remember(uniqueMediaKey) { PendingFocusRestoreGuard(lastFocusedHeroSlot) }
 
     // Restore focus to the last focused hero action (defaulting to Play) whenever this Details page opens or returns.
-    LaunchedEffect(uniqueMediaKey, isRouteActive, hasActiveOverlay) {
+    LaunchedEffect(
+        uniqueMediaKey,
+        isRouteActive,
+        hasActiveOverlay,
+        isDetailLoaded,
+        showEpisodesOrTrailersButton,
+        hasMuteButton
+    ) {
         if (!isRouteActive || hasActiveOverlay) return@LaunchedEffect
-        val targetRequester = when (lastFocusedHeroSlot) {
+        if (lastFocusedHeroSlot == "episodes" && !showEpisodesOrTrailersButton && !isDetailLoaded) {
+            return@LaunchedEffect
+        }
+        val expectedSlot = when (lastFocusedHeroSlot) {
+            "mute" -> if (hasMuteButton) "mute" else "play"
+            "episodes" -> if (showEpisodesOrTrailersButton) "episodes" else "play"
+            else -> lastFocusedHeroSlot
+        }
+        val targetRequester = when (expectedSlot) {
             "add" -> addFocusRequester
             "like" -> likeFocusRequester
             "watched" -> watchedFocusRequester
-            "mute" -> if (hasMuteButton) muteFocusRequester else playFocusRequester
+            "mute" -> muteFocusRequester
             "cast" -> castCrewStudiosFocusRequester
-            "episodes" -> if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else playFocusRequester
+            "episodes" -> episodesMoreFocusRequester
             "moreLike" -> moreLikeFocusRequester
             "reviews" -> reviewsFocusRequester
             else -> playFocusRequester
         }
-        for (attempt in 0 until 15) {
-            withFrameNanos { }
-            if (hasHeroFocus) break
-            val ok = runCatching {
-                targetRequester.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (!ok && targetRequester != playFocusRequester) {
-                runCatching { playFocusRequester.requestFocus() }
-            }
-            delay(40L)
+        heroFocusGuard.arm(expectedSlot)
+        val ok = requestFocusWithRetry(
+            focusRequester = targetRequester,
+            isStillValid = { isRouteActive && !hasActiveOverlay }
+        )
+        if (!ok && targetRequester != playFocusRequester && isRouteActive && !hasActiveOverlay) {
+            heroFocusGuard.arm("play")
+            requestFocusWithRetry(
+                focusRequester = playFocusRequester,
+                maxAttempts = 8,
+                isStillValid = { isRouteActive && !hasActiveOverlay }
+            )
         }
+        heroFocusGuard.markRestored()
     }
 
     fun handleDetailBack() {
         when {
             activeReview != null -> activeReview = null
             showReviewsOverlay -> {
+                lastFocusedHeroSlot = "reviews"
+                heroFocusGuard.arm("reviews")
                 showReviewsOverlay = false
-                scope.launch {
-                    withFrameNanos { }
-                    runCatching { reviewsFocusRequester.requestFocus() }
-                }
             }
             showCastCrewStudiosOverlay -> {
+                lastFocusedHeroSlot = "cast"
+                heroFocusGuard.arm("cast")
                 showCastCrewStudiosOverlay = false
-                scope.launch {
-                    withFrameNanos { }
-                    runCatching { castCrewStudiosFocusRequester.requestFocus() }
-                }
             }
             showEpisodesMoreOverlay -> {
+                lastFocusedHeroSlot = "episodes"
+                heroFocusGuard.arm("episodes")
                 showEpisodesMoreOverlay = false
-                scope.launch {
-                    withFrameNanos { }
-                    runCatching { episodesMoreFocusRequester.requestFocus() }
-                }
             }
             showMoreLikeThisOverlay -> {
+                lastFocusedHeroSlot = "moreLike"
+                heroFocusGuard.arm("moreLike")
                 showMoreLikeThisOverlay = false
-                scope.launch {
-                    withFrameNanos { }
-                    runCatching { moreLikeFocusRequester.requestFocus() }
-                }
             }
             else -> {
                 playerHolder.stopAndDetach(detailCardKey)
@@ -1158,7 +1228,11 @@ fun DetailScreen(
             moreLikeFocusRequester = moreLikeFocusRequester,
             reviewsFocusRequester = reviewsFocusRequester,
             onHeroFocusChanged = { focused -> hasHeroFocus = focused },
-            onHeroSlotFocused = { slot -> lastFocusedHeroSlot = slot },
+            onHeroSlotFocused = { slot ->
+                if (heroFocusGuard.shouldRecordFocus(slot)) {
+                    lastFocusedHeroSlot = slot
+                }
+            },
             onToggleWatchlist = { store.toggleWatchlist(item) },
             onToggleFavorite = { store.toggleFavorite(item) },
             onToggleWatched = { store.toggleWatched(item) },
@@ -1203,7 +1277,9 @@ fun DetailScreen(
             visible = showCastCrewStudiosOverlay,
             enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = isRouteActive && showCastCrewStudiosOverlay }
         ) {
             CastCrewStudiosOverlay(
                 title = resolvedTitle,
@@ -1217,6 +1293,7 @@ fun DetailScreen(
                 crew = crew,
                 studios = resolvedStudios,
                 networks = resolvedNetworks,
+                isRouteActive = isRouteActive && showCastCrewStudiosOverlay,
                 onSelectPerson = { personId ->
                     onOpenPerson(personId)
                 },
@@ -1230,7 +1307,9 @@ fun DetailScreen(
             visible = showMoreLikeThisOverlay,
             enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = isRouteActive && showMoreLikeThisOverlay }
         ) {
             MoreLikeThisOverlay(
                 parentMediaId = item.id,
@@ -1243,6 +1322,7 @@ fun DetailScreen(
                 logoUrl = resolvedLogo,
                 recs = recs,
                 isRecsLoaded = isRecsLoaded,
+                isRouteActive = isRouteActive && showMoreLikeThisOverlay,
                 canLoadMore = recsHasMore,
                 isLoadingMore = isLoadingMoreRecs,
                 onLoadMore = ::loadMoreRecs,
@@ -1256,7 +1336,9 @@ fun DetailScreen(
             visible = showReviewsOverlay,
             enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = isRouteActive && showReviewsOverlay && activeReview == null }
         ) {
             ReviewsOverlay(
                 title = resolvedTitle,
@@ -1268,6 +1350,7 @@ fun DetailScreen(
                 backdropUrl = resolvedArt,
                 logoUrl = resolvedLogo,
                 reviews = reviews,
+                isRouteActive = isRouteActive && showReviewsOverlay,
                 isReaderOpen = activeReview != null,
                 canLoadMore = reviewsHasMore,
                 isLoadingMore = isLoadingMoreReviews,
@@ -1287,7 +1370,9 @@ fun DetailScreen(
             visible = showEpisodesMoreOverlay,
             enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = isRouteActive && showEpisodesMoreOverlay }
         ) {
             EpisodesMoreOverlay(
                 title = resolvedTitle,
@@ -1307,6 +1392,7 @@ fun DetailScreen(
                 watchedEpisodeKeys = watchedEpisodes,
                 isShowWatched = isTitleWatched,
                 tmdbId = item.id,
+                isRouteActive = isRouteActive && showEpisodesMoreOverlay,
                 onMarkSeasonWatched = { seasonNum, watched ->
                     store.markSeasonWatched(
                         tmdbId = item.id,
@@ -1319,12 +1405,22 @@ fun DetailScreen(
                 },
                 onSelectSeason = { seasonNum ->
                     selectedSeason = seasonNum
-                    scope.launch {
-                        loadingEpisodes = true
-                        episodes = runCatching {
-                            tmdb.fetchSeasonEpisodes(item.id, seasonNum)
-                        }.getOrDefault(emptyList())
+                    val cached = ScreenSessionCache.getEpisodes(uniqueMediaKey, seasonNum)
+                    if (cached != null) {
+                        episodes = cached
                         loadingEpisodes = false
+                    } else {
+                        scope.launch {
+                            loadingEpisodes = true
+                            val loaded = runCatching {
+                                tmdb.fetchSeasonEpisodes(item.id, seasonNum)
+                            }.getOrDefault(emptyList())
+                            episodes = loaded
+                            if (loaded.isNotEmpty()) {
+                                ScreenSessionCache.putEpisodes(uniqueMediaKey, seasonNum, loaded)
+                            }
+                            loadingEpisodes = false
+                        }
                     }
                 },
                 onPlayEpisode = { ep, epProgress ->
@@ -1340,14 +1436,11 @@ fun DetailScreen(
                     )
                 },
                 onPlayVideo = { video ->
+                    lastFocusedHeroSlot = "play"
+                    heroFocusGuard.arm("play")
                     showEpisodesMoreOverlay = false
                     manualTrailerVideo = video
                     layoutStore.setTrailerMuted(false)
-                    lastFocusedHeroSlot = "play"
-                    scope.launch {
-                        withFrameNanos { }
-                        runCatching { playFocusRequester.requestFocus() }
-                    }
                 }
             )
         }

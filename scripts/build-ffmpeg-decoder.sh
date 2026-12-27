@@ -5,7 +5,7 @@ set -euo pipefail
 # Output: android/app/libs/lib-decoder-ffmpeg-release.aar (arm64-v8a and armeabi-v7a only).
 #
 # Environment flags:
-#   ENABLE_EXTRA_AUDIO_DECODERS=true   Also enable dca (DTS) and truehd decoders (default: false -> ac3 eac3 only)
+#   ENABLE_EXTRA_AUDIO_DECODERS=true   Also enable dca (DTS) and truehd decoders (default: ac3 eac3 aac mp3 opus vorbis flac)
 #   MEDIA3_VERSION=1.8.0               Must match media3Version in android/app/build.gradle.kts
 #   FFMPEG_BRANCH=release/6.0          FFmpeg LGPLv2.1 branch
 #   NDK_VERSION=26.1.10909125          Android NDK version to use
@@ -52,7 +52,7 @@ if [[ -z "${HOST_PLATFORM:-}" ]]; then
     esac
 fi
 
-ENABLED_DECODERS=(ac3 eac3)
+ENABLED_DECODERS=(ac3 eac3 aac mp3 opus vorbis flac)
 if [[ "${ENABLE_EXTRA_AUDIO_DECODERS}" == "true" ]]; then
     ENABLED_DECODERS+=(dca truehd)
 fi

@@ -64,6 +64,9 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.R
 import com.cinevault.tv.model.TitleReview
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
@@ -104,6 +107,7 @@ internal fun ReviewsOverlay(
     logoUrl: String?,
     reviews: List<TitleReview>,
     onSelectReview: (TitleReview) -> Unit,
+    isRouteActive: Boolean = true,
     isReaderOpen: Boolean = false,
     canLoadMore: Boolean = false,
     isLoadingMore: Boolean = false,
@@ -114,6 +118,7 @@ internal fun ReviewsOverlay(
     val listState = rememberLazyListState()
     val targetReviewFocusRequester = remember { FocusRequester() }
     var lastFocusedReviewId by rememberSaveable(title) { mutableStateOf<String?>(null) }
+    val focusGuard = remember(title) { PendingFocusRestoreGuard(lastFocusedReviewId) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
     var wasReaderOpen by remember { mutableStateOf(isReaderOpen) }
     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
@@ -135,24 +140,26 @@ internal fun ReviewsOverlay(
             }
     }
 
-    LaunchedEffect(reviews.isNotEmpty(), isReaderOpen) {
+    LaunchedEffect(isRouteActive, reviews.size, isReaderOpen) {
         val returningFromReader = wasReaderOpen && !isReaderOpen
         wasReaderOpen = isReaderOpen
+        if (!isRouteActive) {
+            hasRequestedInitialFocus = false
+            return@LaunchedEffect
+        }
         if (isReaderOpen || reviews.isEmpty()) return@LaunchedEffect
         if (hasRequestedInitialFocus && !returningFromReader) return@LaunchedEffect
-        listState.scrollToItem(targetReviewIndex.coerceIn(0, reviews.lastIndex))
-        for (attempt in 0 until 8) {
-            withFrameNanos { }
-            val ok = runCatching {
-                targetReviewFocusRequester.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (ok) {
-                hasRequestedInitialFocus = true
-                break
-            }
-            delay(35L)
+        val safeIdx = targetReviewIndex.coerceIn(0, reviews.lastIndex)
+        focusGuard.arm(reviews[safeIdx].id)
+        listState.scrollIfNeededForFocus(safeIdx)
+        val ok = requestFocusWithRetry(
+            focusRequester = targetReviewFocusRequester,
+            isStillValid = { isRouteActive && !isReaderOpen }
+        )
+        if (ok) {
+            hasRequestedInitialFocus = true
         }
+        focusGuard.markRestored()
     }
 
     val backdropRequest = remember(backdropUrl) {
@@ -435,7 +442,11 @@ internal fun ReviewsOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(if (index == targetReviewIndex) Modifier.focusRequester(targetReviewFocusRequester) else Modifier)
-                                .onFocusChanged { if (it.hasFocus) lastFocusedReviewId = review.id }
+                                .onFocusChanged {
+                                    if (it.hasFocus && focusGuard.shouldRecordFocus(review.id)) {
+                                        lastFocusedReviewId = review.id
+                                    }
+                                }
                                 .focusProperties {
                                     if (index == 0) up = FocusRequester.Cancel
                                     if (index == reviews.lastIndex && !canLoadMore && !isLoadingMore) down = FocusRequester.Cancel

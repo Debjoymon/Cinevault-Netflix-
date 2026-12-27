@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -64,6 +65,8 @@ import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_EDGE_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_LANGUAGE_OPTIONS
 import com.cinevault.tv.player.SUBTITLE_TEXT_COLOR_PRESETS
+import com.cinevault.tv.player.SpeedMeterSettingsStore
+import com.cinevault.tv.player.SpeedMeterSize
 import com.cinevault.tv.player.SubtitleEdgeStyle
 import com.cinevault.tv.player.SubtitleFontOption
 import com.cinevault.tv.player.SubtitleLanguageHelper
@@ -83,6 +86,7 @@ internal fun LazyListScope.settingsPlaybackSection(
     audioStore: AudioSettingsStore,
     videoStore: VideoSettingsStore,
     subtitleStore: SubtitleSettingsStore,
+    speedMeterStore: SpeedMeterSettingsStore,
     hdrToSdrMode: HdrToSdrMode,
     audioDecoderMode: AudioDecoderMode,
     passthroughEnabled: Boolean,
@@ -92,6 +96,8 @@ internal fun LazyListScope.settingsPlaybackSection(
     subtitlesOffByDefault: Boolean,
     onlyShowPreferredSubtitles: Boolean,
     subtitleStyleConfig: SubtitleStyleConfig,
+    speedMeterEnabled: Boolean,
+    speedMeterSize: SpeedMeterSize,
     ffmpegAvailable: Boolean,
     libassAvailable: Boolean
 ) {
@@ -129,6 +135,63 @@ internal fun LazyListScope.settingsPlaybackSection(
                     onSelect = { mode -> videoStore.setHdrToSdrMode(mode) },
                     onDismiss = {
                         showHdrDialog = false
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { rowFocus.requestFocus() }
+                        }
+                    }
+                )
+            }
+        }
+
+        item(key = "playback_speed_meter_header") {
+            SettingsGroupHeader(
+                title = "Internet Speed Meter",
+                subtitle = "Shows live download speed in white text in the upper corner during playback."
+            )
+        }
+
+        item(key = "playback_speed_meter_enabled") {
+            SettingsSwitchRow(
+                title = "Show internet speed meter",
+                description = if (speedMeterEnabled) {
+                    "On: displays live download speed in the upper-right corner of the player"
+                } else {
+                    "Off: hides the internet speed readout during playback"
+                },
+                checked = speedMeterEnabled,
+                onCheckedChange = { enabled -> speedMeterStore.setEnabled(enabled) },
+                icon = Icons.Default.Speed
+            )
+        }
+
+        item(key = "playback_speed_meter_size") {
+            var showSpeedSizeDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
+            SettingsRow(
+                title = "Speed meter size",
+                description = speedMeterSize.description,
+                value = speedMeterSize.shortLabel,
+                icon = Icons.Default.Speed,
+                onClick = { showSpeedSizeDialog = true },
+                modifier = Modifier.focusRequester(rowFocus)
+            )
+            if (showSpeedSizeDialog) {
+                SettingsChoiceDialog(
+                    title = "Speed meter size",
+                    description = "Choose the text size for the live internet speed readout in the player.",
+                    options = SpeedMeterSize.entries.map { size ->
+                        SettingsChoiceOption(
+                            value = size,
+                            label = size.label,
+                            description = size.description
+                        )
+                    },
+                    selectedValue = speedMeterSize,
+                    onSelect = { size -> speedMeterStore.setSize(size) },
+                    onDismiss = {
+                        showSpeedSizeDialog = false
                         scope.launch {
                             withFrameNanos { }
                             runCatching { rowFocus.requestFocus() }

@@ -81,6 +81,7 @@ fun SettingsScreen(
     val videoStore = app.videoSettingsStore
     val sourceFilterStore = app.sourceFilterStore
     val subtitleStore = app.subtitleSettingsStore
+    val speedMeterStore = app.speedMeterSettingsStore
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
@@ -103,6 +104,8 @@ fun SettingsScreen(
     val subtitlesOffByDefault by subtitleStore.subtitlesOffByDefault.collectAsState()
     val onlyShowPreferredSubtitles by subtitleStore.onlyShowPreferredLanguages.collectAsState()
     val subtitleStyleConfig by subtitleStore.styleConfig.collectAsState()
+    val speedMeterEnabled by speedMeterStore.enabled.collectAsState()
+    val speedMeterSize by speedMeterStore.size.collectAsState()
     val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
     val libassAvailable = remember { isLibassAvailable() }
     val savedApiKey by tmdb.userApiKey.collectAsState()
@@ -361,6 +364,7 @@ fun SettingsScreen(
                 audioStore = audioStore,
                 videoStore = videoStore,
                 subtitleStore = subtitleStore,
+                speedMeterStore = speedMeterStore,
                 hdrToSdrMode = hdrToSdrMode,
                 audioDecoderMode = audioDecoderMode,
                 passthroughEnabled = passthroughEnabled,
@@ -370,6 +374,8 @@ fun SettingsScreen(
                 subtitlesOffByDefault = subtitlesOffByDefault,
                 onlyShowPreferredSubtitles = onlyShowPreferredSubtitles,
                 subtitleStyleConfig = subtitleStyleConfig,
+                speedMeterEnabled = speedMeterEnabled,
+                speedMeterSize = speedMeterSize,
                 ffmpegAvailable = ffmpegAvailable,
                 libassAvailable = libassAvailable
             )

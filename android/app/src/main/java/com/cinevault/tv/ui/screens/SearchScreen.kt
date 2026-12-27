@@ -82,11 +82,16 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.LocalTrailerPreviewPlayerHolder
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.PosterCardTrailerOverlay
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.ProvideTVStableScroll
+import com.cinevault.tv.ui.components.ScreenSessionCache
+import com.cinevault.tv.ui.components.SearchSessionSnapshot
 import com.cinevault.tv.ui.components.posterPreviewCardKey
 import com.cinevault.tv.ui.components.prefetchPosterCards
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -137,7 +142,9 @@ private const val SEARCH_POSTER_H = 513
 @Composable
 fun SearchScreen(
     onOpenDetail: (MediaItem) -> Unit,
-    onOpenPerson: (Int) -> Unit
+    onOpenPerson: (Int) -> Unit,
+    isRouteActive: Boolean = true,
+    onFocusRestored: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val app = CineVaultApplication.instance
@@ -154,25 +161,58 @@ fun SearchScreen(
     var selectedGenreLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var lastLoadedCriteria by rememberSaveable { mutableStateOf("") }
     var lastFocusedResultKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var recommendations by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var recommendationsPage by remember { mutableIntStateOf(1) }
-    var recommendationsHasMore by remember { mutableStateOf(true) }
-    var currentPage by remember { mutableIntStateOf(1) }
-    var canLoadMore by remember { mutableStateOf(false) }
+
+    val initialCriteriaKey = remember { "${query.trim()}|$category|${selectedGenre.orEmpty()}" }
+    val cachedSearch = remember { ScreenSessionCache.getSearch() }
+    val cacheMatchesInitial = cachedSearch != null && cachedSearch.criteriaKey == initialCriteriaKey
+
+    var results by remember {
+        mutableStateOf(if (cacheMatchesInitial) cachedSearch!!.results else emptyList())
+    }
+    var recommendations by remember {
+        mutableStateOf(cachedSearch?.recommendations.orEmpty())
+    }
+    var recommendationsPage by remember {
+        mutableIntStateOf(cachedSearch?.recommendationsPage ?: 1)
+    }
+    var recommendationsHasMore by remember {
+        mutableStateOf(cachedSearch?.recommendationsHasMore ?: true)
+    }
+    var currentPage by remember {
+        mutableIntStateOf(if (cacheMatchesInitial) cachedSearch!!.currentPage else 1)
+    }
+    var canLoadMore by remember {
+        mutableStateOf(if (cacheMatchesInitial) cachedSearch!!.canLoadMore else false)
+    }
     var isSearching by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
     val initialKeyRequester = remember { FocusRequester() }
     val targetResultFocus = remember { FocusRequester() }
+    val focusGuard = remember { PendingFocusRestoreGuard(lastFocusedResultKey) }
     var hasRestoredResultFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        if (lastFocusedResultKey == null) {
-            withFrameNanos { }
-            runCatching { initialKeyRequester.requestFocus() }
-        }
+    fun persistSearchCache(
+        criteriaKey: String,
+        items: List<MediaItem>,
+        page: Int,
+        hasMore: Boolean,
+        recs: List<MediaItem> = recommendations,
+        recsPage: Int = recommendationsPage,
+        recsMore: Boolean = recommendationsHasMore
+    ) {
+        ScreenSessionCache.putSearch(
+            SearchSessionSnapshot(
+                criteriaKey = criteriaKey,
+                results = items,
+                currentPage = page,
+                canLoadMore = hasMore,
+                recommendations = recs,
+                recommendationsPage = recsPage,
+                recommendationsHasMore = recsMore
+            )
+        )
     }
 
     LaunchedEffect(query, category, selectedGenre) {
@@ -182,6 +222,22 @@ fun SearchScreen(
         lastLoadedCriteria = criteriaKey
         if (criteriaChanged) {
             lastFocusedResultKey = null
+            focusGuard.markRestored()
+        }
+
+        // Reuse session-cached results (including page 2+) immediately on Back return
+        // so scrolled items remain present on frame 0 with no loading flash.
+        val cached = ScreenSessionCache.getSearch()
+        if (!criteriaChanged && cached != null && cached.criteriaKey == criteriaKey && cached.results.isNotEmpty()) {
+            results = cached.results
+            currentPage = cached.currentPage
+            canLoadMore = cached.canLoadMore
+            recommendations = cached.recommendations
+            recommendationsPage = cached.recommendationsPage
+            recommendationsHasMore = cached.recommendationsHasMore
+            searchError = null
+            isSearching = false
+            return@LaunchedEffect
         }
 
         val isDefault = trimmed.isEmpty() && category == "all" && selectedGenre == null
@@ -193,6 +249,7 @@ fun SearchScreen(
                 currentPage = recommendationsPage
                 canLoadMore = recommendationsHasMore
                 isSearching = false
+                persistSearchCache(criteriaKey, results, currentPage, canLoadMore)
             } else {
                 isSearching = true
                 try {
@@ -203,6 +260,7 @@ fun SearchScreen(
                     results = paged.items
                     currentPage = paged.page
                     canLoadMore = paged.hasMore
+                    persistSearchCache(criteriaKey, paged.items, paged.page, paged.hasMore, paged.items, paged.page, paged.hasMore)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -234,6 +292,7 @@ fun SearchScreen(
             results = paged.items
             currentPage = paged.page
             canLoadMore = paged.hasMore
+            persistSearchCache(criteriaKey, paged.items, paged.page, paged.hasMore)
             if (criteriaChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
@@ -247,15 +306,44 @@ fun SearchScreen(
         isSearching = false
     }
 
-    LaunchedEffect(isSearching, results.size) {
-        if (hasRestoredResultFocus || isSearching || results.isEmpty()) return@LaunchedEffect
-        val targetKey = lastFocusedResultKey ?: return@LaunchedEffect
-        val targetIdx = results.indexOfFirst { "${it.mediaType ?: "m"}-${it.id}" == targetKey }
-        if (targetIdx >= 0) {
-            hasRestoredResultFocus = true
-            gridState.scrollToItem(targetIdx)
-            withFrameNanos { }
-            runCatching { targetResultFocus.requestFocus() }
+    LaunchedEffect(isRouteActive, isSearching, results.size) {
+        if (!isRouteActive) {
+            hasRestoredResultFocus = false
+            return@LaunchedEffect
+        }
+        if (hasRestoredResultFocus) return@LaunchedEffect
+        val targetKey = lastFocusedResultKey
+        if (targetKey != null) {
+            if (isSearching || results.isEmpty()) return@LaunchedEffect
+            val targetIdx = results.indexOfFirst { "${it.mediaType ?: "m"}-${it.id}" == targetKey }
+            if (targetIdx >= 0) {
+                focusGuard.arm(targetKey)
+                gridState.scrollIfNeededForFocus(targetIdx)
+                val ok = requestFocusWithRetry(
+                    focusRequester = targetResultFocus,
+                    isStillValid = { isRouteActive }
+                )
+                if (ok) {
+                    hasRestoredResultFocus = true
+                }
+                focusGuard.markRestored()
+                onFocusRestored()
+            } else {
+                focusGuard.markRestored()
+                val ok = requestFocusWithRetry(
+                    focusRequester = initialKeyRequester,
+                    isStillValid = { isRouteActive }
+                )
+                if (ok) hasRestoredResultFocus = true
+                onFocusRestored()
+            }
+        } else {
+            val ok = requestFocusWithRetry(
+                focusRequester = initialKeyRequester,
+                isStillValid = { isRouteActive }
+            )
+            if (ok) hasRestoredResultFocus = true
+            onFocusRestored()
         }
     }
 
@@ -288,6 +376,12 @@ fun SearchScreen(
                         recommendationsPage = paged.page
                         recommendationsHasMore = canLoadMore
                     }
+                    persistSearchCache(
+                        criteriaKey = "$trimmed|$categorySnap|${genreSnap.orEmpty()}",
+                        items = updated,
+                        page = currentPage,
+                        hasMore = canLoadMore
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -636,7 +730,11 @@ fun SearchScreen(
                                     } else {
                                         Modifier
                                     },
-                                    onFocused = { lastFocusedResultKey = itemKey },
+                                    onFocused = {
+                                        if (focusGuard.shouldRecordFocus(itemKey)) {
+                                            lastFocusedResultKey = itemKey
+                                        }
+                                    },
                                     onClick = {
                                         lastFocusedResultKey = itemKey
                                         if (item.resolvedMediaType == MediaType.PERSON) {

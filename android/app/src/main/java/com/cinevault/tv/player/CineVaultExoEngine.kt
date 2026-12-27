@@ -31,6 +31,7 @@ import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -183,12 +184,15 @@ class CineVaultExoEngine(
     private val subtitlesOffByDefault: Boolean = false,
     initialShowControls: Boolean = true,
     private val preferSafeStereoAudio: Boolean = false,
+    private val preferSoftwareAudioCodec: Boolean = false,
+    private val disableAsyncMediaCodec: Boolean = false,
     autoPrepare: Boolean = true,
     bypassStreamingCache: Boolean = true,
     bufferConfig: ExoBufferConfig = ExoBufferConfig.forDevice(context),
     private val onTimeoutError: ((String) -> Unit)? = null,
     private val onPlaybackStalled: (() -> Unit)? = null,
     private val onRecoverableRuntimeError: ((String) -> Unit)? = null,
+    private val onRecoverableAudioError: ((isAudioTrackError: Boolean, codecLabel: String?) -> Boolean)? = null,
     private val onVideoEffectsFallback: ((String) -> Unit)? = null,
     private val introStartSeconds: Double? = null,
     private val introEndSeconds: Double? = null,
@@ -342,6 +346,39 @@ class CineVaultExoEngine(
     private var lastTextGroups: List<Tracks.Group> = emptyList()
 
     init {
+        val preferPlatformSoftwareAudio = preferSoftwareAudioCodec ||
+            audioDecoderMode == AudioDecoderMode.SOFTWARE_FIRST
+        val audioAwareMediaCodecSelector = if (preferPlatformSoftwareAudio) {
+            MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+                val defaultList = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType,
+                    requiresSecureDecoder,
+                    requiresTunnelingDecoder
+                )
+                if (!mimeType.startsWith("audio/", ignoreCase = true) || defaultList.size <= 1) {
+                    defaultList
+                } else {
+                    val softwareFirst = ArrayList<MediaCodecInfo>(defaultList.size)
+                    val hardwareFallback = ArrayList<MediaCodecInfo>(defaultList.size)
+                    for (info in defaultList) {
+                        val isSoftwareCodec = info.softwareOnly ||
+                            info.name.startsWith("c2.android.", ignoreCase = true) ||
+                            info.name.startsWith("omx.google.", ignoreCase = true) ||
+                            info.name.contains(".sw.", ignoreCase = true)
+                        if (isSoftwareCodec) {
+                            softwareFirst.add(info)
+                        } else {
+                            hardwareFallback.add(info)
+                        }
+                    }
+                    softwareFirst.addAll(hardwareFallback)
+                    softwareFirst
+                }
+            }
+        } else {
+            MediaCodecSelector.DEFAULT
+        }
+
         val renderersFactory = object : DefaultRenderersFactory(context) {
             override fun buildVideoRenderers(
                 context: Context,
@@ -398,8 +435,13 @@ class CineVaultExoEngine(
             }
         }
             .setExtensionRendererMode(audioDecoderMode.toExtensionRendererMode())
+            .setMediaCodecSelector(audioAwareMediaCodecSelector)
             .setEnableDecoderFallback(true)
-            .forceEnableMediaCodecAsynchronousQueueing()
+            .apply {
+                if (disableAsyncMediaCodec) {
+                    forceDisableMediaCodecAsynchronousQueueing()
+                }
+            }
 
         val preferredMimes = if (preferSafeStereoAudio) {
             arrayOf(
@@ -421,6 +463,7 @@ class CineVaultExoEngine(
             val paramsBuilder = buildUponParameters()
                 .setPreferredAudioMimeTypes(*preferredMimes)
                 .setConstrainAudioChannelCountToDeviceCapabilities(true)
+                .setExceedAudioConstraintsIfNecessary(true)
                 .setAllowVideoMixedMimeTypeAdaptiveness(true)
                 .setAllowVideoNonSeamlessAdaptiveness(true)
                 .setExceedVideoConstraintsIfNecessary(true)
@@ -726,6 +769,9 @@ class CineVaultExoEngine(
                     wasPlayingBeforeAudioError = true
                     val failedTrack = _audioTracks.value.firstOrNull { it.isSelected }?.displayName
                     val codecName = audioCodecLabel(exoError?.rendererFormat?.sampleMimeType)
+                    if (onRecoverableAudioError?.invoke(isAudioTrackError, codecName) == true) {
+                        return
+                    }
                     val headline = when {
                         isAudioTrackError && audioPassthroughEnabled ->
                             "Your TV or receiver rejected this ${codecName ?: "audio"} output."

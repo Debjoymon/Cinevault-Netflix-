@@ -43,7 +43,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -73,7 +72,12 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PagedMediaSnapshot
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.prefetchPosterCards
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -135,10 +139,16 @@ fun StudioScreen(
     var selectedSort by rememberSaveable(company.id, isNetwork) { mutableStateOf("popular") }
     var lastLoadedFilterKey by rememberSaveable(company.id, isNetwork) { mutableStateOf("") }
     var lastFocusedMediaKey by rememberSaveable(company.id, isNetwork) { mutableStateOf<String?>(null) }
-    var results by remember(company.id, isNetwork) { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var currentPage by remember(company.id, isNetwork) { mutableIntStateOf(1) }
-    var canLoadMore by remember(company.id, isNetwork) { mutableStateOf(false) }
-    var isLoading by remember(company.id, isNetwork) { mutableStateOf(true) }
+
+    val cacheKey = remember(company.id, isNetwork) { "studio_${company.id}_$isNetwork" }
+    val initialFilterKey = "$selectedType|$selectedSort"
+    val initialCache = remember(cacheKey) {
+        ScreenSessionCache.getPagedMedia(cacheKey)?.takeIf { it.filterKey == initialFilterKey && it.items.isNotEmpty() }
+    }
+    var results by remember(company.id, isNetwork) { mutableStateOf<List<MediaItem>>(initialCache?.items.orEmpty()) }
+    var currentPage by remember(company.id, isNetwork) { mutableIntStateOf(initialCache?.page ?: 1) }
+    var canLoadMore by remember(company.id, isNetwork) { mutableStateOf(initialCache?.canLoadMore ?: false) }
+    var isLoading by remember(company.id, isNetwork) { mutableStateOf(initialCache == null) }
     var isLoadingMore by remember(company.id, isNetwork) { mutableStateOf(false) }
     var errorMessage by remember(company.id, isNetwork) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
@@ -147,6 +157,7 @@ fun StudioScreen(
     val backFocusRequester = remember(company.id) { FocusRequester() }
     val targetCardFocus = remember(company.id) { FocusRequester() }
     var hasRestoredFocus by remember(company.id) { mutableStateOf(false) }
+    val focusGuard = remember(company.id, isNetwork) { PendingFocusRestoreGuard(lastFocusedMediaKey) }
 
     val availableTypes = remember(isNetwork) {
         if (isNetwork) listOf("tv" to "TV Shows") else studioMediaTypes
@@ -158,6 +169,22 @@ fun StudioScreen(
         lastLoadedFilterKey = filterKey
         if (filterChanged) {
             lastFocusedMediaKey = null
+            focusGuard.markRestored()
+        }
+
+        val cached = if (reloadNonce == 0 && !filterChanged) {
+            ScreenSessionCache.getPagedMedia(cacheKey)?.takeIf { it.filterKey == filterKey && it.items.isNotEmpty() }
+        } else {
+            null
+        }
+        if (cached != null) {
+            results = cached.items
+            currentPage = cached.page
+            canLoadMore = cached.canLoadMore
+            errorMessage = null
+            isLoading = false
+            isLoadingMore = false
+            return@LaunchedEffect
         }
 
         isLoading = true
@@ -176,6 +203,15 @@ fun StudioScreen(
             results = paged.items
             currentPage = paged.page
             canLoadMore = paged.hasMore
+            ScreenSessionCache.putPagedMedia(
+                cacheKey,
+                PagedMediaSnapshot(
+                    filterKey = filterKey,
+                    items = paged.items,
+                    page = paged.page,
+                    canLoadMore = paged.hasMore
+                )
+            )
             if (filterChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
@@ -195,6 +231,7 @@ fun StudioScreen(
         val nextPage = currentPage + 1
         val typeSnap = if (isNetwork) "tv" else selectedType
         val sortSnap = selectedSort
+        val filterSnap = "$selectedType|$sortSnap"
         isLoadingMore = true
         scope.launch {
             try {
@@ -208,11 +245,20 @@ fun StudioScreen(
                 if ((isNetwork || selectedType == typeSnap) && selectedSort == sortSnap) {
                     val existingKeys = results.mapTo(HashSet(results.size)) { "${it.mediaType ?: "m"}:${it.id}" }
                     val uniqueMore = more.items.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
-                    if (uniqueMore.isNotEmpty()) {
-                        results = results + uniqueMore
-                    }
+                    val updatedResults = if (uniqueMore.isNotEmpty()) results + uniqueMore else results
+                    results = updatedResults
                     currentPage = more.page
-                    canLoadMore = more.hasMore && uniqueMore.isNotEmpty()
+                    val updatedCanLoadMore = more.hasMore && uniqueMore.isNotEmpty()
+                    canLoadMore = updatedCanLoadMore
+                    ScreenSessionCache.putPagedMedia(
+                        cacheKey,
+                        PagedMediaSnapshot(
+                            filterKey = filterSnap,
+                            items = updatedResults,
+                            page = more.page,
+                            canLoadMore = updatedCanLoadMore
+                        )
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -252,24 +298,35 @@ fun StudioScreen(
     }
 
     LaunchedEffect(isRouteActive, isLoading, results.size) {
-        if (!isRouteActive || isLoading || hasRestoredFocus) return@LaunchedEffect
-        hasRestoredFocus = true
+        if (!isRouteActive) {
+            hasRestoredFocus = false
+            return@LaunchedEffect
+        }
+        if (isLoading || hasRestoredFocus) return@LaunchedEffect
+        focusGuard.arm(lastFocusedMediaKey)
         if (results.isNotEmpty()) {
-            if (lastFocusedMediaKey != null) {
-                gridState.scrollToItem(targetResultIndex + 1)
-            }
-            withFrameNanos { }
-            val focused = runCatching {
-                targetCardFocus.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (!focused) {
-                runCatching { backFocusRequester.requestFocus() }
+            gridState.scrollIfNeededForFocus(targetResultIndex + 1)
+            val focused = requestFocusWithRetry(
+                focusRequester = targetCardFocus,
+                isStillValid = { isRouteActive }
+            )
+            if (focused) {
+                hasRestoredFocus = true
+            } else if (isRouteActive) {
+                hasRestoredFocus = requestFocusWithRetry(
+                    focusRequester = backFocusRequester,
+                    maxAttempts = 6,
+                    isStillValid = { isRouteActive }
+                )
             }
         } else {
-            withFrameNanos { }
-            runCatching { backFocusRequester.requestFocus() }
+            hasRestoredFocus = requestFocusWithRetry(
+                focusRequester = backFocusRequester,
+                maxAttempts = 8,
+                isStillValid = { isRouteActive }
+            )
         }
+        focusGuard.markRestored()
     }
 
     val logoRequest = remember(company.logoURL) {
@@ -550,12 +607,15 @@ fun StudioScreen(
                             cardKey = "studio_${company.id}_${typeKey}_${media.id}",
                             focusRequester = if (index == targetResultIndex) targetCardFocus else null,
                             surfaceModifier = Modifier.onFocusChanged {
-                                if (it.hasFocus) lastFocusedMediaKey = mediaKey
+                                if (it.hasFocus && focusGuard.shouldRecordFocus(mediaKey)) {
+                                    lastFocusedMediaKey = mediaKey
+                                }
                             },
                             libraryEntry = entries["$typeKey:${media.id}"],
                             progressItem = progressById[media.id],
                             onClick = {
                                 lastFocusedMediaKey = mediaKey
+                                focusGuard.markRestored()
                                 onOpenDetail(media)
                             },
                             modifier = Modifier.fillMaxWidth()

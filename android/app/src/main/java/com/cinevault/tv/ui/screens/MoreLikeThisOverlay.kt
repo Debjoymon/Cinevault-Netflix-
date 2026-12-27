@@ -65,6 +65,9 @@ import coil.size.Scale
 import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.R
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -102,6 +105,7 @@ internal fun MoreLikeThisOverlay(
     logoUrl: String?,
     recs: List<MediaItem>,
     isRecsLoaded: Boolean,
+    isRouteActive: Boolean = true,
     onOpenDetail: (MediaItem) -> Unit,
     canLoadMore: Boolean = false,
     isLoadingMore: Boolean = false,
@@ -113,6 +117,7 @@ internal fun MoreLikeThisOverlay(
     val listState = rememberLazyListState()
     val targetRecFocusRequester = remember { FocusRequester() }
     var lastFocusedRecKey by rememberSaveable(parentMediaId) { mutableStateOf<String?>(null) }
+    val focusGuard = remember(parentMediaId) { PendingFocusRestoreGuard(lastFocusedRecKey) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
     val columns = 2
@@ -140,21 +145,22 @@ internal fun MoreLikeThisOverlay(
             }
     }
 
-    LaunchedEffect(isRecsLoaded, recs.isNotEmpty()) {
-        if (hasRequestedInitialFocus || recs.isEmpty()) return@LaunchedEffect
-        listState.scrollToItem((targetRecIndex / columns).coerceIn(0, recRows.lastIndex.coerceAtLeast(0)))
-        for (attempt in 0 until 8) {
-            withFrameNanos { }
-            val ok = runCatching {
-                targetRecFocusRequester.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (ok) {
-                hasRequestedInitialFocus = true
-                break
-            }
-            delay(35L)
+    LaunchedEffect(isRouteActive, isRecsLoaded, recs.size) {
+        if (!isRouteActive) {
+            hasRequestedInitialFocus = false
+            return@LaunchedEffect
         }
+        if (hasRequestedInitialFocus || recs.isEmpty()) return@LaunchedEffect
+        focusGuard.arm(targetStableKey)
+        listState.scrollIfNeededForFocus((targetRecIndex / columns).coerceIn(0, recRows.lastIndex.coerceAtLeast(0)))
+        val ok = requestFocusWithRetry(
+            focusRequester = targetRecFocusRequester,
+            isStillValid = { isRouteActive }
+        )
+        if (ok) {
+            hasRequestedInitialFocus = true
+        }
+        focusGuard.markRestored()
     }
 
     val backdropRequest = remember(backdropUrl) {
@@ -483,7 +489,11 @@ internal fun MoreLikeThisOverlay(
                                             },
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .onFocusChanged { if (it.hasFocus) lastFocusedRecKey = stableKey }
+                                                .onFocusChanged {
+                                                    if (it.hasFocus && focusGuard.shouldRecordFocus(stableKey)) {
+                                                        lastFocusedRecKey = stableKey
+                                                    }
+                                                }
                                         )
                                     }
                                 }

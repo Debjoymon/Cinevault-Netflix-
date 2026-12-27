@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,7 +80,10 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
+import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.PosterFallbackBox
+import com.cinevault.tv.ui.components.requestFocusWithRetry
+import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.components.tvDialogButtonFocusHighlight
 import com.cinevault.tv.ui.player.ExoPlayerScreen
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -96,6 +100,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun LibraryScreen(
     onOpenDetail: (MediaItem) -> Unit,
+    isRouteActive: Boolean = true,
+    onFocusRestored: () -> Unit = {},
     libraryViewModel: LibraryViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -113,41 +119,126 @@ fun LibraryScreen(
     var offlinePlayItem by remember { mutableStateOf<OfflineDownloadItem?>(null) }
     var offlineError by remember { mutableStateOf<String?>(null) }
     var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastFocusedCardIndex by rememberSaveable { mutableIntStateOf(0) }
+    var lastFocusedDownloadId by rememberSaveable { mutableStateOf<String?>(null) }
     var hasRestoredCardFocus by remember { mutableStateOf(false) }
 
     val downloadsListState = rememberLazyListState()
     val recentGridState = rememberLazyGridState()
     val filteredGridState = rememberLazyGridState()
     val targetCardFocus = remember { FocusRequester() }
+    val targetDownloadFocus = remember { FocusRequester() }
     val clearButtonFocus = remember { FocusRequester() }
+    val focusGuard = remember { PendingFocusRestoreGuard(lastFocusedCardKey ?: lastFocusedDownloadId) }
     val tabFocusRequesters = remember {
         LibraryTabKind.entries.associateWith { FocusRequester() }
     }
 
-    LaunchedEffect(selectedTab, uiState.recentCards.size, uiState.filteredCards.size, offlinePlayItem) {
-        if (offlinePlayItem != null || hasRestoredCardFocus) return@LaunchedEffect
-        val targetKey = lastFocusedCardKey ?: return@LaunchedEffect
+    val effectiveRecentTargetKey = remember(uiState.recentCards, lastFocusedCardKey, lastFocusedCardIndex) {
+        if (uiState.recentCards.isEmpty()) null
+        else {
+            val exact = lastFocusedCardKey?.takeIf { k -> uiState.recentCards.any { "recent_${it.id}" == k } }
+            exact ?: if (lastFocusedCardKey?.startsWith("recent_") == true) {
+                "recent_${uiState.recentCards[lastFocusedCardIndex.coerceIn(0, uiState.recentCards.lastIndex)].id}"
+            } else null
+        }
+    }
+
+    val effectiveFilteredTargetKey = remember(uiState.filteredCards, selectedTab, lastFocusedCardKey, lastFocusedCardIndex) {
+        if (uiState.filteredCards.isEmpty()) null
+        else {
+            val prefix = "${selectedTab.name}_"
+            val exact = lastFocusedCardKey?.takeIf { k -> uiState.filteredCards.any { "$prefix${it.id}" == k } }
+            exact ?: if (lastFocusedCardKey?.startsWith(prefix) == true) {
+                "$prefix${uiState.filteredCards[lastFocusedCardIndex.coerceIn(0, uiState.filteredCards.lastIndex)].id}"
+            } else null
+        }
+    }
+
+    val effectiveDownloadTargetId = remember(downloads, lastFocusedDownloadId) {
+        if (downloads.isEmpty()) null
+        else lastFocusedDownloadId?.takeIf { id -> downloads.any { it.id == id } }
+    }
+
+    LaunchedEffect(isRouteActive, selectedTab, uiState.recentCards.size, uiState.filteredCards.size, downloads.size, offlinePlayItem) {
+        if (!isRouteActive || offlinePlayItem != null) {
+            hasRestoredCardFocus = false
+            return@LaunchedEffect
+        }
+        if (hasRestoredCardFocus) return@LaunchedEffect
+
         when (selectedTab) {
             LibraryTabKind.RECENT -> {
-                val idx = uiState.recentCards.indexOfFirst { "recent_${it.id}" == targetKey }
-                if (idx >= 0) {
+                val targetKey = effectiveRecentTargetKey
+                if (targetKey != null) {
+                    val idx = uiState.recentCards.indexOfFirst { "recent_${it.id}" == targetKey }
+                    if (idx >= 0) {
+                        focusGuard.arm(targetKey)
+                        recentGridState.scrollIfNeededForFocus(idx)
+                        val ok = requestFocusWithRetry(
+                            focusRequester = targetCardFocus,
+                            isStillValid = { isRouteActive && offlinePlayItem == null }
+                        )
+                        if (ok) hasRestoredCardFocus = true
+                        focusGuard.markRestored()
+                        onFocusRestored()
+                        return@LaunchedEffect
+                    }
+                } else if (lastFocusedCardKey?.startsWith("recent_") == true) {
+                    // Item was removed leaving the list empty; return focus cleanly to active tab.
+                    focusGuard.markRestored()
+                    requestFocusWithRetry(tabFocusRequesters.getValue(selectedTab), isStillValid = { isRouteActive })
                     hasRestoredCardFocus = true
-                    recentGridState.scrollToItem(idx)
-                    withFrameNanos { }
-                    runCatching { targetCardFocus.requestFocus() }
+                    onFocusRestored()
+                    return@LaunchedEffect
                 }
             }
-            LibraryTabKind.DOWNLOADS -> Unit
+            LibraryTabKind.DOWNLOADS -> {
+                val targetDlId = effectiveDownloadTargetId
+                if (targetDlId != null) {
+                    val idx = downloads.indexOfFirst { it.id == targetDlId }
+                    if (idx >= 0) {
+                        focusGuard.arm("dl_$targetDlId")
+                        downloadsListState.scrollIfNeededForFocus(idx)
+                        val ok = requestFocusWithRetry(
+                            focusRequester = targetDownloadFocus,
+                            isStillValid = { isRouteActive && offlinePlayItem == null }
+                        )
+                        if (ok) hasRestoredCardFocus = true
+                        focusGuard.markRestored()
+                        onFocusRestored()
+                        return@LaunchedEffect
+                    }
+                }
+            }
             else -> {
-                val idx = uiState.filteredCards.indexOfFirst { "${selectedTab.name}_${it.id}" == targetKey }
-                if (idx >= 0) {
+                val targetKey = effectiveFilteredTargetKey
+                if (targetKey != null) {
+                    val idx = uiState.filteredCards.indexOfFirst { "${selectedTab.name}_${it.id}" == targetKey }
+                    if (idx >= 0) {
+                        focusGuard.arm(targetKey)
+                        filteredGridState.scrollIfNeededForFocus(idx)
+                        val ok = requestFocusWithRetry(
+                            focusRequester = targetCardFocus,
+                            isStillValid = { isRouteActive && offlinePlayItem == null }
+                        )
+                        if (ok) hasRestoredCardFocus = true
+                        focusGuard.markRestored()
+                        onFocusRestored()
+                        return@LaunchedEffect
+                    }
+                } else if (lastFocusedCardKey?.startsWith("${selectedTab.name}_") == true) {
+                    // User removed the last saved item from this tab on Details; focus active tab.
+                    focusGuard.markRestored()
+                    requestFocusWithRetry(tabFocusRequesters.getValue(selectedTab), isStillValid = { isRouteActive })
                     hasRestoredCardFocus = true
-                    filteredGridState.scrollToItem(idx)
-                    withFrameNanos { }
-                    runCatching { targetCardFocus.requestFocus() }
+                    onFocusRestored()
+                    return@LaunchedEffect
                 }
             }
         }
+        focusGuard.markRestored()
+        onFocusRestored()
     }
 
     if (offlinePlayItem != null) {
@@ -348,16 +439,37 @@ fun LibraryScreen(
                                             icon = Icons.Default.PlayArrow,
                                             isPrimary = true,
                                             onClick = {
+                                                lastFocusedDownloadId = dl.id
                                                 offlineError = null
                                                 offlinePlayItem = dl
-                                            }
+                                            },
+                                            modifier = Modifier
+                                                .then(if (dl.id == effectiveDownloadTargetId) Modifier.focusRequester(targetDownloadFocus) else Modifier)
+                                                .onFocusChanged {
+                                                    if (it.hasFocus && focusGuard.shouldRecordFocus("dl_${dl.id}")) {
+                                                        lastFocusedDownloadId = dl.id
+                                                    }
+                                                }
                                         )
                                     }
 
                                     CineTVIconButton(
                                         icon = Icons.Default.Delete,
                                         contentDescription = "Delete download",
-                                        onClick = { downloadManager.cancelOrDelete(dl.id) }
+                                        onClick = { downloadManager.cancelOrDelete(dl.id) },
+                                        modifier = Modifier
+                                            .then(
+                                                if (dl.state != OfflineDownloadState.COMPLETED && dl.id == effectiveDownloadTargetId) {
+                                                    Modifier.focusRequester(targetDownloadFocus)
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .onFocusChanged {
+                                                if (it.hasFocus && focusGuard.shouldRecordFocus("dl_${dl.id}")) {
+                                                    lastFocusedDownloadId = dl.id
+                                                }
+                                            }
                                     )
                             }
                         }
@@ -395,17 +507,22 @@ fun LibraryScreen(
                     ) {
                         items(uiState.recentCards, key = { it.id }, contentType = { "recent_card" }) { card ->
                             val cardFocusKey = "recent_${card.id}"
+                            val cardIdx = uiState.recentCards.indexOf(card).coerceAtLeast(0)
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_recent_${card.id}",
-                                focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
+                                focusRequester = if (cardFocusKey == effectiveRecentTargetKey) targetCardFocus else null,
                                 surfaceModifier = Modifier.onFocusChanged {
-                                    if (it.hasFocus) lastFocusedCardKey = cardFocusKey
+                                    if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
+                                        lastFocusedCardKey = cardFocusKey
+                                        lastFocusedCardIndex = cardIdx
+                                    }
                                 },
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
                                 onClick = {
                                     lastFocusedCardKey = cardFocusKey
+                                    lastFocusedCardIndex = cardIdx
                                     onOpenDetail(card.mediaItem)
                                 }
                             )
@@ -461,18 +578,23 @@ fun LibraryScreen(
                     ) {
                         items(uiState.filteredCards, key = { it.id }, contentType = { "library_card" }) { card ->
                             val cardFocusKey = "${selectedTab.name}_${card.id}"
+                            val cardIdx = uiState.filteredCards.indexOf(card).coerceAtLeast(0)
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_${selectedTab.name}_${card.id}",
-                                focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
+                                focusRequester = if (cardFocusKey == effectiveFilteredTargetKey) targetCardFocus else null,
                                 surfaceModifier = Modifier.onFocusChanged {
-                                    if (it.hasFocus) lastFocusedCardKey = cardFocusKey
+                                    if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
+                                        lastFocusedCardKey = cardFocusKey
+                                        lastFocusedCardIndex = cardIdx
+                                    }
                                 },
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
                                 personalRating = card.personalRating,
                                 onClick = {
                                     lastFocusedCardKey = cardFocusKey
+                                    lastFocusedCardIndex = cardIdx
                                     onOpenDetail(card.mediaItem)
                                 }
                             )
