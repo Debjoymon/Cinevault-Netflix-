@@ -1,5 +1,6 @@
 package com.cinevault.tv.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -80,8 +81,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -148,6 +153,15 @@ fun Modifier.tvFocusHighlight(
         ),
         label = "tvFocusScale"
     )
+    val haloProgress = animateFloatAsState(
+        targetValue = if (isFocused) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 800f,
+            visibilityThreshold = 0.008f
+        ),
+        label = "tvFocusHalo"
+    )
 
     return this
         .zIndex(if (isFocused) 10f else 0f)
@@ -158,6 +172,34 @@ fun Modifier.tvFocusHighlight(
             shadowElevation = 0f
             this.shape = shape
             clip = false
+        }
+        .drawBehind {
+            val p = haloProgress.value
+            if (p > 0.01f && glowColor.alpha > 0f && size.minDimension > 0f) {
+                val baseRadius = if (isCircle) size.minDimension / 2f else cornerRadius.toPx()
+                val outerSpread = 12.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to glowColor.copy(alpha = 0.22f * p),
+                            0.62f to glowColor.copy(alpha = 0.06f * p),
+                            1.0f to Color.Transparent
+                        ),
+                        center = Offset(size.width / 2f, size.height / 2f),
+                        radius = (size.maxDimension * 0.65f) + outerSpread
+                    ),
+                    topLeft = Offset(-outerSpread, -outerSpread),
+                    size = Size(size.width + outerSpread * 2f, size.height + outerSpread * 2f),
+                    cornerRadius = CornerRadius(baseRadius + outerSpread, baseRadius + outerSpread)
+                )
+                val innerSpread = 4.dp.toPx()
+                drawRoundRect(
+                    color = glowColor.copy(alpha = 0.15f * p),
+                    topLeft = Offset(-innerSpread, -innerSpread),
+                    size = Size(size.width + innerSpread * 2f, size.height + innerSpread * 2f),
+                    cornerRadius = CornerRadius(baseRadius + innerSpread, baseRadius + innerSpread)
+                )
+            }
         }
 }
 
@@ -263,6 +305,7 @@ fun CineInteractiveSurface(
     isCircle: Boolean = false,
     isPill: Boolean = false,
     pulseGlow: Boolean = false,
+    specularHighlight: Boolean = false,
     onFocusStateChange: ((Boolean) -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -299,6 +342,27 @@ fun CineInteractiveSurface(
             .then(if (activeBgColor.alpha > 0f) Modifier.background(activeBgColor) else Modifier)
             .drawWithContent {
                 drawContent()
+                if (effectiveFocused && specularHighlight && size.minDimension > 0f) {
+                    val sheenHeight = (size.height * 0.22f).coerceAtMost(56.dp.toPx())
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = 0.24f),
+                                0.20f to Color.White.copy(alpha = 0.07f),
+                                1.0f to Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = sheenHeight
+                        ),
+                        size = Size(size.width, sheenHeight)
+                    )
+                    val rimHeight = 1.dp.toPx()
+                    drawRect(
+                        color = Color.White.copy(alpha = 0.42f),
+                        topLeft = Offset(0f, 0f),
+                        size = Size(size.width, rimHeight)
+                    )
+                }
                 val bw = activeBorderWidth.toPx()
                 if (bw > 0f && activeBorderColor.alpha > 0f && size.minDimension > bw) {
                     val half = bw / 2f
@@ -960,7 +1024,12 @@ fun MoviePosterCardTV(
     val isCompleted = libraryEntry?.isWatched == true || progressFraction >= 0.92
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(8.dp)
-    val captionColor = if (isFocused) Color.White else CineTextPrimary
+    val captionColor = if (isFocused) Color.White else CineTextPrimary.copy(alpha = 0.86f)
+    val spotlightAlpha by animateFloatAsState(
+        targetValue = if (isFocused) 1f else 0.84f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "posterSpotlightAlpha"
+    )
 
     val resolvedCardWidth = cardWidth
     val posterUrl = item.cardPosterURL
@@ -1033,6 +1102,7 @@ fun MoviePosterCardTV(
             focusedScale = 1.05f,
             focusedElevation = 0.dp,
             cornerRadius = 8.dp,
+            specularHighlight = true,
             onFocusStateChange = { focused ->
                 isFocused = focused
                 if (focused) onFocused?.invoke()
@@ -1043,7 +1113,11 @@ fun MoviePosterCardTV(
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .then(surfaceModifier)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = spotlightAlpha }
+            ) {
                 if (posterImageRequest != null) {
                     val painter = rememberAsyncImagePainter(model = posterImageRequest)
                     if (painter.state is AsyncImagePainter.State.Error) {
