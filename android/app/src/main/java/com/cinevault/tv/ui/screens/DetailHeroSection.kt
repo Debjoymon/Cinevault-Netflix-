@@ -801,7 +801,7 @@ internal fun DetailHeroSection(
                 }
             }
 
-            // Vertical ghost action menu (only the focused item shows the solid white bar)
+            // Hybrid poster-dominant focus menu: solid accent on Play, tinted glass + border + rail on secondary items
             Column(
                 verticalArrangement = Arrangement.spacedBy(if (isShortHero) 2.5.dp else 4.dp),
                 modifier = Modifier.padding(top = 2.dp)
@@ -810,6 +810,8 @@ internal fun DetailHeroSection(
                     text = ctaText,
                     icon = Icons.Default.PlayArrow,
                     buttonHeight = heroActionBtnHeight,
+                    accentColor = ambientGlowColor,
+                    isPrimary = true,
                     onClick = onPlayClick,
                     modifier = Modifier
                         .width(heroActionWidth)
@@ -827,6 +829,7 @@ internal fun DetailHeroSection(
                     text = "Cast, Director & Studios",
                     icon = Icons.Default.Groups,
                     buttonHeight = heroActionBtnHeight,
+                    accentColor = ambientGlowColor,
                     onClick = onCastCrewStudiosClick,
                     modifier = Modifier
                         .width(heroActionWidth)
@@ -845,6 +848,7 @@ internal fun DetailHeroSection(
                         text = if (isTV) "Episodes & More" else "Trailers & More",
                         icon = Icons.Default.VideoLibrary,
                         buttonHeight = heroActionBtnHeight,
+                        accentColor = ambientGlowColor,
                         onClick = onEpisodesOrTrailersClick,
                         modifier = Modifier
                             .width(heroActionWidth)
@@ -863,6 +867,7 @@ internal fun DetailHeroSection(
                     text = "More Like This",
                     icon = Icons.Default.GridView,
                     buttonHeight = heroActionBtnHeight,
+                    accentColor = ambientGlowColor,
                     onClick = onMoreLikeThisClick,
                     modifier = Modifier
                         .width(heroActionWidth)
@@ -880,6 +885,7 @@ internal fun DetailHeroSection(
                     text = "Reviews",
                     icon = Icons.Default.RateReview,
                     buttonHeight = heroActionBtnHeight,
+                    accentColor = ambientGlowColor,
                     onClick = onReviewsClick,
                     modifier = Modifier
                         .width(heroActionWidth)
@@ -898,6 +904,7 @@ internal fun DetailHeroSection(
                         text = "Retry Loading Details",
                         icon = Icons.Default.Refresh,
                         buttonHeight = heroActionBtnHeight,
+                        accentColor = ambientGlowColor,
                         onClick = onRetryLoad,
                         modifier = Modifier
                             .width(heroActionWidth)
