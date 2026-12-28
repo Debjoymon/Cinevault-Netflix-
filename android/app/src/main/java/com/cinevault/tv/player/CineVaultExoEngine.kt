@@ -508,16 +508,17 @@ class CineVaultExoEngine(
         val diskPreloadActive = !bypassStreamingCache &&
             rollingPreloadSession != null &&
             !rollingPreloadSession.isDisabled
-        // When Rolling Disk Preload holds 128 MB–2 GB safely on flash storage, keep ExoPlayer's
-        // in-RAM LoadControl buffer lean so instant 500 MB/s disk reads never spike heap into OOM.
+        // When Rolling Disk Preload holds 128 MB–2 GB safely on flash storage (including 12 MB
+        // behind-playhead rewind cushion), disable ExoPlayer's in-RAM backBuffer so 100 GB 4K
+        // remuxes (~15 MB/s) never let backBuffer eat the forward RAM allocator and freeze playback.
         val targetBufferBytes = if (diskPreloadActive) {
             if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
-                (maxHeapBytes * 18L / 100L)
-                    .coerceIn(24L * 1024L * 1024L, 40L * 1024L * 1024L)
+                (maxHeapBytes * 28L / 100L)
+                    .coerceIn(48L * 1024L * 1024L, 64L * 1024L * 1024L)
                     .toInt()
             } else {
-                (maxHeapBytes * 22L / 100L)
-                    .coerceIn(48L * 1024L * 1024L, 72L * 1024L * 1024L)
+                (maxHeapBytes * 30L / 100L)
+                    .coerceIn(96L * 1024L * 1024L, 128L * 1024L * 1024L)
                     .toInt()
             }
         } else if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
@@ -539,6 +540,7 @@ class CineVaultExoEngine(
         } else {
             bufferConfig.maxBufferMs
         }
+        val effectiveBackBufferMs = if (diskPreloadActive) 0 else bufferConfig.backBufferMs
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 effectiveMinBufferMs,
@@ -548,7 +550,7 @@ class CineVaultExoEngine(
             )
             .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(bufferConfig.prioritizeTimeOverSizeThresholds)
-            .setBackBuffer(bufferConfig.backBufferMs, true)
+            .setBackBuffer(effectiveBackBufferMs, !diskPreloadActive)
             .build()
 
         val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
@@ -1221,6 +1223,16 @@ class CineVaultExoEngine(
     fun diskPreloadAheadBytes(): Long {
         if (isReleased) return 0L
         return rollingPreloadSession?.aheadCachedBytes() ?: 0L
+    }
+
+    fun diskPreloadActiveConnections(): Int {
+        if (isReleased) return 0
+        return rollingPreloadSession?.activeConnectionsCount() ?: 0
+    }
+
+    fun isDiskPreloadActive(): Boolean {
+        if (isReleased) return false
+        return rollingPreloadSession?.isReady == true
     }
 
     fun shouldResumePlaying(): Boolean =

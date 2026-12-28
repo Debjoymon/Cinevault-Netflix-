@@ -27,6 +27,7 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -77,6 +78,9 @@ class RollingDiskPreloadSession(
     @Volatile
     private var cachedAheadBytesSnapshot: Long = 0L
 
+    private val activeWorkerCalls = AtomicInteger(0)
+    private val activeUpstreamReaders = AtomicInteger(0)
+
     // Cached outside lock to avoid blocking statvfs syscalls inside critical sections.
     @Volatile
     private var cachedUsableSpaceBytes: Long = -1L
@@ -101,8 +105,21 @@ class RollingDiskPreloadSession(
 
     fun cachedHeaders(): Map<String, List<String>> = cachedResponseHeaders
 
-    // Lock-free O(1) read safe for Main Thread HUD polling.
+    // Lock-free O(1) reads safe for Main Thread HUD polling.
     fun aheadCachedBytes(): Long = if (isReady) cachedAheadBytesSnapshot else 0L
+
+    fun activeConnectionsCount(): Int =
+        if (isReady) (activeWorkerCalls.get() + activeUpstreamReaders.get()).coerceAtLeast(0) else 0
+
+    internal fun onUpstreamReaderChanged(active: Boolean) {
+        if (active) {
+            activeUpstreamReaders.incrementAndGet()
+        } else {
+            activeUpstreamReaders.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+        }
+    }
+
+    fun hasCustomRequestHeaders(): Boolean = extraHeaders.isNotEmpty()
 
     fun matchesUrl(url: String): Boolean {
         if (url == originalStreamUrl || url == resolvedUrl) return true
@@ -168,6 +185,8 @@ class RollingDiskPreloadSession(
         val parsedTotal = parseContentRangeTotal(responseHeaders)
             ?: if (openedLength > 0L && dataSpec.length == C.LENGTH_UNSET.toLong()) {
                 dataSpec.position + openedLength
+            } else if (dataSpec.position == 0L) {
+                findHeaderValue(responseHeaders, "content-length")?.toLongOrNull() ?: 0L
             } else {
                 0L
             }
@@ -299,6 +318,25 @@ class RollingDiskPreloadSession(
     fun isChunkComplete(chunkIndex: Long): Boolean {
         if (!isReady) return false
         return lock.withLock { completeChunks.containsKey(chunkIndex) }
+    }
+
+    /**
+     * Requires at least [minConsecutive] completed chunks (or all remaining chunks to EOF)
+     * before switching a live upstream stream onto disk, preventing rapid disk↔network ping-pong.
+     */
+    fun hasConsecutiveCompleteChunks(startChunk: Long, minConsecutive: Int = 2): Boolean {
+        if (!isReady) return false
+        val total = totalLength
+        if (total <= 0L) return false
+        val totalChunks = (total + CHUNK_SIZE - 1L) / CHUNK_SIZE
+        val neededEnd = minOf(totalChunks - 1L, startChunk + minConsecutive.coerceAtLeast(1) - 1L)
+        if (startChunk > neededEnd) return false
+        return lock.withLock {
+            for (c in startChunk..neededEnd) {
+                if (!completeChunks.containsKey(c)) return@withLock false
+            }
+            true
+        }
     }
 
     fun onReaderOpened(readerId: Long, position: Long, usingDirectUpstream: Boolean) {
@@ -513,6 +551,7 @@ class RollingDiskPreloadSession(
             }
 
             try {
+                activeWorkerCalls.incrementAndGet()
                 var retryWithOriginalNow = false
                 call.execute().use { res ->
                     val code = res.code
@@ -628,6 +667,7 @@ class RollingDiskPreloadSession(
                 failEntry(entry, retryDelayMs = backoff)
                 return backoff
             } finally {
+                activeWorkerCalls.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
                 entry.call = null
             }
         }
@@ -921,6 +961,7 @@ class RollingDiskPreloadDataSource(
     private var lastHandoffCheckedChunk: Long = -1L
 
     private var upstreamDelegate: DataSource? = null
+    private var upstreamCounted: Boolean = false
     private var openChunkIndex: Long = -1L
     private var openChunkRaf: RandomAccessFile? = null
     private var openChunkLength: Long = 0L
@@ -954,7 +995,7 @@ class RollingDiskPreloadDataSource(
         if (!session.isReady) {
             val delegate = upstreamFactory.createDataSource()
             val len = delegate.open(dataSpec)
-            upstreamDelegate = delegate
+            attachUpstreamDelegate(delegate)
             val effectiveUri = delegate.uri ?: dataSpec.uri
             resolvedUri = effectiveUri
             lastResponseHeaders = delegate.responseHeaders
@@ -1021,7 +1062,7 @@ class RollingDiskPreloadDataSource(
             // Zero-latency seek: stream immediately from upstream while workers prefetch chunk+1..N.
             val delegate = upstreamFactory.createDataSource()
             val len = delegate.open(dataSpec)
-            upstreamDelegate = delegate
+            attachUpstreamDelegate(delegate)
             resolvedUri = delegate.uri ?: resolvedUri
             lastResponseHeaders = delegate.responseHeaders.ifEmpty { lastResponseHeaders }
             if (len != C.LENGTH_UNSET.toLong()) {
@@ -1054,13 +1095,13 @@ class RollingDiskPreloadDataSource(
         }
         if (toRead <= 0) return C.RESULT_END_OF_INPUT
 
-        // Seamless handoff from upstream to disk ONLY when crossing into a 100% COMPLETE
-        // `.bin` chunk on disk — checked once per chunk boundary (zero per-read lock traffic).
+        // Seamless handoff from upstream to disk ONLY when crossing into at least 2 consecutive
+        // 100% COMPLETE `.bin` chunks on disk (or remaining chunks to EOF) — eliminates ping-pong.
         if (upstreamDelegate != null && !isTailProbe && session.isReady) {
             val chunkIdx = currentPosition / RollingDiskPreloadSession.CHUNK_SIZE
             if (chunkIdx != lastHandoffCheckedChunk) {
                 lastHandoffCheckedChunk = chunkIdx
-                if (session.isChunkComplete(chunkIdx)) {
+                if (session.hasConsecutiveCompleteChunks(chunkIdx, minConsecutive = 2)) {
                     closeUpstreamDelegate()
                     if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
                         bytesRemaining = (session.totalLengthBytes() - currentPosition).coerceAtLeast(0L)
@@ -1162,22 +1203,43 @@ class RollingDiskPreloadDataSource(
 
         if (closed) return C.RESULT_END_OF_INPUT
 
-        // Next chunk isn't completed on disk yet: open standard upstream stream at exact
-        // currentPosition using the original URI & open-ended length so every server/CDN accepts it.
-        val fallbackUri = currentDataSpec?.uri ?: resolvedUri ?: return C.RESULT_END_OF_INPUT
+        // Next chunk isn't completed on disk yet: open upstream stream at exact currentPosition.
+        // Prefer the direct CDN resolvedUri when no custom proxy headers are needed (avoids extra
+        // StremThru/Torrentio redirect hops), falling back to original URI on error.
+        val preferredUri = if (!session.hasCustomRequestHeaders()) {
+            resolvedUri ?: currentDataSpec?.uri
+        } else {
+            currentDataSpec?.uri ?: resolvedUri
+        } ?: return C.RESULT_END_OF_INPUT
         val fallbackLength = if (originalSpecLength == C.LENGTH_UNSET.toLong()) {
             C.LENGTH_UNSET.toLong()
         } else {
             bytesRemaining
         }
-        val fallbackSpec = DataSpec.Builder()
-            .setUri(fallbackUri)
+        val delegate = upstreamFactory.createDataSource()
+        val primarySpec = DataSpec.Builder()
+            .setUri(preferredUri)
             .setPosition(currentPosition)
             .setLength(fallbackLength)
             .build()
-        val delegate = upstreamFactory.createDataSource()
-        delegate.open(fallbackSpec)
-        upstreamDelegate = delegate
+        try {
+            delegate.open(primarySpec)
+        } catch (primaryErr: IOException) {
+            val origUri = currentDataSpec?.uri
+            if (origUri != null && origUri != preferredUri) {
+                runCatching { delegate.close() }
+                val retrySpec = DataSpec.Builder()
+                    .setUri(origUri)
+                    .setPosition(currentPosition)
+                    .setLength(fallbackLength)
+                    .build()
+                delegate.open(retrySpec)
+            } else {
+                throw primaryErr
+            }
+        }
+        attachUpstreamDelegate(delegate)
+        lastHandoffCheckedChunk = chunkIdx
         lastReportedChunkIndex = chunkIdx
         session.onReaderChunkChanged(
             readerId = readerId,
@@ -1211,9 +1273,21 @@ class RollingDiskPreloadDataSource(
         openChunkLength = 0L
     }
 
+    private fun attachUpstreamDelegate(delegate: DataSource) {
+        upstreamDelegate = delegate
+        if (!upstreamCounted) {
+            upstreamCounted = true
+            session.onUpstreamReaderChanged(active = true)
+        }
+    }
+
     private fun closeUpstreamDelegate() {
         runCatching { upstreamDelegate?.close() }
         upstreamDelegate = null
+        if (upstreamCounted) {
+            upstreamCounted = false
+            session.onUpstreamReaderChanged(active = false)
+        }
     }
 
     private fun isEligibleMediaRequest(dataSpec: DataSpec): Boolean {

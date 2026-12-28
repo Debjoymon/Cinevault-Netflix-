@@ -740,8 +740,14 @@ fun ExoPlayerScreen(
             val bytesPerSec = (deltaBytes * 1_000L) / dtMs
             val speedPart = formatNetworkSpeed(bytesPerSec)
             val aheadBytes = engine.diskPreloadAheadBytes()
-            speedMeterText = if (aheadBytes >= 1024L * 1024L) {
-                "$speedPart · ${formatPreloadStorageBytes(aheadBytes)}"
+            val activeConns = engine.diskPreloadActiveConnections()
+            speedMeterText = if (engine.isDiskPreloadActive()) {
+                val bufPart = if (aheadBytes >= 1024L * 1024L) {
+                    formatPreloadStorageBytes(aheadBytes)
+                } else {
+                    "0 MB"
+                }
+                "$speedPart · ${activeConns}C · $bufPart"
             } else {
                 speedPart
             }
