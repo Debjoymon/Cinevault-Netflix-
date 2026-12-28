@@ -1912,13 +1912,8 @@ fun ExoPlayerScreen(
             }
         }
 
-        // Audio & Subtitles Bottom Overlay Panel
-        AnimatedVisibility(
-            visible = showTrackPicker,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(200)),
-            modifier = Modifier.fillMaxSize()
-        ) {
+        // Audio & Subtitles Translucent Glass Drawer
+        if (showTrackPicker) {
             AudioSubtitleSwitcherDialog(
                 engine = engine,
                 initialTab = trackPickerInitialTab,

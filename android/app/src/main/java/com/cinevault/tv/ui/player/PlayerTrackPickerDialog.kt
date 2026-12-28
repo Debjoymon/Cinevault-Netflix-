@@ -1,27 +1,22 @@
 package com.cinevault.tv.ui.player
 
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -56,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -66,8 +62,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -75,14 +69,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
@@ -173,7 +170,7 @@ internal fun AudioSubtitleSwitcherDialog(
     var showAllLanguagesOverride by remember { mutableStateOf(false) }
     var showSubtitleSettings by remember { mutableStateOf(false) }
     var shouldRestoreSettingsButtonFocus by remember { mutableStateOf(false) }
-    var hasAppliedInitialFocus by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val isPreferredFilterEnabled = onlyShowPreferredSubtitles && preferredSubLanguages.isNotEmpty()
     val applyPreferredFilter = isPreferredFilterEnabled && !showAllLanguagesOverride
@@ -222,12 +219,17 @@ internal fun AudioSubtitleSwitcherDialog(
 
     val audioListState = rememberLazyListState()
     val subtitleListState = rememberLazyListState()
+    val refreshFocus = remember { FocusRequester() }
     val doneFocus = remember { FocusRequester() }
     val subtitlesTabFocus = remember { FocusRequester() }
     val audioTabFocus = remember { FocusRequester() }
-    val selectedAudioFocus = remember { FocusRequester() }
-    val selectedSubtitleFocus = remember { FocusRequester() }
+    val preferredFilterFocus = remember { FocusRequester() }
+    val firstAudioFocus = remember { FocusRequester() }
+    val initialSelectedAudioFocus = remember { FocusRequester() }
+    val firstSubtitleFocus = remember { FocusRequester() }
+    val initialSelectedSubtitleFocus = remember { FocusRequester() }
     val subtitleSettingsButtonFocus = remember { FocusRequester() }
+    val firstDecoderFocus = remember { FocusRequester() }
 
     fun closeSubtitleSettings() {
         shouldRestoreSettingsButtonFocus = true
@@ -275,25 +277,73 @@ internal fun AudioSubtitleSwitcherDialog(
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (activeTab == 1) {
-            if (selectedAudioIdx >= 0) {
-                audioListState.scrollToItem(selectedAudioScrollIndex)
-                val focused = requestFocusWithRetry(focusRequester = selectedAudioFocus, maxAttempts = 8)
+    val initialAudioIdx = remember { selectedAudioIdx }
+    val initialEmbeddedSubId = remember { visibleEmbeddedSubtitles.getOrNull(selectedEmbeddedSubIdx)?.id }
+    val initialExternalSubId = remember { sortedExternalSubtitles.getOrNull(selectedExternalSubIdx)?.id }
+    val initialSubIsOff = initialEmbeddedSubId == null && initialExternalSubId == null
+    val showPreferredChip = isPreferredFilterEnabled && (totalHiddenCount > 0 || showAllLanguagesOverride)
+
+    fun focusSubtitlesList() {
+        scope.launch {
+            if (showPreferredChip) {
+                requestFocusWithRetry(focusRequester = preferredFilterFocus, maxAttempts = 4)
+            } else {
+                if (subtitleListState.firstVisibleItemIndex > 0) {
+                    subtitleListState.scrollToItem(0)
+                }
+                val focused = requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
                 if (!focused) {
-                    requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 6)
+                    requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 4)
+                }
+            }
+        }
+    }
+
+    fun focusAudioList() {
+        scope.launch {
+            if (audioTracks.isNotEmpty()) {
+                if (audioListState.firstVisibleItemIndex > 0) {
+                    audioListState.scrollToItem(0)
+                }
+                val focused = requestFocusWithRetry(focusRequester = firstAudioFocus, maxAttempts = 6)
+                if (!focused) {
+                    requestFocusWithRetry(focusRequester = firstDecoderFocus, maxAttempts = 4)
                 }
             } else {
-                requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 6)
+                requestFocusWithRetry(focusRequester = firstDecoderFocus, maxAttempts = 6)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (activeTab == 1) {
+            if (initialAudioIdx > 0) {
+                audioListState.scrollToItem(selectedAudioScrollIndex)
+                val focused = requestFocusWithRetry(focusRequester = initialSelectedAudioFocus, maxAttempts = 8)
+                if (!focused && !requestFocusWithRetry(focusRequester = firstAudioFocus, maxAttempts = 6)) {
+                    if (!requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 6)) {
+                        requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                    }
+                }
+            } else if (initialAudioIdx == 0) {
+                audioListState.scrollToItem(0)
+                val focused = requestFocusWithRetry(focusRequester = firstAudioFocus, maxAttempts = 8)
+                if (!focused && !requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 6)) {
+                    requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                }
+            } else if (!requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 6)) {
+                requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
             }
         } else {
             subtitleListState.scrollToItem(selectedSubtitleScrollIndex)
-            val focused = requestFocusWithRetry(focusRequester = selectedSubtitleFocus, maxAttempts = 8)
-            if (!focused) {
-                requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 6)
+            val target = if (initialSubIsOff) firstSubtitleFocus else initialSelectedSubtitleFocus
+            val focused = requestFocusWithRetry(focusRequester = target, maxAttempts = 8)
+            if (!focused && !requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)) {
+                if (!requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 6)) {
+                    requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                }
             }
         }
-        hasAppliedInitialFocus = true
     }
 
     LaunchedEffect(showSubtitleSettings) {
@@ -340,7 +390,6 @@ internal fun AudioSubtitleSwitcherDialog(
                 .padding(top = outerPad, bottom = outerPad, end = outerPad)
                 .width(drawerWidth)
                 .fillMaxHeight()
-                .focusGroup()
                 .clip(GlassDrawerShape)
                 .background(GlassDrawerBackground)
                 .border(1.dp, GlassDrawerBorderBrush, GlassDrawerShape)
@@ -400,14 +449,29 @@ internal fun AudioSubtitleSwitcherDialog(
                                 icon = Icons.Default.Refresh,
                                 contentDescription = "Refresh external subtitles",
                                 size = 34.dp,
-                                onClick = onRefreshExternalSubtitles
+                                onClick = onRefreshExternalSubtitles,
+                                modifier = Modifier
+                                    .focusRequester(refreshFocus)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        left = FocusRequester.Cancel
+                                        right = doneFocus
+                                        down = subtitlesTabFocus
+                                    }
                             )
                         }
                         CineTVButton(
                             text = "Done",
                             isPrimary = true,
                             onClick = onDismiss,
-                            modifier = Modifier.focusRequester(doneFocus)
+                            modifier = Modifier
+                                .focusRequester(doneFocus)
+                                .focusProperties {
+                                    up = FocusRequester.Cancel
+                                    left = if (activeTab == 0 && onRefreshExternalSubtitles != null) refreshFocus else FocusRequester.Cancel
+                                    right = FocusRequester.Cancel
+                                    down = if (activeTab == 1) audioTabFocus else subtitlesTabFocus
+                                }
                         )
                     }
                 }
@@ -424,22 +488,36 @@ internal fun AudioSubtitleSwitcherDialog(
                         .background(Color.White.copy(alpha = 0.06f))
                         .border(1.dp, Color.White.copy(alpha = 0.12f), GlassTabContainerShape)
                         .padding(4.dp)
-                        .focusGroup()
                 ) {
                     GlassTrackTabButton(
                         label = "Subtitles",
                         icon = Icons.Default.ClosedCaption,
                         countBadge = if (totalSubCount > 0) totalSubCount.toString() else null,
                         isSelected = activeTab == 0,
-                        allowFocusSelect = hasAppliedInitialFocus,
                         onSelect = { activeTab = 0 },
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(subtitlesTabFocus)
                             .focusProperties {
-                                up = doneFocus
+                                up = if (activeTab == 0 && onRefreshExternalSubtitles != null) refreshFocus else doneFocus
                                 left = FocusRequester.Cancel
                                 right = audioTabFocus
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.nativeKeyEvent.keyCode) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                        activeTab = 1
+                                        runCatching { audioTabFocus.requestFocus() }
+                                        true
+                                    }
+                                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                                        if (activeTab != 0) activeTab = 0
+                                        focusSubtitlesList()
+                                        true
+                                    }
+                                    else -> false
+                                }
                             }
                     )
                     GlassTrackTabButton(
@@ -447,7 +525,6 @@ internal fun AudioSubtitleSwitcherDialog(
                         icon = Icons.Default.Audiotrack,
                         countBadge = if (audioTracks.size > 1) audioTracks.size.toString() else null,
                         isSelected = activeTab == 1,
-                        allowFocusSelect = hasAppliedInitialFocus,
                         onSelect = { activeTab = 1 },
                         modifier = Modifier
                             .weight(1f)
@@ -457,33 +534,43 @@ internal fun AudioSubtitleSwitcherDialog(
                                 left = subtitlesTabFocus
                                 right = FocusRequester.Cancel
                             }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.nativeKeyEvent.keyCode) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                        activeTab = 0
+                                        runCatching { subtitlesTabFocus.requestFocus() }
+                                        true
+                                    }
+                                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                                        if (activeTab != 1) activeTab = 1
+                                        focusAudioList()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
                     )
                 }
 
                 Spacer(modifier = Modifier.height(if (isCompact) 10.dp else 12.dp))
 
-                // Active tab content (separate view per tab so the video stays visible)
-                AnimatedContent(
-                    targetState = activeTab,
-                    transitionSpec = {
-                        fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(durationMillis = 120, easing = FastOutSlowInEasing))
-                    },
-                    label = "trackPickerTabContent",
+                // Active tab content (separate view per tab; no AnimatedContent/focusRestorer so D-pad stays rock-solid)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                ) { tab ->
-                    if (tab == 1) {
+                ) {
+                    if (activeTab == 1) {
                         // AUDIO TAB
                         Column(modifier = Modifier.fillMaxSize()) {
                             LazyColumn(
                                 state = audioListState,
+                                contentPadding = PaddingValues(vertical = 2.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
-                                    .focusRestorer()
                             ) {
                                 if (isSoftwareAudioDecoder) {
                                     item(key = "sw_decoder_notice", contentType = "decoder_notice") {
@@ -551,6 +638,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                         key = { _, track -> track.id },
                                         contentType = { _, _ -> "audio_track" }
                                     ) { idx, track ->
+                                        val isLastAudioRow = idx == audioTracks.lastIndex
                                         TrackRowItem(
                                             title = track.displayName,
                                             subtitle = track.detailBadge,
@@ -562,11 +650,15 @@ internal fun AudioSubtitleSwitcherDialog(
                                                     onDismiss()
                                                 }
                                             },
-                                            modifier = if (idx == selectedAudioIdx) {
-                                                Modifier.focusRequester(selectedAudioFocus)
-                                            } else {
-                                                Modifier
-                                            }
+                                            modifier = Modifier
+                                                .then(if (idx == 0) Modifier.focusRequester(firstAudioFocus) else Modifier)
+                                                .then(if (idx == initialAudioIdx && initialAudioIdx > 0) Modifier.focusRequester(initialSelectedAudioFocus) else Modifier)
+                                                .focusProperties {
+                                                    if (idx == 0) up = audioTabFocus
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (isLastAudioRow) down = firstDecoderFocus
+                                                }
                                         )
                                     }
                                 }
@@ -598,11 +690,19 @@ internal fun AudioSubtitleSwitcherDialog(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    AudioDecoderMode.entries.forEach { mode ->
+                                    val decoderModes = AudioDecoderMode.entries
+                                    decoderModes.forEachIndexed { idx, mode ->
                                         CineChip(
                                             text = mode.shortLabel,
                                             isSelected = currentDecoderMode == mode,
-                                            onClick = { onSelectDecoderMode(mode) }
+                                            onClick = { onSelectDecoderMode(mode) },
+                                            modifier = Modifier
+                                                .then(if (idx == 0) Modifier.focusRequester(firstDecoderFocus) else Modifier)
+                                                .focusProperties {
+                                                    if (idx == 0) left = FocusRequester.Cancel
+                                                    if (idx == decoderModes.lastIndex) right = FocusRequester.Cancel
+                                                    down = FocusRequester.Cancel
+                                                }
                                         )
                                     }
                                 }
@@ -611,7 +711,7 @@ internal fun AudioSubtitleSwitcherDialog(
                     } else {
                         // SUBTITLES TAB
                         Column(modifier = Modifier.fillMaxSize()) {
-                            if (isPreferredFilterEnabled && (totalHiddenCount > 0 || showAllLanguagesOverride)) {
+                            if (showPreferredChip) {
                                 Row(
                                     horizontalArrangement = Arrangement.End,
                                     modifier = Modifier
@@ -621,18 +721,41 @@ internal fun AudioSubtitleSwitcherDialog(
                                     CineChip(
                                         text = if (showAllLanguagesOverride) "Preferred Only" else "Show All ($totalHiddenCount)",
                                         isSelected = showAllLanguagesOverride,
-                                        onClick = { showAllLanguagesOverride = !showAllLanguagesOverride }
+                                        onClick = { showAllLanguagesOverride = !showAllLanguagesOverride },
+                                        modifier = Modifier
+                                            .focusRequester(preferredFilterFocus)
+                                            .focusProperties {
+                                                up = subtitlesTabFocus
+                                                left = FocusRequester.Cancel
+                                                right = FocusRequester.Cancel
+                                            }
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.type == KeyEventType.KeyDown &&
+                                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                                ) {
+                                                    scope.launch {
+                                                        if (subtitleListState.firstVisibleItemIndex > 0) {
+                                                            subtitleListState.scrollToItem(0)
+                                                        }
+                                                        requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
+                                                    }
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
                                     )
                                 }
                             }
 
+                            val hasAnySubtitleRows = visibleEmbeddedSubtitles.isNotEmpty() || sortedExternalSubtitles.isNotEmpty()
                             LazyColumn(
                                 state = subtitleListState,
+                                contentPadding = PaddingValues(vertical = 2.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
-                                    .focusRestorer()
                             ) {
                                 item(key = "sub_off", contentType = "subtitle_track") {
                                     TrackRowItem(
@@ -640,11 +763,14 @@ internal fun AudioSubtitleSwitcherDialog(
                                         subtitle = "Disable subtitles",
                                         isSelected = !hasSelectedSubtitle,
                                         onClick = { engine.selectSubtitleTrack(null) },
-                                        modifier = if (targetSubIsOff) {
-                                            Modifier.focusRequester(selectedSubtitleFocus)
-                                        } else {
-                                            Modifier
-                                        }
+                                        modifier = Modifier
+                                            .focusRequester(firstSubtitleFocus)
+                                            .focusProperties {
+                                                up = if (showPreferredChip) preferredFilterFocus else subtitlesTabFocus
+                                                left = FocusRequester.Cancel
+                                                right = FocusRequester.Cancel
+                                                if (!hasAnySubtitleRows) down = subtitleSettingsButtonFocus
+                                            }
                                     )
                                 }
 
@@ -664,16 +790,25 @@ internal fun AudioSubtitleSwitcherDialog(
                                         key = { _, track -> track.id },
                                         contentType = { _, _ -> "subtitle_track" }
                                     ) { idx, track ->
+                                        val isLastSubtitleRow = idx == visibleEmbeddedSubtitles.lastIndex && sortedExternalSubtitles.isEmpty()
                                         TrackRowItem(
                                             title = track.displayName,
                                             subtitle = track.detailBadge,
                                             isSelected = track.isSelected,
                                             onClick = { engine.selectSubtitleTrack(track) },
-                                            modifier = if (idx == selectedEmbeddedSubIdx) {
-                                                Modifier.focusRequester(selectedSubtitleFocus)
-                                            } else {
-                                                Modifier
-                                            }
+                                            modifier = Modifier
+                                                .then(
+                                                    if (!initialSubIsOff && track.id == initialEmbeddedSubId) {
+                                                        Modifier.focusRequester(initialSelectedSubtitleFocus)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (isLastSubtitleRow) down = subtitleSettingsButtonFocus
+                                                }
                                         )
                                     }
                                 }
@@ -741,6 +876,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                             sub.label?.takeIf { it.isNotBlank() }?.let { add(it) }
                                             add(sub.addonName)
                                         }
+                                        val isLastExternalRow = idx == sortedExternalSubtitles.lastIndex
                                         TrackRowItem(
                                             title = SubtitleLanguageHelper.displayName(sub.language),
                                             subtitle = detailParts.joinToString(" · "),
@@ -748,11 +884,19 @@ internal fun AudioSubtitleSwitcherDialog(
                                             isExternal = true,
                                             isLoading = isSelectedExt && isLoadingExternalSubtitle,
                                             onClick = { engine.loadExternalSubtitle(sub) },
-                                            modifier = if (idx == selectedExternalSubIdx) {
-                                                Modifier.focusRequester(selectedSubtitleFocus)
-                                            } else {
-                                                Modifier
-                                            }
+                                            modifier = Modifier
+                                                .then(
+                                                    if (!initialSubIsOff && sub.id == initialExternalSubId) {
+                                                        Modifier.focusRequester(initialSelectedSubtitleFocus)
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .focusProperties {
+                                                    left = FocusRequester.Cancel
+                                                    right = FocusRequester.Cancel
+                                                    if (isLastExternalRow) down = subtitleSettingsButtonFocus
+                                                }
                                         )
                                     }
                                 }
@@ -802,7 +946,13 @@ internal fun AudioSubtitleSwitcherDialog(
                                     text = "Subtitle Style",
                                     icon = Icons.Default.Tune,
                                     onClick = { showSubtitleSettings = true },
-                                    modifier = Modifier.focusRequester(subtitleSettingsButtonFocus)
+                                    modifier = Modifier
+                                        .focusRequester(subtitleSettingsButtonFocus)
+                                        .focusProperties {
+                                            left = FocusRequester.Cancel
+                                            right = FocusRequester.Cancel
+                                            down = FocusRequester.Cancel
+                                        }
                                 )
 
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -863,7 +1013,6 @@ private fun GlassTrackTabButton(
     icon: ImageVector,
     countBadge: String?,
     isSelected: Boolean,
-    allowFocusSelect: Boolean,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -890,72 +1039,70 @@ private fun GlassTrackTabButton(
     val borderWidth = if (isFocused) 1.5.dp else if (isSelected) 1.dp else 0.dp
     val contentColor = if (isSelected || isFocused) Color.White else Color.White.copy(alpha = 0.72f)
 
-    Box(
+    CineInteractiveSurface(
+        onClick = onSelect,
+        shape = GlassTabItemShape,
+        containerColor = bgColor,
+        focusedContainerColor = bgColor,
+        borderWidth = borderWidth,
+        borderColor = borderColor,
+        focusedBorderWidth = 1.5.dp,
+        focusedBorderColor = Color.White,
+        glowColor = Color.Transparent,
+        focusedScale = 1.0f,
+        focusedElevation = 0.dp,
+        restingElevation = 0.dp,
+        cornerRadius = 8.dp,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it },
         modifier = modifier
-            .clip(GlassTabItemShape)
-            .background(bgColor, GlassTabItemShape)
-            .then(
-                if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, GlassTabItemShape)
-                else Modifier
-            )
-            .onFocusChanged { state ->
-                val focused = state.isFocused || state.hasFocus
-                isFocused = focused
-                if (focused && !isSelected && allowFocusSelect) {
-                    onSelect()
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isSelected && !isFocused) CineAccentRed else contentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    color = contentColor,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (countBadge != null) {
+                    Text(
+                        text = countBadge,
+                        color = if (isSelected) Color.White else Color.White.copy(alpha = 0.70f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (isSelected) CineAccentRed.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
                 }
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Tab,
-                onClick = onSelect
-            )
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (isSelected && !isFocused) CineAccentRed else contentColor,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                color = contentColor,
-                fontSize = 13.5.sp,
-                fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (countBadge != null) {
-                Text(
-                    text = countBadge,
-                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.70f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+            if (isSelected) {
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (isSelected) CineAccentRed.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(0.45f)
+                        .height(2.dp)
+                        .clip(CircleShape)
+                        .background(CineAccentRed)
                 )
             }
-        }
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(0.45f)
-                    .height(2.dp)
-                    .clip(CircleShape)
-                    .background(CineAccentRed)
-            )
         }
     }
 }
@@ -1138,7 +1285,6 @@ private fun SubtitleSettingsPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .focusRestorer()
         ) {
             item(key = "presets") {
                 val activePresetId = SUBTITLE_STYLE_PRESETS.firstOrNull { it.config == subtitleStyleConfig }?.id
