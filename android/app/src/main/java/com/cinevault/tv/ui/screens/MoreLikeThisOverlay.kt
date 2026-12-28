@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -228,6 +229,10 @@ internal fun MoreLikeThisOverlay(
                 .fillMaxSize()
                 .background(MoreLikeTopBottomScrim)
         )
+        DetailOverlayAmbientGlow(
+            accent = accent,
+            modifier = Modifier.fillMaxSize()
+        )
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(paneGap),
@@ -355,6 +360,7 @@ internal fun MoreLikeThisOverlay(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(detailSelectedGlass(accent))
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                         .drawBehind {
                             drawRect(
                                 color = accent,

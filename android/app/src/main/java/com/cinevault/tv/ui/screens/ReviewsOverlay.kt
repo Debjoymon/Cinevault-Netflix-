@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -231,6 +232,10 @@ internal fun ReviewsOverlay(
                 .fillMaxSize()
                 .background(ReviewsTopBottomScrim)
         )
+        DetailOverlayAmbientGlow(
+            accent = accent,
+            modifier = Modifier.fillMaxSize()
+        )
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(paneGap),
@@ -378,10 +383,11 @@ internal fun ReviewsOverlay(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(detailSelectedGlass(accent))
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                         .drawBehind {
                             drawRect(
                                 color = accent,
-                                size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)
+                                size = Size(3.dp.toPx(), size.height)
                             )
                         }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
@@ -508,6 +514,11 @@ private fun OverlayReviewCard(
         modifier = modifier
             .clip(REVIEWS_CARD_SHAPE)
             .background(if (isFocused) accent.copy(alpha = 0.16f).compositeOver(CineSurfaceHover) else CineSurfaceSubtle)
+            .drawBehind {
+                if (isFocused) {
+                    drawRect(color = accent, size = Size(3.dp.toPx(), size.height))
+                }
+            }
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
                 color = if (isFocused) accent else Color.White.copy(alpha = 0.10f),

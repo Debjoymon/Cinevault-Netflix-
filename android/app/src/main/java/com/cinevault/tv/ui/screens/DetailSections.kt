@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.ui.components.CineTVButton
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -63,6 +64,8 @@ internal fun ReviewReaderDialog(
     val scrollState = rememberScrollState()
     val closeFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val detailAccent = LocalDetailAccent.current
+    val buttonAccent = detailAccent ?: CineAccentRed
     val formattedDate = remember(review.createdAt) { formatReviewDate(review.createdAt) }
     val metaParts = remember(formattedDate, review.source) {
         buildList {
@@ -85,8 +88,8 @@ internal fun ReviewReaderDialog(
                 .clip(RoundedCornerShape(12.dp))
                 .background(CineObsidian)
                 .border(
-                    1.dp,
-                    LocalDetailAccent.current?.copy(alpha = 0.55f) ?: Color.White.copy(alpha = 0.14f),
+                    1.5.dp,
+                    detailAccent?.copy(alpha = 0.65f) ?: Color.White.copy(alpha = 0.14f),
                     RoundedCornerShape(12.dp)
                 )
                 .onPreviewKeyEvent { event ->
@@ -152,7 +155,7 @@ internal fun ReviewReaderDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Color.White.copy(alpha = 0.10f))
+                    .background(detailAccent?.copy(alpha = 0.28f) ?: Color.White.copy(alpha = 0.10f))
             )
 
             Column(
@@ -183,6 +186,7 @@ internal fun ReviewReaderDialog(
                 CineTVButton(
                     text = "Close",
                     isPrimary = true,
+                    accentColor = buttonAccent,
                     onClick = onDismiss,
                     modifier = Modifier.focusRequester(closeFocusRequester)
                 )

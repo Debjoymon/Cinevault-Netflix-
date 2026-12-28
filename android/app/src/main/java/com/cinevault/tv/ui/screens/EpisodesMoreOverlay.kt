@@ -44,14 +44,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -310,6 +313,10 @@ internal fun EpisodesMoreOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .background(OverlayTopBottomScrim)
+        )
+        DetailOverlayAmbientGlow(
+            accent = detailFocusAccent(CineAccentRed),
+            modifier = Modifier.fillMaxSize()
         )
 
         Row(
@@ -768,9 +775,25 @@ private fun OverlayRailRow(
             .fillMaxWidth()
             .clip(shape)
             .background(bgColor)
+            .drawBehind {
+                if (isFocused || isSelected) {
+                    drawRect(
+                        color = if (isFocused) accent else accent.copy(alpha = 0.78f),
+                        size = Size(3.dp.toPx(), size.height)
+                    )
+                }
+            }
             .border(
-                width = if (isFocused) 1.5.dp else 0.dp,
-                color = if (isFocused) accent.copy(alpha = 0.90f) else Color.Transparent,
+                width = when {
+                    isFocused -> 1.5.dp
+                    isSelected -> 1.dp
+                    else -> 0.dp
+                },
+                color = when {
+                    isFocused -> accent.copy(alpha = 0.92f)
+                    isSelected -> accent.copy(alpha = 0.45f)
+                    else -> Color.Transparent
+                },
                 shape = shape
             )
             .onFocusChanged { isFocused = it.hasFocus }
@@ -901,13 +924,13 @@ private fun OverlayEpisodeRow(
                     .size(38.dp)
                     .graphicsLayer { alpha = playOverlayAlpha }
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.64f))
+                    .background(accent.copy(alpha = 0.90f))
                     .border(1.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = if (accent.luminance() > 0.30f) Color.Black else Color.White,
                     modifier = Modifier.size(21.dp)
                 )
             }

@@ -100,11 +100,49 @@ internal fun detailFocusedGlass(accent: Color): Color =
 internal fun detailSelectedGlass(accent: Color): Color =
     accent.copy(alpha = 0.18f).compositeOver(CineSurfaceControl.copy(alpha = 0.85f))
 
+/** Pure draw-phase ambient poster glow shared behind all Details overlays. */
+@Composable
+internal fun DetailOverlayAmbientGlow(
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.drawBehind {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to accent.copy(alpha = 0.18f),
+                        0.48f to accent.copy(alpha = 0.07f),
+                        1.0f to Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.14f, size.height * 0.72f),
+                    radius = size.maxDimension * 0.62f
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to accent.copy(alpha = 0.09f),
+                        1.0f to Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.86f, size.height * 0.16f),
+                    radius = size.maxDimension * 0.42f
+                )
+            )
+        }
+    )
+}
+
 internal fun resolveDetailActionAccent(accentColor: Color?): Color {
     if (accentColor == null) return CineAccentRed
     val chroma = maxOf(accentColor.red, accentColor.green, accentColor.blue) -
         minOf(accentColor.red, accentColor.green, accentColor.blue)
-    return if (chroma < 0.10f) CineAccentRed else accentColor
+    if (chroma < 0.10f) return CineAccentRed
+    return if (accentColor.luminance() < 0.16f) {
+        lightenToMinLuminance(accentColor, 0.16f)
+    } else {
+        accentColor
+    }
 }
 
 private fun resolvePrimaryPlayAccent(accentColor: Color?): Color {

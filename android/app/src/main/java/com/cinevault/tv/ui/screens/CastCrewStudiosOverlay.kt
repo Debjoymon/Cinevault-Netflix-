@@ -41,11 +41,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -68,6 +70,7 @@ import com.cinevault.tv.model.ProductionCompany
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineLogoPlate
@@ -350,6 +353,10 @@ internal fun CastCrewStudiosOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .background(CreditsTopBottomScrim)
+        )
+        DetailOverlayAmbientGlow(
+            accent = detailFocusAccent(CineAccentRed),
+            modifier = Modifier.fillMaxSize()
         )
 
         Row(
@@ -634,9 +641,25 @@ private fun CreditsRailTabItem(
             .fillMaxWidth()
             .clip(CREDITS_TAB_SHAPE)
             .background(bgColor, CREDITS_TAB_SHAPE)
+            .drawBehind {
+                if (isFocused || isSelected) {
+                    drawRect(
+                        color = if (isFocused) accent else accent.copy(alpha = 0.78f),
+                        size = Size(3.dp.toPx(), size.height)
+                    )
+                }
+            }
             .border(
-                width = if (isFocused) 1.5.dp else 0.dp,
-                color = if (isFocused) accent.copy(alpha = 0.90f) else Color.Transparent,
+                width = when {
+                    isFocused -> 1.5.dp
+                    isSelected -> 1.dp
+                    else -> 0.dp
+                },
+                color = when {
+                    isFocused -> accent.copy(alpha = 0.92f)
+                    isSelected -> accent.copy(alpha = 0.45f)
+                    else -> Color.Transparent
+                },
                 shape = CREDITS_TAB_SHAPE
             )
             .onFocusChanged { state ->
@@ -813,6 +836,21 @@ private fun CreditsPersonCard(
                 .fillMaxSize()
                 .background(CreditsPersonBottomScrim)
         )
+
+        if (isFocused) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.50f to Color.Transparent,
+                                1.0f to accent.copy(alpha = 0.26f)
+                            )
+                        )
+                    )
+            )
+        }
 
         Column(
             verticalArrangement = Arrangement.spacedBy(2.dp),

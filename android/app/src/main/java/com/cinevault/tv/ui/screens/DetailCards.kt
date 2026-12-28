@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -142,7 +143,17 @@ internal fun MoreLikeThisCardTV(
         }
     }
 
-    val cardSurfaceColor = CineSurfaceMuted
+    val accent = detailFocusAccent()
+    val ribbonAccent = detailFocusAccent(CineAccentRed)
+    val cardSurfaceColor: Color by animateColorAsState(
+        targetValue = if (isCardFocused || isAddFocused) {
+            accent.copy(alpha = 0.14f).compositeOver(CineSurfaceMuted)
+        } else {
+            CineSurfaceMuted
+        },
+        animationSpec = tween<Color>(durationMillis = 140),
+        label = "mltSurfaceColor"
+    )
     val matchGreen = CineSuccess
     val synopsisText = item.overview?.takeIf { it.isNotBlank() } ?: enrichment?.overview.orEmpty()
     val topRightText = enrichment?.runtimeOrSeasons ?: runtimeFallback ?: item.year.takeIf { it.isNotEmpty() }
@@ -150,7 +161,7 @@ internal fun MoreLikeThisCardTV(
     val certBadge = enrichment?.certification?.takeIf { it.isNotBlank() } ?: "HD"
 
     val borderColor: Color by animateColorAsState(
-        targetValue = if (isCardFocused || isAddFocused) detailFocusAccent() else Color.Transparent,
+        targetValue = if (isCardFocused || isAddFocused) accent else Color.Transparent,
         animationSpec = tween<Color>(durationMillis = 140),
         label = "mltBorderColor"
     )
@@ -176,7 +187,7 @@ internal fun MoreLikeThisCardTV(
             focusedContainerColor = CineCard,
             borderWidth = 0.dp,
             borderColor = Color.Transparent,
-            glowColor = Color.White,
+            glowColor = accent,
             focusedScale = 1.0f,
             focusedElevation = 0.dp,
             restingElevation = 0.dp,
@@ -235,7 +246,7 @@ internal fun MoreLikeThisCardTV(
                         .width(3.5.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(1.dp))
-                        .background(detailFocusAccent(CineAccentRed))
+                        .background(ribbonAccent)
                 )
 
                 if (topRightText != null) {
@@ -338,11 +349,11 @@ internal fun MoreLikeThisCardTV(
                 CineInteractiveSurface(
                     onClick = { store.toggleWatchlist(item) },
                     shape = CircleShape,
-                    containerColor = if (inWatchlist) Color.White.copy(alpha = 0.16f) else Color.Transparent,
-                    focusedContainerColor = Color.White.copy(alpha = 0.24f),
+                    containerColor = if (inWatchlist) accent.copy(alpha = 0.28f) else Color.Transparent,
+                    focusedContainerColor = accent.copy(alpha = 0.40f),
                     borderWidth = if (isAddFocused) 2.dp else 1.25.dp,
-                    borderColor = if (isAddFocused || inWatchlist) Color.White else Color.White.copy(alpha = 0.65f),
-                    glowColor = Color.White,
+                    borderColor = if (isAddFocused || inWatchlist) accent else Color.White.copy(alpha = 0.65f),
+                    glowColor = accent,
                     focusedScale = 1.08f,
                     focusedElevation = 0.dp,
                     restingElevation = 0.dp,
