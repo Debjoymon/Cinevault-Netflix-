@@ -678,9 +678,9 @@ data class PosterGradientPalette(
     val r2: Float,
     val g2: Float,
     val b2: Float,
-    val accentR: Float = 229f / 255f,
-    val accentG: Float = 9f / 255f,
-    val accentB: Float = 20f / 255f
+    val accentR: Float = 224f / 255f,
+    val accentG: Float = 62f / 255f,
+    val accentB: Float = 82f / 255f
 ) {
     val primaryColor: Color get() = Color(r1, g1, b1)
     val secondaryColor: Color get() = Color(r2, g2, b2)

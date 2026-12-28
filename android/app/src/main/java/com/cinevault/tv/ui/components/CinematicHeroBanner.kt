@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -92,6 +93,7 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import com.cinevault.tv.ui.theme.DisplayFontFamily
+import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -192,6 +194,32 @@ fun CinematicHeroBanner(
         delay(180L)
         activeCredits = trailerRepository.resolveHeroCredits(item)
     }
+
+    val ambientSourceUrl = item.posterURL ?: item.cardBackdropURL ?: item.backdropURL ?: activeMeta.backdropUrl
+    var activeAmbientColor by remember {
+        mutableStateOf(PosterColorExtractor.cachedPalette(activeItemKey)?.accentColor ?: CineAccentRed)
+    }
+    LaunchedEffect(activeItemKey, ambientSourceUrl) {
+        val cached = PosterColorExtractor.cachedPalette(activeItemKey)
+        if (cached != null) {
+            activeAmbientColor = cached.accentColor
+        } else if (!ambientSourceUrl.isNullOrBlank()) {
+            val extracted = PosterColorExtractor.extractPalette(
+                context = context,
+                imageLoader = context.imageLoader,
+                cacheKey = activeItemKey,
+                url = ambientSourceUrl
+            )
+            if (extracted != null) {
+                activeAmbientColor = extracted.accentColor
+            }
+        }
+    }
+    val animatedAmbientColor by animateColorAsState(
+        targetValue = activeAmbientColor,
+        animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+        label = "heroAmbientCinemaGlow"
+    )
 
     // Quietly preload both the next and previous full-HD hero backdrops for instant zero-blur transitions.
     LaunchedEffect(safeIndex, heroItems) {
@@ -336,6 +364,36 @@ fun CinematicHeroBanner(
         // Layer 2: Stationary edge scrims so dark vignette never flickers or double-darkens during transitions
         Box(modifier = Modifier.fillMaxSize().background(NetflixLeftScrim))
         Box(modifier = Modifier.fillMaxSize().background(NetflixVerticalScrim))
+
+        // Dynamic ambient cinema glow tinted from the active poster palette (pure draw phase)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val glow = animatedAmbientColor
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to glow.copy(alpha = 0.16f),
+                                0.48f to glow.copy(alpha = 0.07f),
+                                1.0f to Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.16f, size.height * 0.78f),
+                            radius = size.maxDimension * 0.65f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to glow.copy(alpha = 0.09f),
+                                1.0f to Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.86f, size.height * 0.16f),
+                            radius = size.maxDimension * 0.42f
+                        )
+                    )
+                }
+        )
 
         // Layer 3: Choreographed editorial title, logo & metadata with crisp upward glide-in
         val buttonRowReserve = if (hasResume) 80.dp else 62.dp

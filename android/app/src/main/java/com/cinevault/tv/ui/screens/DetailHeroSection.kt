@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -53,16 +54,19 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -205,8 +209,15 @@ internal fun DetailHeroSection(
     onMoreLikeThisClick: () -> Unit,
     onReviewsClick: () -> Unit,
     onRetryLoad: (() -> Unit)? = null,
+    ambientGlowColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
+    val animatedAmbientGlow by animateColorAsState(
+        targetValue = ambientGlowColor ?: Color.Transparent,
+        animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+        label = "detailAmbientCinemaGlow"
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -321,6 +332,38 @@ internal fun DetailHeroSection(
             modifier = Modifier
                 .matchParentSize()
                 .background(DetailHeroVerticalScrim)
+        )
+
+        // Dynamic ambient cinema glow tinted from the title's poster palette (pure draw phase)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .drawBehind {
+                    if (animatedAmbientGlow.alpha > 0.005f) {
+                        val videoDamp = (1f - 0.35f * videoAlphaProvider()).coerceIn(0.6f, 1f)
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to animatedAmbientGlow.copy(alpha = 0.16f * videoDamp),
+                                    0.48f to animatedAmbientGlow.copy(alpha = 0.07f * videoDamp),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.15f, size.height * 0.72f),
+                                radius = size.maxDimension * 0.62f
+                            )
+                        )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to animatedAmbientGlow.copy(alpha = 0.08f * videoDamp),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.85f, size.height * 0.18f),
+                                radius = size.maxDimension * 0.40f
+                            )
+                        )
+                    }
+                }
         )
 
         val isUltraCompactHero = heroHeight <= 500.dp

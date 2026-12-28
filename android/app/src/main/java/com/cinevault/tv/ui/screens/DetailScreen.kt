@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -66,6 +67,7 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.util.PerfLogger
+import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1236,8 +1238,27 @@ fun DetailScreen(
             }
         }
 
+        val ambientImageUrl = item.posterURL ?: item.cardBackdropURL ?: item.backdropURL
+        var detailAmbientColor by remember(uniqueMediaKey) {
+            mutableStateOf(PosterColorExtractor.cachedPalette(uniqueMediaKey)?.accentColor)
+        }
+        LaunchedEffect(uniqueMediaKey, ambientImageUrl) {
+            if (detailAmbientColor == null && !ambientImageUrl.isNullOrBlank()) {
+                val extracted = PosterColorExtractor.extractPalette(
+                    context = context,
+                    imageLoader = context.imageLoader,
+                    cacheKey = uniqueMediaKey,
+                    url = ambientImageUrl
+                )
+                if (extracted != null) {
+                    detailAmbientColor = extracted.accentColor
+                }
+            }
+        }
+
         DetailHeroSection(
             heroHeight = heroHeight,
+            ambientGlowColor = detailAmbientColor,
             heroActionWidth = heroActionWidth,
             hPad = hPad,
             vPad = vPad,
