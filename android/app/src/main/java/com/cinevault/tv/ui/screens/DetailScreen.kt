@@ -546,112 +546,140 @@ fun DetailScreen(
             return@LaunchedEffect
         }
         resolvedPrefetchImdbId = resolvedImdb
-        val fetched = runCatching {
-            AddonService.fetchStreamsCached(
-                mediaType = item.resolvedMediaType,
-                imdbId = resolvedImdb,
-                season = prefetchSeason,
-                episode = prefetchEpisode,
-                addons = addons,
-                mediaKey = uniqueMediaKey
-            )
-        }.getOrNull()
-        if (fetched == null) {
-            sourcePreviewState = SourcePreviewState.HIDDEN
-            sourcePreviewText = null
-            return@LaunchedEffect
-        }
-        val summary = withContext(Dispatchers.Default) {
-            val playable = fetched.streams.filter { it.isDirectInAppPlayable }
-            val filtered = SourceFilterEngine.filterAndSort(playable, sourceFilterConfig).matched
-            if (filtered.isEmpty()) {
-                PrefetchedSourceBadges(
-                    matchedCount = 0,
-                    playableCount = playable.size,
-                    qualityBadge = null,
-                    audioBadge = null,
-                    hasDV = false,
-                    hdrBadge = null,
-                    languages = emptyList()
-                )
-            } else {
-                var has4K = false
-                var has1080 = false
-                var has720 = false
-                var hasDV = false
-                var hasHdr10Plus = false
-                var hasHdr10 = false
-                var hasHdr = false
-                var bestAudio: String? = null
-                val detectedLangs = HashSet<String>(12)
+        // Start subtitles independently in the background so they never delay sources or playback
+        AddonService.prefetchSubtitles(
+            mediaType = item.resolvedMediaType,
+            imdbId = resolvedImdb,
+            season = prefetchSeason,
+            episode = prefetchEpisode,
+            addons = addons,
+            mediaKey = uniqueMediaKey
+        )
+        AddonService.observeStreams(
+            mediaType = item.resolvedMediaType,
+            imdbId = resolvedImdb,
+            season = prefetchSeason,
+            episode = prefetchEpisode,
+            addons = addons,
+            mediaKey = uniqueMediaKey
+        ).collect { state ->
+            val summary = withContext(Dispatchers.Default) {
+                val playable = state.streams.filter { it.isDirectInAppPlayable }
+                val filtered = SourceFilterEngine.filterAndSort(playable, sourceFilterConfig).matched
+                if (filtered.isEmpty()) {
+                    PrefetchedSourceBadges(
+                        matchedCount = 0,
+                        playableCount = playable.size,
+                        qualityBadge = null,
+                        audioBadge = null,
+                        hasDV = false,
+                        hdrBadge = null,
+                        languages = emptyList()
+                    )
+                } else {
+                    var has4K = false
+                    var has1080 = false
+                    var has720 = false
+                    var hasDV = false
+                    var hasHdr10Plus = false
+                    var hasHdr10 = false
+                    var hasHdr = false
+                    var bestAudio: String? = null
+                    val detectedLangs = HashSet<String>(12)
 
-                for (i in 0 until filtered.size) {
-                    val stream = filtered[i]
-                    when (stream.resolution) {
-                        "4K" -> has4K = true
-                        "1080p" -> has1080 = true
-                        "720p" -> has720 = true
-                    }
-                    val fmtTags = stream.videoFormatTags
-                    for (j in 0 until fmtTags.size) {
-                        when (fmtTags[j]) {
-                            "DV" -> hasDV = true
-                            "HDR10+" -> hasHdr10Plus = true
-                            "HDR10" -> hasHdr10 = true
-                            "HDR" -> hasHdr = true
+                    for (i in 0 until filtered.size) {
+                        val stream = filtered[i]
+                        when (stream.resolution) {
+                            "4K" -> has4K = true
+                            "1080p" -> has1080 = true
+                            "720p" -> has720 = true
+                        }
+                        val fmtTags = stream.videoFormatTags
+                        for (j in 0 until fmtTags.size) {
+                            when (fmtTags[j]) {
+                                "DV" -> hasDV = true
+                                "HDR10+" -> hasHdr10Plus = true
+                                "HDR10" -> hasHdr10 = true
+                                "HDR" -> hasHdr = true
+                            }
+                        }
+                        val aTags = stream.audioTags
+                        for (j in 0 until aTags.size) {
+                            detectedLangs.add(aTags[j])
+                        }
+                        if (bestAudio == null) {
+                            val meta = "${stream.title} ${stream.subtitle}".uppercase(Locale.US)
+                            bestAudio = detectAudioBadge(meta)
                         }
                     }
-                    val aTags = stream.audioTags
-                    for (j in 0 until aTags.size) {
-                        detectedLangs.add(aTags[j])
-                    }
-                    if (bestAudio == null) {
-                        val meta = "${stream.title} ${stream.subtitle}".uppercase(Locale.US)
-                        bestAudio = detectAudioBadge(meta)
-                    }
-                }
 
-                val bestRes = when {
-                    has4K -> "4K"
-                    has1080 -> "1080p"
-                    has720 -> "720p"
-                    else -> null
-                }
-                val prioritizedLangs = DETAIL_LANGUAGE_PRIORITY.filter { it in detectedLangs } +
-                    detectedLangs.filter { it !in DETAIL_LANGUAGE_PRIORITY_SET }.sorted()
-
-                PrefetchedSourceBadges(
-                    matchedCount = filtered.size,
-                    playableCount = playable.size,
-                    qualityBadge = if (bestRes == "4K") "4K" else null,
-                    audioBadge = bestAudio,
-                    hasDV = hasDV,
-                    hdrBadge = when {
-                        hasHdr10Plus -> "HDR10+"
-                        hasHdr10 -> "HDR10"
-                        hasHdr -> "HDR"
+                    val bestRes = when {
+                        has4K -> "4K"
+                        has1080 -> "1080p"
+                        has720 -> "720p"
                         else -> null
-                    },
-                    languages = prioritizedLangs
-                )
+                    }
+                    val prioritizedLangs = DETAIL_LANGUAGE_PRIORITY.filter { it in detectedLangs } +
+                        detectedLangs.filter { it !in DETAIL_LANGUAGE_PRIORITY_SET }.sorted()
+
+                    PrefetchedSourceBadges(
+                        matchedCount = filtered.size,
+                        playableCount = playable.size,
+                        qualityBadge = if (bestRes == "4K") "4K" else null,
+                        audioBadge = bestAudio,
+                        hasDV = hasDV,
+                        hdrBadge = when {
+                            hasHdr10Plus -> "HDR10+"
+                            hasHdr10 -> "HDR10"
+                            hasHdr -> "HDR"
+                            else -> null
+                        },
+                        languages = prioritizedLangs
+                    )
+                }
             }
-        }
-        if (summary.matchedCount == 0) {
-            sourcePreviewState = SourcePreviewState.NONE
-            sourcePreviewText = if (summary.playableCount > 0) "All sources excluded by filters" else "No sources found"
-            prefetchedQualityBadge = null
-            prefetchedAudioBadge = null
-            prefetchedHasDV = false
-            prefetchedHdrBadge = null
-            prefetchedLanguages = emptyList()
-        } else {
-            prefetchedQualityBadge = summary.qualityBadge
-            prefetchedAudioBadge = summary.audioBadge
-            prefetchedHasDV = summary.hasDV
-            prefetchedHdrBadge = summary.hdrBadge
-            prefetchedLanguages = summary.languages
-            sourcePreviewState = SourcePreviewState.READY
-            sourcePreviewText = "${summary.matchedCount} source${if (summary.matchedCount == 1) "" else "s"} ready"
+
+            if (summary.matchedCount > 0) {
+                prefetchedQualityBadge = summary.qualityBadge
+                prefetchedAudioBadge = summary.audioBadge
+                prefetchedHasDV = summary.hasDV
+                prefetchedHdrBadge = summary.hdrBadge
+                prefetchedLanguages = summary.languages
+            } else if (state.isComplete) {
+                prefetchedQualityBadge = null
+                prefetchedAudioBadge = null
+                prefetchedHasDV = false
+                prefetchedHdrBadge = null
+                prefetchedLanguages = emptyList()
+            }
+
+            val pending = state.pendingAddonCount
+            when {
+                !state.isComplete && summary.matchedCount > 0 -> {
+                    sourcePreviewState = SourcePreviewState.PARTIAL
+                    sourcePreviewText = "${summary.matchedCount} source${if (summary.matchedCount == 1) "" else "s"} · $pending add-on${if (pending == 1) "" else "s"} loading"
+                }
+                !state.isComplete -> {
+                    sourcePreviewState = SourcePreviewState.LOADING
+                    sourcePreviewText = if (pending > 0) {
+                        "Checking sources · $pending add-on${if (pending == 1) "" else "s"} loading"
+                    } else {
+                        "Checking sources…"
+                    }
+                }
+                summary.matchedCount > 0 -> {
+                    sourcePreviewState = SourcePreviewState.READY
+                    sourcePreviewText = "${summary.matchedCount} source${if (summary.matchedCount == 1) "" else "s"} ready"
+                }
+                else -> {
+                    sourcePreviewState = SourcePreviewState.NONE
+                    sourcePreviewText = if (summary.playableCount > 0) {
+                        "All ${summary.playableCount} source${if (summary.playableCount == 1) "" else "s"} hidden by filters"
+                    } else {
+                        "No sources found"
+                    }
+                }
+            }
         }
     }
 

@@ -107,6 +107,7 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.SubtitleTrackItem
+import com.cinevault.tv.network.FailedAddonInfo
 import com.cinevault.tv.player.AssMediaBridge
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.CineVaultExoEngine
@@ -148,6 +149,12 @@ fun ExoPlayerScreen(
     onSelectEpisode: ((EpisodeItem) -> Unit)? = null,
     availableSources: List<ParsedStream> = emptyList(),
     isLoadingSources: Boolean = false,
+    pendingAddonCount: Int = 0,
+    failedAddons: List<FailedAddonInfo> = emptyList(),
+    excludedBySettingsCount: Int = 0,
+    bypassSourceFilters: Boolean = false,
+    onShowAllSources: (() -> Unit)? = null,
+    onRetryFailedAddons: (() -> Unit)? = null,
     onSelectSource: ((ParsedStream, Double) -> Unit)? = null,
     nextEpisodeStillUrl: String? = null,
     nextEpisodeOverview: String? = null,
@@ -564,7 +571,8 @@ fun ExoPlayerScreen(
     var showEpisodePicker by remember { mutableStateOf(false) }
     var showSourcePicker by remember { mutableStateOf(false) }
     val canOpenEpisodePicker = isSeries && onSelectEpisode != null && (seasonNumbers.isNotEmpty() || drawerEpisodes.isNotEmpty())
-    val canOpenSourcePicker = onSelectSource != null && (availableSources.isNotEmpty() || isLoadingSources)
+    val canOpenSourcePicker = onSelectSource != null &&
+        (availableSources.isNotEmpty() || isLoadingSources || excludedBySettingsCount > 0 || failedAddons.isNotEmpty())
 
     fun reloadWithAudioSettings(newMode: AudioDecoderMode, newPassthrough: Boolean) {
         if (newMode == engine.audioDecoderMode && newPassthrough == engine.audioPassthroughEnabled) {
@@ -640,7 +648,7 @@ fun ExoPlayerScreen(
         }
     }
 
-    LaunchedEffect(externalSubtitles) {
+    LaunchedEffect(engine, externalSubtitles) {
         engine.updateExternalSubtitles(externalSubtitles)
     }
 
@@ -1807,6 +1815,12 @@ fun ExoPlayerScreen(
                 sources = availableSources,
                 activeSourceUrl = streamUrl,
                 isLoading = isLoadingSources,
+                pendingAddonCount = pendingAddonCount,
+                failedAddons = failedAddons,
+                excludedBySettingsCount = excludedBySettingsCount,
+                bypassSourceFilters = bypassSourceFilters,
+                onShowAllSources = onShowAllSources,
+                onRetryFailedAddons = onRetryFailedAddons,
                 onSelectSource = handleSelectDrawerSource,
                 onDismiss = handleDismissSourceDrawer
             )

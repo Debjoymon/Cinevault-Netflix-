@@ -103,6 +103,7 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.ProductionCompany
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
+import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineProfileAvatar
@@ -315,6 +316,21 @@ fun CineVaultTVRoot(
 
     val backStack = remember { mutableStateListOf<TVRoute>(TVRoute.Root) }
     val currentRoute = backStack.lastOrNull() ?: TVRoute.Root
+    val backStackSnapshot = backStack.toList()
+
+    // Cancel background preloads only when a title is no longer in the backStack (never on Detail -> Watch)
+    LaunchedEffect(backStackSnapshot) {
+        val activeTitleKeys = buildSet {
+            backStackSnapshot.forEach { route ->
+                when (route) {
+                    is TVRoute.Detail -> add("${route.item.resolvedMediaType.rawValue}:${route.item.id}")
+                    is TVRoute.Watch -> add("${route.target.mediaType.rawValue}:${route.target.tmdbId}")
+                    else -> Unit
+                }
+            }
+        }
+        AddonService.retainOnlyTitles(activeTitleKeys)
+    }
 
     LaunchedEffect(Unit) {
         val activity = context as? Activity ?: return@LaunchedEffect

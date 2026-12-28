@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +68,7 @@ import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ParsedStream
+import com.cinevault.tv.network.FailedAddonInfo
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.ui.components.CineFilterDropdown
 import com.cinevault.tv.ui.components.CineInteractiveSurface
@@ -75,14 +78,21 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineErrorBorder
+import com.cinevault.tv.ui.theme.CineErrorContainer
+import com.cinevault.tv.ui.theme.CineErrorSoft
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineInfo
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineOverlayScrim
+import com.cinevault.tv.ui.theme.CineSuccess
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.CineWarningBorder
+import com.cinevault.tv.ui.theme.CineWarningContainer
+import com.cinevault.tv.ui.theme.CineWarningSoft
 
 @kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -465,6 +475,12 @@ internal fun SourcesDrawerDialog(
     sources: List<ParsedStream>,
     activeSourceUrl: String,
     isLoading: Boolean,
+    pendingAddonCount: Int = 0,
+    failedAddons: List<FailedAddonInfo> = emptyList(),
+    excludedBySettingsCount: Int = 0,
+    bypassSourceFilters: Boolean = false,
+    onShowAllSources: (() -> Unit)? = null,
+    onRetryFailedAddons: (() -> Unit)? = null,
     onSelectSource: (ParsedStream) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -472,6 +488,7 @@ internal fun SourcesDrawerDialog(
     val doneFocus = remember { FocusRequester() }
     val activeFocus = remember { FocusRequester() }
     var hasAppliedInitialFocus by remember { mutableStateOf(false) }
+    val pinnedOrderIds = remember { mutableStateListOf<String>() }
 
     var selectedRes by remember { mutableStateOf("All") }
     var selectedAudio by remember { mutableStateOf("All") }
@@ -602,18 +619,60 @@ internal fun SourcesDrawerDialog(
         }
     }
 
-    val activeIndex = remember(filteredSources, activeSourceUrl) {
-        filteredSources.indexOfFirst { it.url == activeSourceUrl }
+    // Reset pinned display order whenever the user explicitly changes a filter or sort
+    LaunchedEffect(selectedRes, selectedAudio, selectedSource, selectedSort, bypassSourceFilters) {
+        pinnedOrderIds.clear()
+        if (hasAppliedInitialFocus && filteredSources.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
     }
-    val initialSourceIndex = if (activeIndex >= 0) activeIndex else if (filteredSources.isNotEmpty()) 0 else -1
+
+    // Keep newly arrived streams appended at the bottom so D-pad focus never jumps
+    val displayedSources = remember(filteredSources, pinnedOrderIds.size) {
+        if (pinnedOrderIds.isEmpty()) {
+            filteredSources
+        } else {
+            val byId = HashMap<String, ParsedStream>(filteredSources.size * 2)
+            filteredSources.forEach { byId[it.id] = it }
+            val result = ArrayList<ParsedStream>(filteredSources.size)
+            val added = HashSet<String>(filteredSources.size * 2)
+            pinnedOrderIds.forEach { id ->
+                byId[id]?.let {
+                    if (added.add(id)) result.add(it)
+                }
+            }
+            filteredSources.forEach { stream ->
+                if (added.add(stream.id)) result.add(stream)
+            }
+            result
+        }
+    }
+
+    LaunchedEffect(filteredSources) {
+        if (pinnedOrderIds.isEmpty()) {
+            pinnedOrderIds.addAll(filteredSources.map { it.id })
+        } else {
+            val existing = pinnedOrderIds.toHashSet()
+            filteredSources.forEach { stream ->
+                if (existing.add(stream.id)) {
+                    pinnedOrderIds.add(stream.id)
+                }
+            }
+        }
+    }
+
+    val activeIndex = remember(displayedSources, activeSourceUrl) {
+        displayedSources.indexOfFirst { it.url == activeSourceUrl }
+    }
+    val initialSourceIndex = if (activeIndex >= 0) activeIndex else if (displayedSources.isNotEmpty()) 0 else -1
     val hasActiveFilter = selectedRes != "All" ||
         selectedAudio != "All" ||
         selectedSource != "All" ||
         selectedSort != SourceDrawerSort.DEFAULT
 
-    LaunchedEffect(isLoading, sources.size) {
-        if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
-        if (initialSourceIndex >= 0) {
+    LaunchedEffect(isLoading, displayedSources.size) {
+        if (hasAppliedInitialFocus) return@LaunchedEffect
+        if (displayedSources.isNotEmpty() && initialSourceIndex >= 0) {
             listState.scrollToItem(initialSourceIndex)
             val focused = requestFocusWithRetry(focusRequester = activeFocus, maxAttempts = 10)
             if (focused) {
@@ -621,15 +680,10 @@ internal fun SourcesDrawerDialog(
             } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
                 hasAppliedInitialFocus = true
             }
-        } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
-            hasAppliedInitialFocus = true
-        }
-    }
-
-    LaunchedEffect(selectedRes, selectedAudio, selectedSource, selectedSort) {
-        if (!hasAppliedInitialFocus) return@LaunchedEffect
-        if (filteredSources.isNotEmpty()) {
-            listState.scrollToItem(0)
+        } else if (!isLoading) {
+            if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
+                hasAppliedInitialFocus = true
+            }
         }
     }
 
@@ -683,19 +737,42 @@ internal fun SourcesDrawerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         val countSummary = when {
+                            isLoading && sources.isEmpty() && pendingAddonCount > 0 ->
+                                "Finding streams · $pendingAddonCount add-on${if (pendingAddonCount == 1) "" else "s"} loading"
                             isLoading && sources.isEmpty() -> "Finding streams…"
+                            isLoading && pendingAddonCount > 0 ->
+                                "$title · ${sources.size} stream${if (sources.size == 1) "" else "s"} · $pendingAddonCount add-on${if (pendingAddonCount == 1) "" else "s"} loading"
                             selectedRes != "All" || selectedAudio != "All" || selectedSource != "All" ->
-                                "$title · ${filteredSources.size} of ${sources.size} stream${if (sources.size == 1) "" else "s"}"
+                                "$title · ${displayedSources.size} of ${sources.size} stream${if (sources.size == 1) "" else "s"}"
                             else ->
                                 "$title · ${sources.size} stream${if (sources.size == 1) "" else "s"}"
                         }
-                        Text(
-                            text = countSummary,
-                            color = CineTextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = CineSuccess,
+                                    strokeWidth = 1.5.dp,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            } else if (sources.isNotEmpty()) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = CineSuccess,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Text(
+                                text = countSummary,
+                                color = CineTextSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -751,12 +828,71 @@ internal fun SourcesDrawerDialog(
                 }
             }
 
+            if (excludedBySettingsCount > 0 && !bypassSourceFilters && onShowAllSources != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CineWarningContainer)
+                        .border(1.dp, CineWarningBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "$excludedBySettingsCount source${if (excludedBySettingsCount == 1) "" else "s"} hidden by filters",
+                        color = CineWarningSoft,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    CineTVButton(
+                        text = "Show all",
+                        isPrimary = false,
+                        onClick = onShowAllSources
+                    )
+                }
+            }
+
+            if (failedAddons.isNotEmpty() && onRetryFailedAddons != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CineErrorContainer)
+                        .border(1.dp, CineErrorBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "${failedAddons.size} add-on${if (failedAddons.size == 1) "" else "s"} failed: ${failedAddons.joinToString(", ") { it.addonName }}",
+                        color = CineErrorSoft,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    CineTVButton(
+                        text = "Retry",
+                        isPrimary = false,
+                        onClick = onRetryFailedAddons
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(14.dp))
 
             when {
                 isLoading && sources.isEmpty() -> {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -766,9 +902,40 @@ internal fun SourcesDrawerDialog(
                             strokeWidth = 3.dp,
                             modifier = Modifier.size(32.dp)
                         )
+                        if (pendingAddonCount > 0) {
+                            Text(
+                                text = "$pendingAddonCount add-on${if (pendingAddonCount == 1) "" else "s"} loading…",
+                                color = CineTextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
-                filteredSources.isEmpty() -> {
+                displayedSources.isEmpty() && isLoading -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Text(
+                            text = if (pendingAddonCount > 0) {
+                                "Waiting for $pendingAddonCount more add-on${if (pendingAddonCount == 1) "" else "s"}…"
+                            } else {
+                                "Finding matching streams…"
+                            },
+                            color = CineTextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+                displayedSources.isEmpty() -> {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
@@ -808,7 +975,7 @@ internal fun SourcesDrawerDialog(
                             .weight(1f)
                     ) {
                         itemsIndexed(
-                            items = filteredSources,
+                            items = displayedSources,
                             key = { _, stream -> stream.id },
                             contentType = { _, _ -> "drawer_source" }
                         ) { idx, stream ->

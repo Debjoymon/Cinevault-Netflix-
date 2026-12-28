@@ -10,14 +10,16 @@ import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.player.SourceFilterEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
@@ -45,6 +47,36 @@ data class FetchStreamsResult(
 )
 
 @Immutable
+data class FailedAddonInfo(
+    val installKey: String,
+    val addonName: String,
+    val reason: String
+)
+
+@Immutable
+data class ProgressiveStreamsState(
+    val streams: List<ParsedStream> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val failedAddons: List<FailedAddonInfo> = emptyList(),
+    val totalStreamAddons: Int = 0,
+    val completedStreamAddons: Int = 0,
+    val isComplete: Boolean = false,
+    val fromCache: Boolean = false
+) {
+    val pendingAddonCount: Int
+        get() = (totalStreamAddons - completedStreamAddons).coerceAtLeast(0)
+    val isLoading: Boolean
+        get() = !isComplete && totalStreamAddons > 0
+}
+
+@Immutable
+data class SubtitlesLoadState(
+    val subtitles: List<SubtitleTrackItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val isComplete: Boolean = false
+)
+
+@Immutable
 data class FetchedManifest(
     val manifestUrl: String,
     val baseUrl: String,
@@ -52,7 +84,9 @@ data class FetchedManifest(
 )
 
 object AddonService {
-    private const val ADDON_STREAM_TIMEOUT_MS = 30_000L
+    private const val ADDON_STREAM_TIMEOUT_MS = 60_000L
+    private const val ADDON_FAST_TIMEOUT_RETRY_THRESHOLD_MS = 30_000L
+    private const val ADDON_RETRY_DELAY_MS = 400L
     private const val ADDON_SUBTITLE_TIMEOUT_MS = 12_000L
     private const val PREFETCH_CACHE_TTL_MS = 10L * 60L * 1000L
     private const val PREFETCH_CACHE_MAX_ENTRIES = 4
@@ -60,25 +94,63 @@ object AddonService {
 
     private data class CachedStreamsEntry(
         val mediaKey: String?,
-        val result: FetchStreamsResult,
+        val state: ProgressiveStreamsState,
         val cachedAtMs: Long
     )
 
-    private data class InFlightStreamsEntry(
+    private data class CachedSubtitlesEntry(
         val mediaKey: String?,
-        val deferred: Deferred<FetchStreamsResult>
+        val state: SubtitlesLoadState,
+        val cachedAtMs: Long
+    )
+
+    private class InFlightStreamsEntry(
+        val mediaKey: String?,
+        val stateFlow: MutableStateFlow<ProgressiveStreamsState>,
+        val jobs: MutableList<Job> = ArrayList(),
+        val sessionLock: Any = Any(),
+        val seenKeys: HashSet<String> = HashSet(),
+        val collectedStreams: MutableList<ParsedStream> = ArrayList(),
+        val errorMap: LinkedHashMap<String, FailedAddonInfo> = LinkedHashMap(),
+        var totalAddons: Int = 0,
+        var completedAddons: Int = 0
+    )
+
+    private class InFlightSubtitlesEntry(
+        val mediaKey: String?,
+        val stateFlow: MutableStateFlow<SubtitlesLoadState>,
+        @Volatile var job: Job? = null,
+        val sessionLock: Any = Any(),
+        val seenUrls: HashSet<String> = HashSet(),
+        val collectedSubtitles: MutableList<SubtitleTrackItem> = ArrayList(),
+        var totalAddons: Int = 0,
+        var completedAddons: Int = 0
+    )
+
+    private data class StreamAddonAttempt(
+        val streams: List<ParsedStream>,
+        val error: String?,
+        val retryable: Boolean,
+        val elapsedMs: Long
     )
 
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cacheLock = Any()
-    private var activeMediaKey: String? = null
+    private var activeMediaKeys: Set<String> = emptySet()
+
     private val streamsCache = object : LinkedHashMap<String, CachedStreamsEntry>(PREFETCH_CACHE_MAX_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStreamsEntry>?): Boolean =
             size > PREFETCH_CACHE_MAX_ENTRIES
     }
     private val inFlightFetches = HashMap<String, InFlightStreamsEntry>()
 
-    private fun buildCacheKey(
+    private val subtitleCache = object : LinkedHashMap<String, CachedSubtitlesEntry>(PREFETCH_CACHE_MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSubtitlesEntry>?): Boolean =
+            size > PREFETCH_CACHE_MAX_ENTRIES
+    }
+    private val inFlightSubtitles = HashMap<String, InFlightSubtitlesEntry>()
+
+    private fun buildStreamCacheKey(
         mediaType: MediaType,
         imdbId: String,
         season: Int?,
@@ -87,51 +159,99 @@ object AddonService {
     ): String {
         val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
         val addonSig = addons
-            .filter { it.enabled && (it.supportsStreams || it.supportsSubtitles) }
-            .map {
-                val flags = (if (it.supportsStreams) "s" else "") + (if (it.supportsSubtitles) "c" else "")
-                "${it.installKey}|${it.baseUrl}|$flags"
-            }
+            .filter { it.enabled && it.supportsStreams }
+            .map { "${it.installKey}|${it.baseUrl}" }
             .sorted()
             .joinToString(";")
         val epKey = if (mediaType == MediaType.TV) "${season ?: 0}:${episode ?: 0}" else "0:0"
-        return "$stremioType:$imdbId:$epKey#$addonSig"
+        return "stream:$stremioType:$imdbId:$epKey#$addonSig"
     }
 
-    private fun getFreshCachedLocked(key: String, nowMs: Long): FetchStreamsResult? {
+    private fun buildSubtitleCacheKey(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>
+    ): String {
+        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
+        val addonSig = addons
+            .filter { it.enabled && it.supportsSubtitles }
+            .map { "${it.installKey}|${it.baseUrl}" }
+            .sorted()
+            .joinToString(";")
+        val epKey = if (mediaType == MediaType.TV) "${season ?: 0}:${episode ?: 0}" else "0:0"
+        return "sub:$stremioType:$imdbId:$epKey#$addonSig"
+    }
+
+    private fun getFreshStreamCachedLocked(key: String, nowMs: Long): ProgressiveStreamsState? {
         val entry = streamsCache[key] ?: return null
         return if (nowMs - entry.cachedAtMs <= PREFETCH_CACHE_TTL_MS) {
-            entry.result
+            entry.state.copy(fromCache = true)
         } else {
             streamsCache.remove(key)
             null
         }
     }
 
-    /**
-     * Retains cached/in-flight sources only for [mediaKey], immediately clearing previous titles'
-     * cached lists and cancelling their pending addon network requests to keep navigation fast.
-     */
-    fun focusTitle(mediaKey: String) {
-        val toCancel = synchronized(cacheLock) {
-            if (activeMediaKey == mediaKey) return
-            activeMediaKey = mediaKey
+    private fun getFreshSubtitleCachedLocked(key: String, nowMs: Long): SubtitlesLoadState? {
+        val entry = subtitleCache[key] ?: return null
+        return if (nowMs - entry.cachedAtMs <= PREFETCH_CACHE_TTL_MS) {
+            entry.state
+        } else {
+            subtitleCache.remove(key)
+            null
+        }
+    }
 
-            val cacheIter = streamsCache.entries.iterator()
-            while (cacheIter.hasNext()) {
-                val entry = cacheIter.next()
-                if (entry.value.mediaKey != mediaKey) {
-                    cacheIter.remove()
+    /**
+     * Retains cached/in-flight sources and subtitles only for [keepMediaKeys], cancelling pending
+     * addon network requests for titles that are no longer on the navigation backStack.
+     */
+    fun retainOnlyTitles(keepMediaKeys: Set<String>) {
+        val toCancel = synchronized(cacheLock) {
+            if (activeMediaKeys == keepMediaKeys) return
+            activeMediaKeys = keepMediaKeys
+
+            val sCacheIter = streamsCache.entries.iterator()
+            while (sCacheIter.hasNext()) {
+                val entry = sCacheIter.next()
+                val key = entry.value.mediaKey
+                if (key != null && key !in keepMediaKeys) {
+                    sCacheIter.remove()
                 }
             }
 
-            val cancelled = mutableListOf<Deferred<FetchStreamsResult>>()
-            val flightIter = inFlightFetches.entries.iterator()
-            while (flightIter.hasNext()) {
-                val entry = flightIter.next()
-                if (entry.value.mediaKey != mediaKey) {
-                    cancelled.add(entry.value.deferred)
-                    flightIter.remove()
+            val subCacheIter = subtitleCache.entries.iterator()
+            while (subCacheIter.hasNext()) {
+                val entry = subCacheIter.next()
+                val key = entry.value.mediaKey
+                if (key != null && key !in keepMediaKeys) {
+                    subCacheIter.remove()
+                }
+            }
+
+            val cancelled = mutableListOf<Job>()
+            val sFlightIter = inFlightFetches.entries.iterator()
+            while (sFlightIter.hasNext()) {
+                val entry = sFlightIter.next()
+                val key = entry.value.mediaKey
+                if (key != null && key !in keepMediaKeys) {
+                    synchronized(entry.value.sessionLock) {
+                        cancelled.addAll(entry.value.jobs)
+                        entry.value.jobs.clear()
+                    }
+                    sFlightIter.remove()
+                }
+            }
+
+            val subFlightIter = inFlightSubtitles.entries.iterator()
+            while (subFlightIter.hasNext()) {
+                val entry = subFlightIter.next()
+                val key = entry.value.mediaKey
+                if (key != null && key !in keepMediaKeys) {
+                    entry.value.job?.let { cancelled.add(it) }
+                    subFlightIter.remove()
                 }
             }
             cancelled
@@ -139,7 +259,33 @@ object AddonService {
         toCancel.forEach { it.cancel() }
     }
 
-    private fun startSharedFetchLocked(
+    /**
+     * Convenience wrapper retaining cached/in-flight sources only for [mediaKey].
+     */
+    fun focusTitle(mediaKey: String) {
+        retainOnlyTitles(setOf(mediaKey))
+    }
+
+    private fun buildProgressiveSnapshotLocked(session: InFlightStreamsEntry): ProgressiveStreamsState {
+        val sorted = session.collectedStreams.sortedWith(
+            compareByDescending<ParsedStream> { it.isDirectInAppPlayable }
+                .thenBy { it.isTorrent }
+        )
+        val failedList = session.errorMap.values.toList()
+        val errorsList = failedList.map { "${it.addonName}: ${it.reason}" }
+        val complete = session.completedAddons >= session.totalAddons
+        return ProgressiveStreamsState(
+            streams = sorted,
+            errors = errorsList,
+            failedAddons = failedList,
+            totalStreamAddons = session.totalAddons,
+            completedStreamAddons = session.completedAddons,
+            isComplete = complete,
+            fromCache = false
+        )
+    }
+
+    private fun startStreamSessionLocked(
         key: String,
         mediaKey: String?,
         mediaType: MediaType,
@@ -147,37 +293,369 @@ object AddonService {
         season: Int?,
         episode: Int?,
         addons: List<InstalledAddon>
-    ): Deferred<FetchStreamsResult> {
-        val deferred = prefetchScope.async {
-            val res = fetchStreams(
-                mediaType = mediaType,
-                imdbId = imdbId,
-                season = season,
-                episode = episode,
-                addons = addons
+    ): InFlightStreamsEntry {
+        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
+        val mediaId = if (mediaType == MediaType.TV && season != null && episode != null) {
+            "$imdbId:$season:$episode"
+        } else {
+            imdbId
+        }
+        val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
+        val streamAddons = addons.filter {
+            it.enabled &&
+                it.supportsStreams &&
+                (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
+        }
+
+        if (streamAddons.isEmpty()) {
+            val doneState = ProgressiveStreamsState(
+                streams = emptyList(),
+                errors = emptyList(),
+                failedAddons = emptyList(),
+                totalStreamAddons = 0,
+                completedStreamAddons = 0,
+                isComplete = true,
+                fromCache = false
             )
-            if (res.streams.isNotEmpty() || res.errors.isEmpty()) {
-                synchronized(cacheLock) {
-                    if (activeMediaKey == null || activeMediaKey == mediaKey) {
-                        streamsCache[key] = CachedStreamsEntry(
-                            mediaKey = mediaKey,
-                            result = res,
-                            cachedAtMs = System.currentTimeMillis()
-                        )
+            return InFlightStreamsEntry(
+                mediaKey = mediaKey,
+                stateFlow = MutableStateFlow(doneState)
+            )
+        }
+
+        val initialState = ProgressiveStreamsState(
+            totalStreamAddons = streamAddons.size,
+            completedStreamAddons = 0,
+            isComplete = false,
+            fromCache = false
+        )
+        val session = InFlightStreamsEntry(
+            mediaKey = mediaKey,
+            stateFlow = MutableStateFlow(initialState),
+            totalAddons = streamAddons.size,
+            completedAddons = 0
+        )
+        inFlightFetches[key] = session
+        launchStreamAddonsForSession(key, session, stremioType, encodedId, streamAddons)
+        return session
+    }
+
+    private fun launchStreamAddonsForSession(
+        key: String,
+        session: InFlightStreamsEntry,
+        stremioType: String,
+        encodedId: String,
+        targetAddons: List<InstalledAddon>
+    ) {
+        val batchJob = prefetchScope.launch {
+            targetAddons.forEach { addon ->
+                launch(Dispatchers.IO) {
+                    val outcome = fetchSingleStreamAddonWithRetry(addon, stremioType, encodedId)
+                    var finalSnapshot: ProgressiveStreamsState? = null
+                    synchronized(session.sessionLock) {
+                        for (item in outcome.streams) {
+                            val dedupKey = item.url ?: item.infoHash ?: item.externalUrl ?: item.id
+                            if (session.seenKeys.add(dedupKey)) {
+                                session.collectedStreams.add(item)
+                            }
+                        }
+                        if (outcome.error != null) {
+                            session.errorMap[addon.installKey] = FailedAddonInfo(
+                                installKey = addon.installKey,
+                                addonName = addon.manifest.name,
+                                reason = outcome.error
+                            )
+                        } else {
+                            session.errorMap.remove(addon.installKey)
+                        }
+                        session.completedAddons += 1
+                        val snapshot = buildProgressiveSnapshotLocked(session)
+                        session.stateFlow.value = snapshot
+                        if (snapshot.isComplete) {
+                            finalSnapshot = snapshot
+                        }
+                    }
+                    finalSnapshot?.let { done ->
+                        synchronized(cacheLock) {
+                            if (inFlightFetches[key] === session) {
+                                inFlightFetches.remove(key)
+                            }
+                            val canKeep = session.mediaKey == null ||
+                                activeMediaKeys.isEmpty() ||
+                                session.mediaKey in activeMediaKeys
+                            if (canKeep && (done.streams.isNotEmpty() || done.errors.isEmpty())) {
+                                streamsCache[key] = CachedStreamsEntry(
+                                    mediaKey = session.mediaKey,
+                                    state = done.copy(fromCache = false),
+                                    cachedAtMs = System.currentTimeMillis()
+                                )
+                            }
+                        }
                     }
                 }
             }
-            res
         }
-        inFlightFetches[key] = InFlightStreamsEntry(mediaKey = mediaKey, deferred = deferred)
-        deferred.invokeOnCompletion {
-            synchronized(cacheLock) {
-                if (inFlightFetches[key]?.deferred === deferred) {
-                    inFlightFetches.remove(key)
+        synchronized(session.sessionLock) {
+            session.jobs.add(batchJob)
+        }
+    }
+
+    fun observeStreams(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>,
+        forceRefresh: Boolean = false,
+        mediaKey: String? = null
+    ): StateFlow<ProgressiveStreamsState> {
+        if (imdbId.isBlank()) {
+            return MutableStateFlow(ProgressiveStreamsState(isComplete = true)).asStateFlow()
+        }
+        val key = buildStreamCacheKey(mediaType, imdbId, season, episode, addons)
+        val now = System.currentTimeMillis()
+        val staleToCancel = mutableListOf<Job>()
+        val flow = synchronized(cacheLock) {
+            if (!forceRefresh) {
+                val cached = getFreshStreamCachedLocked(key, now)
+                if (cached != null) {
+                    return@synchronized MutableStateFlow(cached).asStateFlow()
+                }
+                val existing = inFlightFetches[key]
+                if (existing != null && !existing.stateFlow.value.isComplete) {
+                    return@synchronized existing.stateFlow.asStateFlow()
+                }
+            } else {
+                inFlightFetches.remove(key)?.let { old ->
+                    synchronized(old.sessionLock) {
+                        staleToCancel.addAll(old.jobs)
+                        old.jobs.clear()
+                    }
+                }
+                streamsCache.remove(key)
+            }
+            val started = startStreamSessionLocked(key, mediaKey, mediaType, imdbId, season, episode, addons)
+            started.stateFlow.asStateFlow()
+        }
+        staleToCancel.forEach { it.cancel() }
+        return flow
+    }
+
+    fun retryFailedAddons(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>,
+        failedInstallKeys: Set<String>,
+        mediaKey: String? = null
+    ): StateFlow<ProgressiveStreamsState> {
+        if (imdbId.isBlank() || failedInstallKeys.isEmpty()) {
+            return observeStreams(mediaType, imdbId, season, episode, addons, forceRefresh = false, mediaKey = mediaKey)
+        }
+        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
+        val mediaId = if (mediaType == MediaType.TV && season != null && episode != null) {
+            "$imdbId:$season:$episode"
+        } else {
+            imdbId
+        }
+        val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
+        val retryAddons = addons.filter {
+            it.enabled &&
+                it.supportsStreams &&
+                it.installKey in failedInstallKeys &&
+                (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
+        }
+        if (retryAddons.isEmpty()) {
+            return observeStreams(mediaType, imdbId, season, episode, addons, forceRefresh = false, mediaKey = mediaKey)
+        }
+
+        val key = buildStreamCacheKey(mediaType, imdbId, season, episode, addons)
+        val now = System.currentTimeMillis()
+        val session = synchronized(cacheLock) {
+            val active = inFlightFetches[key]
+            if (active != null && !active.stateFlow.value.isComplete) {
+                synchronized(active.sessionLock) {
+                    val actualRetry = retryAddons.filter { it.installKey in active.errorMap }
+                    if (actualRetry.isNotEmpty()) {
+                        actualRetry.forEach { active.errorMap.remove(it.installKey) }
+                        active.totalAddons += actualRetry.size
+                        active.stateFlow.value = buildProgressiveSnapshotLocked(active)
+                        launchStreamAddonsForSession(key, active, stremioType, encodedId, actualRetry)
+                    }
+                }
+                active
+            } else {
+                val baseState = getFreshStreamCachedLocked(key, now)
+                    ?: ProgressiveStreamsState(isComplete = true)
+                val newSession = InFlightStreamsEntry(mediaKey = mediaKey, stateFlow = MutableStateFlow(baseState))
+                synchronized(newSession.sessionLock) {
+                    baseState.streams.forEach { item ->
+                        val dedupKey = item.url ?: item.infoHash ?: item.externalUrl ?: item.id
+                        if (newSession.seenKeys.add(dedupKey)) {
+                            newSession.collectedStreams.add(item)
+                        }
+                    }
+                    baseState.failedAddons.forEach { info ->
+                        if (info.installKey !in failedInstallKeys) {
+                            newSession.errorMap[info.installKey] = info
+                        }
+                    }
+                    val previousDone = (baseState.completedStreamAddons - retryAddons.size).coerceAtLeast(0)
+                    newSession.completedAddons = previousDone
+                    newSession.totalAddons = previousDone + retryAddons.size
+                    newSession.stateFlow.value = buildProgressiveSnapshotLocked(newSession)
+                }
+                inFlightFetches[key] = newSession
+                launchStreamAddonsForSession(key, newSession, stremioType, encodedId, retryAddons)
+                newSession
+            }
+        }
+        return session.stateFlow.asStateFlow()
+    }
+
+    private fun startSubtitleSessionLocked(
+        key: String,
+        mediaKey: String?,
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>
+    ): InFlightSubtitlesEntry {
+        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
+        val mediaId = if (mediaType == MediaType.TV && season != null && episode != null) {
+            "$imdbId:$season:$episode"
+        } else {
+            imdbId
+        }
+        val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
+        val subtitleAddons = addons.filter {
+            it.enabled &&
+                it.supportsSubtitles &&
+                (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
+        }
+        if (subtitleAddons.isEmpty()) {
+            return InFlightSubtitlesEntry(
+                mediaKey = mediaKey,
+                stateFlow = MutableStateFlow(SubtitlesLoadState(isLoading = false, isComplete = true))
+            )
+        }
+
+        val session = InFlightSubtitlesEntry(
+            mediaKey = mediaKey,
+            stateFlow = MutableStateFlow(SubtitlesLoadState(isLoading = true, isComplete = false)),
+            totalAddons = subtitleAddons.size,
+            completedAddons = 0
+        )
+        inFlightSubtitles[key] = session
+
+        val batchJob = prefetchScope.launch {
+            subtitleAddons.forEach { addon ->
+                launch(Dispatchers.IO) {
+                    val items = fetchSingleSubtitleAddon(addon, stremioType, encodedId)
+                    var finalSnapshot: SubtitlesLoadState? = null
+                    synchronized(session.sessionLock) {
+                        var changed = false
+                        for (sub in items) {
+                            if (session.seenUrls.add(sub.url)) {
+                                session.collectedSubtitles.add(sub)
+                                changed = true
+                            }
+                        }
+                        session.completedAddons += 1
+                        val complete = session.completedAddons >= session.totalAddons
+                        if (changed || complete) {
+                            val snapshot = SubtitlesLoadState(
+                                subtitles = session.collectedSubtitles.toList(),
+                                isLoading = !complete,
+                                isComplete = complete
+                            )
+                            session.stateFlow.value = snapshot
+                            if (complete) {
+                                finalSnapshot = snapshot
+                            }
+                        }
+                    }
+                    finalSnapshot?.let { done ->
+                        synchronized(cacheLock) {
+                            if (inFlightSubtitles[key] === session) {
+                                inFlightSubtitles.remove(key)
+                            }
+                            val canKeep = session.mediaKey == null ||
+                                activeMediaKeys.isEmpty() ||
+                                session.mediaKey in activeMediaKeys
+                            if (canKeep) {
+                                subtitleCache[key] = CachedSubtitlesEntry(
+                                    mediaKey = session.mediaKey,
+                                    state = done,
+                                    cachedAtMs = System.currentTimeMillis()
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-        return deferred
+        session.job = batchJob
+        return session
+    }
+
+    fun observeSubtitles(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>,
+        forceRefresh: Boolean = false,
+        mediaKey: String? = null
+    ): StateFlow<SubtitlesLoadState> {
+        if (imdbId.isBlank()) {
+            return MutableStateFlow(SubtitlesLoadState(isComplete = true)).asStateFlow()
+        }
+        val key = buildSubtitleCacheKey(mediaType, imdbId, season, episode, addons)
+        val now = System.currentTimeMillis()
+        var staleToCancel: Job? = null
+        val flow = synchronized(cacheLock) {
+            if (!forceRefresh) {
+                val cached = getFreshSubtitleCachedLocked(key, now)
+                if (cached != null) {
+                    return@synchronized MutableStateFlow(cached).asStateFlow()
+                }
+                val existing = inFlightSubtitles[key]
+                if (existing != null && !existing.stateFlow.value.isComplete) {
+                    return@synchronized existing.stateFlow.asStateFlow()
+                }
+            } else {
+                staleToCancel = inFlightSubtitles.remove(key)?.job
+                subtitleCache.remove(key)
+            }
+            val started = startSubtitleSessionLocked(key, mediaKey, mediaType, imdbId, season, episode, addons)
+            started.stateFlow.asStateFlow()
+        }
+        staleToCancel?.cancel()
+        return flow
+    }
+
+    fun prefetchSubtitles(
+        mediaType: MediaType,
+        imdbId: String,
+        season: Int?,
+        episode: Int?,
+        addons: List<InstalledAddon>,
+        mediaKey: String? = null
+    ) {
+        if (imdbId.isBlank()) return
+        if (addons.none { it.enabled && it.supportsSubtitles }) return
+        observeSubtitles(
+            mediaType = mediaType,
+            imdbId = imdbId,
+            season = season,
+            episode = episode,
+            addons = addons,
+            forceRefresh = false,
+            mediaKey = mediaKey
+        )
     }
 
     fun getCachedStreams(
@@ -188,9 +666,22 @@ object AddonService {
         addons: List<InstalledAddon>
     ): FetchStreamsResult? {
         if (imdbId.isBlank()) return null
-        val key = buildCacheKey(mediaType, imdbId, season, episode, addons)
+        val sKey = buildStreamCacheKey(mediaType, imdbId, season, episode, addons)
+        val subKey = buildSubtitleCacheKey(mediaType, imdbId, season, episode, addons)
         val now = System.currentTimeMillis()
-        return synchronized(cacheLock) { getFreshCachedLocked(key, now) }
+        return synchronized(cacheLock) {
+            val streamState = getFreshStreamCachedLocked(sKey, now)
+                ?: inFlightFetches[sKey]?.stateFlow?.value?.takeIf { it.streams.isNotEmpty() }
+                ?: return@synchronized null
+            val subs = getFreshSubtitleCachedLocked(subKey, now)?.subtitles
+                ?: inFlightSubtitles[subKey]?.stateFlow?.value?.subtitles
+                ?: emptyList()
+            FetchStreamsResult(
+                streams = streamState.streams,
+                subtitles = subs,
+                errors = streamState.errors
+            )
+        }
     }
 
     fun prefetchStreams(
@@ -203,15 +694,15 @@ object AddonService {
     ) {
         if (imdbId.isBlank()) return
         if (addons.none { it.enabled && it.supportsStreams }) return
-        if (mediaKey != null) focusTitle(mediaKey)
-        val key = buildCacheKey(mediaType, imdbId, season, episode, addons)
-        val now = System.currentTimeMillis()
-        synchronized(cacheLock) {
-            if (mediaKey != null && activeMediaKey != null && activeMediaKey != mediaKey) return
-            if (getFreshCachedLocked(key, now) != null) return
-            if (inFlightFetches[key]?.deferred?.isActive == true) return
-            startSharedFetchLocked(key, mediaKey, mediaType, imdbId, season, episode, addons)
-        }
+        observeStreams(
+            mediaType = mediaType,
+            imdbId = imdbId,
+            season = season,
+            episode = episode,
+            addons = addons,
+            forceRefresh = false,
+            mediaKey = mediaKey
+        )
     }
 
     suspend fun fetchStreamsCached(
@@ -226,31 +717,34 @@ object AddonService {
         if (imdbId.isBlank()) {
             return FetchStreamsResult(streams = emptyList(), subtitles = emptyList(), errors = emptyList())
         }
-        if (mediaKey != null) focusTitle(mediaKey)
-        val key = buildCacheKey(mediaType, imdbId, season, episode, addons)
-        val now = System.currentTimeMillis()
-        val (cached, deferred) = synchronized(cacheLock) {
-            if (!forceRefresh) {
-                val hit = getFreshCachedLocked(key, now)
-                if (hit != null) {
-                    return@synchronized hit to null
-                }
-                val existing = inFlightFetches[key]?.deferred?.takeIf { it.isActive }
-                if (existing != null) {
-                    return@synchronized null to existing
-                }
-            }
-            null to startSharedFetchLocked(key, mediaKey, mediaType, imdbId, season, episode, addons)
-        }
-        return cached ?: deferred!!.await()
+        val finalState = observeStreams(
+            mediaType = mediaType,
+            imdbId = imdbId,
+            season = season,
+            episode = episode,
+            addons = addons,
+            forceRefresh = forceRefresh,
+            mediaKey = mediaKey
+        ).first { it.isComplete }
+        val subs = getCachedStreams(mediaType, imdbId, season, episode, addons)?.subtitles.orEmpty()
+        return FetchStreamsResult(streams = finalState.streams, subtitles = subs, errors = finalState.errors)
     }
 
     fun clearPrefetchCache() {
         val toCancel = synchronized(cacheLock) {
-            activeMediaKey = null
+            activeMediaKeys = emptySet()
             streamsCache.clear()
-            val cancelled = inFlightFetches.values.map { it.deferred }
+            subtitleCache.clear()
+            val cancelled = mutableListOf<Job>()
+            inFlightFetches.values.forEach { entry ->
+                synchronized(entry.sessionLock) {
+                    cancelled.addAll(entry.jobs)
+                    entry.jobs.clear()
+                }
+            }
+            inFlightSubtitles.values.forEach { it.job?.let(cancelled::add) }
             inFlightFetches.clear()
+            inFlightSubtitles.clear()
             cancelled
         }
         toCancel.forEach { it.cancel() }
@@ -348,8 +842,20 @@ object AddonService {
             .build()
     }
 
-    private suspend fun <T> executeCancellable(request: Request, block: (Response) -> T): T {
-        val call = client.newCall(request)
+    private val streamClient: OkHttpClient by lazy {
+        CineVaultApplication.instance.baseOkHttpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .callTimeout(65, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun <T> executeCancellable(
+        request: Request,
+        httpClient: OkHttpClient = client,
+        block: (Response) -> T
+    ): T {
+        val call = httpClient.newCall(request)
         val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
             if (cause is CancellationException) {
                 runCatching { call.cancel() }
@@ -452,88 +958,143 @@ object AddonService {
         }
     }
 
+    private suspend fun fetchSingleStreamAddonOnce(
+        addon: InstalledAddon,
+        stremioType: String,
+        encodedId: String
+    ): StreamAddonAttempt {
+        val endpoint = "${addon.baseUrl}/stream/$stremioType/$encodedId.json"
+        val startMs = System.currentTimeMillis()
+        return try {
+            val result = withTimeoutOrNull(ADDON_STREAM_TIMEOUT_MS) {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", USER_AGENT)
+                    .build()
+                executeCancellable(req, httpClient = streamClient) { res ->
+                    val elapsed = System.currentTimeMillis() - startMs
+                    if (!res.isSuccessful) {
+                        val is4xx = res.code in 400..499
+                        return@executeCancellable StreamAddonAttempt(
+                            streams = emptyList(),
+                            error = "HTTP ${res.code}",
+                            retryable = !is4xx,
+                            elapsedMs = elapsed
+                        )
+                    }
+                    val body = res.body?.string().orEmpty()
+                    val decoded = json.decodeFromString<StreamListResponse>(body)
+                    val parsed = decoded.streams.orEmpty().mapIndexed { idx, raw ->
+                        parseRawStream(raw, addon.manifest.name, idx)
+                    }
+                    StreamAddonAttempt(
+                        streams = parsed,
+                        error = null,
+                        retryable = false,
+                        elapsedMs = elapsed
+                    )
+                }
+            }
+            result ?: StreamAddonAttempt(
+                streams = emptyList(),
+                error = "Timed out",
+                retryable = false,
+                elapsedMs = System.currentTimeMillis() - startMs
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val elapsed = System.currentTimeMillis() - startMs
+            val isTimeout = e is java.net.SocketTimeoutException || e.cause is java.net.SocketTimeoutException
+            val reason = if (isTimeout) "Timed out" else (e.localizedMessage ?: "Error")
+            val shouldRetry = !isTimeout || elapsed < ADDON_FAST_TIMEOUT_RETRY_THRESHOLD_MS
+            StreamAddonAttempt(
+                streams = emptyList(),
+                error = reason,
+                retryable = shouldRetry,
+                elapsedMs = elapsed
+            )
+        }
+    }
+
+    private suspend fun fetchSingleStreamAddonWithRetry(
+        addon: InstalledAddon,
+        stremioType: String,
+        encodedId: String
+    ): StreamAddonAttempt {
+        val first = fetchSingleStreamAddonOnce(addon, stremioType, encodedId)
+        if (first.error == null || !first.retryable) return first
+        delay(ADDON_RETRY_DELAY_MS)
+        return fetchSingleStreamAddonOnce(addon, stremioType, encodedId)
+    }
+
+    private suspend fun fetchSingleSubtitleAddon(
+        addon: InstalledAddon,
+        stremioType: String,
+        encodedId: String
+    ): List<SubtitleTrackItem> {
+        val endpoint = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
+        return try {
+            withTimeoutOrNull(ADDON_SUBTITLE_TIMEOUT_MS) {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", USER_AGENT)
+                    .build()
+                executeCancellable(req) { res ->
+                    if (!res.isSuccessful) return@executeCancellable emptyList<SubtitleTrackItem>()
+                    val body = res.body?.string().orEmpty()
+                    if (body.isBlank()) return@executeCancellable emptyList<SubtitleTrackItem>()
+                    val decoded = json.decodeFromString<SubtitleListResponse>(body)
+                    decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
+                        val rawSubUrl = raw.url?.trim()?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                        val resolvedUrl = resolveSubtitleUrl(addon.baseUrl, rawSubUrl)
+                        val rawId = (raw.id as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        val displayDetail = listOf(
+                            raw.label,
+                            raw.title,
+                            raw.name,
+                            raw.subFileName,
+                            raw.release
+                        ).firstOrNull { !it.isNullOrBlank() }?.trim()
+                        val fmt = raw.format?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+                            ?: inferSubtitleFormat(resolvedUrl, displayDetail)
+                        val rawLang = raw.lang?.trim()?.takeIf { it.isNotBlank() } ?: "und"
+                        SubtitleTrackItem(
+                            id = rawId ?: "${addon.installKey}-$idx-$rawLang",
+                            language = rawLang,
+                            url = resolvedUrl,
+                            addonName = addon.manifest.name,
+                            label = displayDetail,
+                            formatHint = fmt
+                        )
+                    }
+                }
+            } ?: emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun fetchStreams(
         mediaType: MediaType,
         imdbId: String,
         season: Int?,
         episode: Int?,
         addons: List<InstalledAddon>
-    ): FetchStreamsResult = coroutineScope {
-        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
-        val mediaId = if (mediaType == MediaType.TV && season != null && episode != null) {
-            "$imdbId:$season:$episode"
-        } else {
-            imdbId
-        }
-        val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
-
-        val enabledAddons = addons.filter { it.enabled }
-        val streamAddons = enabledAddons.filter {
-            it.supportsStreams &&
-                (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
-        }
-
-        val streamResultsDeferred = streamAddons.mapIndexed { index, addon ->
-            async(Dispatchers.IO) {
-                val endpoint = "${addon.baseUrl}/stream/$stremioType/$encodedId.json"
-                try {
-                    withTimeoutOrNull(ADDON_STREAM_TIMEOUT_MS) {
-                        val req = Request.Builder()
-                            .url(endpoint)
-                            .header("Accept", "application/json")
-                            .header("User-Agent", USER_AGENT)
-                            .build()
-                        executeCancellable(req) { res ->
-                            if (!res.isSuccessful) {
-                                return@executeCancellable Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: HTTP ${res.code}")
-                            }
-                            val body = res.body?.string().orEmpty()
-                            val decoded = json.decodeFromString<StreamListResponse>(body)
-                            val parsed = decoded.streams.orEmpty().mapIndexed { idx, raw ->
-                                parseRawStream(raw, addon.manifest.name, idx)
-                            }
-                            Triple(index, parsed, null as String?)
-                        }
-                    } ?: Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: Timed out")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    val reason = if (e is java.net.SocketTimeoutException || e.cause is java.net.SocketTimeoutException) {
-                        "Timed out"
-                    } else {
-                        e.localizedMessage ?: "Error"
-                    }
-                    Triple(index, emptyList<ParsedStream>(), "${addon.manifest.name}: $reason")
-                }
-            }
-        }
-
-        val subtitlesDeferred = async {
-            fetchSubtitles(
-                mediaType = mediaType,
-                imdbId = imdbId,
-                season = season,
-                episode = episode,
-                addons = enabledAddons
-            )
-        }
-
-        val streamResults = streamResultsDeferred.awaitAll().sortedBy { it.first }
-        val subtitles = subtitlesDeferred.await()
-
-        val errors = streamResults.mapNotNull { it.third }
-        val collectedStreams = streamResults.flatMap { it.second }
-
-        val seenKeys = HashSet<String>()
-        val deduped = collectedStreams.filter { item ->
-            val key = item.url ?: item.infoHash ?: item.id
-            seenKeys.add(key)
-        }.sortedWith(
-            compareByDescending<ParsedStream> { it.isDirectInAppPlayable }
-                .thenBy { it.isTorrent }
-        )
-
-        FetchStreamsResult(streams = deduped, subtitles = subtitles, errors = errors)
+    ): FetchStreamsResult {
+        val state = observeStreams(
+            mediaType = mediaType,
+            imdbId = imdbId,
+            season = season,
+            episode = episode,
+            addons = addons,
+            forceRefresh = true
+        ).first { it.isComplete }
+        return FetchStreamsResult(streams = state.streams, subtitles = emptyList(), errors = state.errors)
     }
 
     suspend fun fetchSubtitles(
@@ -542,75 +1103,14 @@ object AddonService {
         season: Int?,
         episode: Int?,
         addons: List<InstalledAddon>
-    ): List<SubtitleTrackItem> = coroutineScope {
-        val stremioType = if (mediaType == MediaType.TV) "series" else "movie"
-        val mediaId = if (mediaType == MediaType.TV && season != null && episode != null) {
-            "$imdbId:$season:$episode"
-        } else {
-            imdbId
-        }
-        val encodedId = URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
-
-        val subtitleAddons = addons.filter {
-            it.enabled &&
-                it.supportsSubtitles &&
-                (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
-        }
-        if (subtitleAddons.isEmpty()) return@coroutineScope emptyList()
-
-        val subtitleResultsDeferred = subtitleAddons.map { addon ->
-            async(Dispatchers.IO) {
-                val endpoint = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
-                try {
-                    withTimeoutOrNull(ADDON_SUBTITLE_TIMEOUT_MS) {
-                        val req = Request.Builder()
-                            .url(endpoint)
-                            .header("Accept", "application/json")
-                            .header("User-Agent", USER_AGENT)
-                            .build()
-                        executeCancellable(req) { res ->
-                            if (!res.isSuccessful) return@executeCancellable emptyList<SubtitleTrackItem>()
-                            val body = res.body?.string().orEmpty()
-                            if (body.isBlank()) return@executeCancellable emptyList<SubtitleTrackItem>()
-                            val decoded = json.decodeFromString<SubtitleListResponse>(body)
-                            decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
-                                val rawSubUrl = raw.url?.trim()?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
-                                val resolvedUrl = resolveSubtitleUrl(addon.baseUrl, rawSubUrl)
-                                val rawId = (raw.id as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                                val displayDetail = listOf(
-                                    raw.label,
-                                    raw.title,
-                                    raw.name,
-                                    raw.subFileName,
-                                    raw.release
-                                ).firstOrNull { !it.isNullOrBlank() }?.trim()
-                                val fmt = raw.format?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
-                                    ?: inferSubtitleFormat(resolvedUrl, displayDetail)
-                                val rawLang = raw.lang?.trim()?.takeIf { it.isNotBlank() } ?: "und"
-                                SubtitleTrackItem(
-                                    id = rawId ?: "${addon.installKey}-$idx-$rawLang",
-                                    language = rawLang,
-                                    url = resolvedUrl,
-                                    addonName = addon.manifest.name,
-                                    label = displayDetail,
-                                    formatHint = fmt
-                                )
-                            }
-                        }
-                    } ?: emptyList()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            }
-        }
-
-        val seenUrls = HashSet<String>()
-        subtitleResultsDeferred.awaitAll()
-            .flatten()
-            .filter { seenUrls.add(it.url) }
-    }
+    ): List<SubtitleTrackItem> = observeSubtitles(
+        mediaType = mediaType,
+        imdbId = imdbId,
+        season = season,
+        episode = episode,
+        addons = addons,
+        forceRefresh = true
+    ).first { it.isComplete }.subtitles
 
     private fun resolveSubtitleUrl(baseUrl: String, rawUrl: String): String {
         val lower = rawUrl.lowercase(Locale.US)
@@ -699,8 +1199,13 @@ object AddonService {
             ?.toMap()
             ?: emptyMap()
 
+        val stableKey = streamUrl
+            ?: raw.infoHash?.trim()?.takeIf { it.isNotEmpty() }
+            ?: extUrl
+            ?: "$addonName|$primaryTitle|$detailText"
+
         return ParsedStream(
-            id = "$addonName-$index-${raw.url ?: raw.infoHash ?: UUID.randomUUID()}",
+            id = stableKey,
             addonName = addonName,
             title = primaryTitle,
             subtitle = detailText.ifEmpty { addonName },

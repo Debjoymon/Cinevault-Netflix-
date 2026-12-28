@@ -73,6 +73,7 @@ import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.StreamItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
+import com.cinevault.tv.network.FailedAddonInfo
 import com.cinevault.tv.player.FilteredSourcesResult
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.ui.components.CineTVButton
@@ -86,6 +87,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -184,6 +186,14 @@ fun WatchScreen(
     var streams by remember(target.id) { mutableStateOf(initialCachedResult?.streams.orEmpty()) }
     var subtitles by remember(target.id) { mutableStateOf(initialCachedResult?.subtitles.orEmpty()) }
     var addonErrors by remember(target.id) { mutableStateOf(initialCachedResult?.errors.orEmpty()) }
+    var failedAddons by remember(target.id) { mutableStateOf<List<FailedAddonInfo>>(emptyList()) }
+    var pendingAddonCount by remember(target.id) { mutableIntStateOf(0) }
+    var streamsFromCache by remember(target.id) { mutableStateOf(initialCachedResult != null) }
+    var didForceRefreshAfterCacheFailure by remember(target.id) { mutableStateOf(false) }
+    var streamSessionNonce by remember(target.id) { mutableIntStateOf(0) }
+    var streamSessionForceRefresh by remember(target.id) { mutableStateOf(false) }
+    var retryFailedKeys by remember(target.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var subtitleRefreshNonce by remember(target.id) { mutableIntStateOf(0) }
     var isLoadingStreams by remember(target.id) { mutableStateOf(false) }
     var isRefreshingSubtitles by remember(target.id) { mutableStateOf(false) }
     var bypassSourceFilters by remember(target.id) { mutableStateOf(false) }
@@ -369,9 +379,11 @@ fun WatchScreen(
             }
             if (idToUse.isNullOrBlank()) {
                 addonErrors = listOf("Unable to resolve IMDb ID for this title.")
+                isLoadingStreams = false
                 return emptyList()
             }
-            val res = AddonService.fetchStreamsCached(
+            // Wait only until the first matching playable stream arrives OR all add-ons finish
+            val flow = AddonService.observeStreams(
                 mediaType = target.mediaType,
                 imdbId = idToUse,
                 season = seasonOverride,
@@ -380,12 +392,23 @@ fun WatchScreen(
                 forceRefresh = forceRefresh,
                 mediaKey = "${target.mediaType.rawValue}:${target.tmdbId}"
             )
-            streams = res.streams
-            subtitles = res.subtitles
-            addonErrors = res.errors
-            filterPlayable(res.streams, bypassFilters = bypassFilters).matched
-        } finally {
+            var matchedNow: List<ParsedStream> = emptyList()
+            val snapshot = flow.first { state ->
+                matchedNow = filterPlayable(state.streams, bypassFilters = bypassFilters).matched
+                matchedNow.isNotEmpty() || state.isComplete
+            }
+            streams = snapshot.streams
+            addonErrors = snapshot.errors
+            failedAddons = snapshot.failedAddons
+            pendingAddonCount = snapshot.pendingAddonCount
+            streamsFromCache = snapshot.fromCache
+            isLoadingStreams = !snapshot.isComplete
+            matchedNow
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             isLoadingStreams = false
+            throw e
         }
     }
 
@@ -447,7 +470,46 @@ fun WatchScreen(
         }
     }
 
-    LaunchedEffect(target.id) {
+    // Independent background subtitles collector (never blocks streams or playback)
+    LaunchedEffect(
+        target.id,
+        imdbId,
+        activeStreamSeason,
+        activeStreamEpisode,
+        addons,
+        subtitleRefreshNonce
+    ) {
+        if (addons.none { it.enabled && it.supportsSubtitles }) {
+            isRefreshingSubtitles = false
+            return@LaunchedEffect
+        }
+        var currentImdb = imdbId?.takeIf { it.isNotBlank() }
+        if (currentImdb == null && target.tmdbId > 0) {
+            currentImdb = runCatching { tmdb.resolveImdbId(target.tmdbId, target.mediaType) }.getOrNull()
+            if (!currentImdb.isNullOrBlank()) {
+                imdbId = currentImdb
+            }
+        }
+        val resolvedImdb = currentImdb?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val seasonArg = if (target.mediaType == MediaType.TV) activeStreamSeason else null
+        val episodeArg = if (target.mediaType == MediaType.TV) activeStreamEpisode else null
+        val forceSub = subtitleRefreshNonce > 0
+        AddonService.observeSubtitles(
+            mediaType = target.mediaType,
+            imdbId = resolvedImdb,
+            season = seasonArg,
+            episode = episodeArg,
+            addons = addons,
+            forceRefresh = forceSub,
+            mediaKey = "${target.mediaType.rawValue}:${target.tmdbId}"
+        ).collect { subState ->
+            subtitles = subState.subtitles
+            isRefreshingSubtitles = subState.isLoading
+        }
+    }
+
+    // Primary progressive streams collector (reuses running/finished Detail preload)
+    LaunchedEffect(target.id, selectedSeason, selectedEpisode, addons, streamSessionNonce) {
         val enabledStreamAddons = addons.any { it.enabled && it.supportsStreams }
 
         if (!didAutoLaunchInitial && !target.initialStreamURL.isNullOrBlank()) {
@@ -470,6 +532,8 @@ fun WatchScreen(
 
         if (!enabledStreamAddons) {
             isInitialStreamFetchInFlight = false
+            isLoadingStreams = false
+            pendingAddonCount = 0
             isAutoSelectingFirstSource = false
             awaitingBackupSource = false
             if (!showPlayer) {
@@ -480,6 +544,11 @@ fun WatchScreen(
         }
 
         isInitialStreamFetchInFlight = true
+        isLoadingStreams = true
+        val forceThisSession = streamSessionForceRefresh
+        val retryKeysThisSession = retryFailedKeys
+        streamSessionForceRefresh = false
+        retryFailedKeys = emptySet()
         try {
             var currentImdb = imdbId
             if (currentImdb.isNullOrBlank() && target.tmdbId > 0) {
@@ -488,49 +557,102 @@ fun WatchScreen(
                     imdbId = currentImdb
                 }
             }
-
-            val sortedMatches = if (didAutoLaunchInitial && streams.isNotEmpty()) {
-                filterPlayable(streams).matched
-            } else {
-                fetchAddonStreams(currentImdb)
-            }
-
-            if (sortedMatches.isNotEmpty()) {
-                failoverQueue = orderedFailoverCandidates(failoverQueue, sortedMatches)
-            }
-
-            if (!didAutoLaunchInitial || awaitingBackupSource) {
-                didAutoLaunchInitial = true
-                awaitingBackupSource = false
-                val candidates = orderedFailoverCandidates(failoverQueue, sortedMatches)
-                val firstBest = candidates.firstOrNull { it.url != null && it.url !in failedStreamUrls }
-                if (firstBest?.url != null) {
-                    launchParsedStream(
-                        firstBest,
-                        queue = candidates,
-                        preserveFailedUrls = true,
-                        resumeOverrideSeconds = resumeSecondsForPlayer
-                    )
-                } else {
+            val resolvedImdb = currentImdb?.takeIf { it.isNotBlank() }
+            if (resolvedImdb == null) {
+                addonErrors = listOf("Unable to resolve IMDb ID for this title.")
+                isLoadingStreams = false
+                isInitialStreamFetchInFlight = false
+                pendingAddonCount = 0
+                if (!didAutoLaunchInitial || awaitingBackupSource) {
                     isAutoSelectingFirstSource = false
                     autoLaunchedSession = false
-                    switchingEpisodeLabel = null
+                    awaitingBackupSource = false
                     didCompleteInitialReveal = true
-                    playbackError = pendingFailoverError?.let { err ->
-                        if (failedStreamUrls.size > 1) {
-                            "All ${failedStreamUrls.size} available source(s) failed to play. Try again or adjust your source filters in Settings."
-                        } else {
-                            err
-                        }
-                    }
-                    pendingFailoverError = null
-                    showPlayer = false
+                    playbackError = "Unable to resolve IMDb ID for this title."
                 }
+                return@LaunchedEffect
+            }
+
+            val mediaKey = "${target.mediaType.rawValue}:${target.tmdbId}"
+            val seasonArg = if (target.mediaType == MediaType.TV) selectedSeason else null
+            val episodeArg = if (target.mediaType == MediaType.TV) selectedEpisode else null
+            val flow = if (retryKeysThisSession.isNotEmpty()) {
+                AddonService.retryFailedAddons(
+                    mediaType = target.mediaType,
+                    imdbId = resolvedImdb,
+                    season = seasonArg,
+                    episode = episodeArg,
+                    addons = addons,
+                    failedInstallKeys = retryKeysThisSession,
+                    mediaKey = mediaKey
+                )
             } else {
-                isAutoSelectingFirstSource = false
-                if (!showPlayer) {
-                    autoLaunchedSession = false
-                    didCompleteInitialReveal = true
+                AddonService.observeStreams(
+                    mediaType = target.mediaType,
+                    imdbId = resolvedImdb,
+                    season = seasonArg,
+                    episode = episodeArg,
+                    addons = addons,
+                    forceRefresh = forceThisSession,
+                    mediaKey = mediaKey
+                )
+            }
+
+            flow.collect { state ->
+                streams = state.streams
+                addonErrors = state.errors
+                failedAddons = state.failedAddons
+                pendingAddonCount = state.pendingAddonCount
+                streamsFromCache = state.fromCache
+                isLoadingStreams = !state.isComplete
+                isInitialStreamFetchInFlight = !state.isComplete
+
+                val sortedMatches = filterPlayable(state.streams).matched
+                if (sortedMatches.isNotEmpty()) {
+                    failoverQueue = orderedFailoverCandidates(failoverQueue, sortedMatches)
+                }
+
+                if ((!didAutoLaunchInitial || awaitingBackupSource) && !isEpisodeSwitchInFlight) {
+                    val candidates = orderedFailoverCandidates(failoverQueue, sortedMatches)
+                    val firstBest = candidates.firstOrNull { !it.url.isNullOrBlank() && it.url !in failedStreamUrls }
+                    if (firstBest?.url != null) {
+                        didAutoLaunchInitial = true
+                        awaitingBackupSource = false
+                        launchParsedStream(
+                            firstBest,
+                            queue = candidates,
+                            preserveFailedUrls = true,
+                            resumeOverrideSeconds = resumeSecondsForPlayer
+                        )
+                    } else if (!state.isComplete) {
+                        switchingEpisodeLabel = if (state.pendingAddonCount > 0) {
+                            "Finding sources · ${state.pendingAddonCount} add-on${if (state.pendingAddonCount == 1) "" else "s"} loading"
+                        } else {
+                            "Finding sources…"
+                        }
+                    } else {
+                        didAutoLaunchInitial = true
+                        awaitingBackupSource = false
+                        isAutoSelectingFirstSource = false
+                        autoLaunchedSession = false
+                        switchingEpisodeLabel = null
+                        didCompleteInitialReveal = true
+                        playbackError = pendingFailoverError?.let { err ->
+                            if (failedStreamUrls.size > 1) {
+                                "All ${failedStreamUrls.size} available source(s) failed to play. Try again or adjust your source filters in Settings."
+                            } else {
+                                err
+                            }
+                        }
+                        pendingFailoverError = null
+                        showPlayer = false
+                    }
+                } else if (state.isComplete) {
+                    isAutoSelectingFirstSource = false
+                    if (!showPlayer) {
+                        autoLaunchedSession = false
+                        didCompleteInitialReveal = true
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -538,14 +660,14 @@ fun WatchScreen(
         } catch (e: Exception) {
             isAutoSelectingFirstSource = false
             awaitingBackupSource = false
+            isLoadingStreams = false
+            isInitialStreamFetchInFlight = false
             if (!showPlayer) {
                 autoLaunchedSession = false
                 didCompleteInitialReveal = true
                 playbackError = pendingFailoverError ?: e.message ?: "Unable to load streams for this title."
                 pendingFailoverError = null
             }
-        } finally {
-            isInitialStreamFetchInFlight = false
         }
     }
 
@@ -555,15 +677,30 @@ fun WatchScreen(
         }
         val candidates = orderedFailoverCandidates(failoverQueue, playableStreams)
         val nextBest = candidates.firstOrNull { !it.url.isNullOrBlank() && it.url !in failedStreamUrls }
-        awaitingBackupSource = false
         if (nextBest?.url != null) {
+            awaitingBackupSource = false
             launchParsedStream(
                 nextBest,
                 queue = candidates,
                 preserveFailedUrls = true,
                 resumeOverrideSeconds = resumeSecondsForPlayer
             )
+        } else if (streamsFromCache && !didForceRefreshAfterCacheFailure) {
+            // Auto-reload once if cached links all failed (e.g., expired Debrid URLs)
+            didForceRefreshAfterCacheFailure = true
+            failedStreamUrls = emptySet()
+            failoverQueue = emptyList()
+            switchingEpisodeLabel = "Cached links failed · Refreshing sources…"
+            playbackError = null
+            didCompleteInitialReveal = false
+            isAutoSelectingFirstSource = true
+            autoLaunchedSession = true
+            streamSessionForceRefresh = true
+            retryFailedKeys = emptySet()
+            streamSessionNonce += 1
+            showPlayer = false
         } else {
+            awaitingBackupSource = false
             isAutoSelectingFirstSource = false
             autoLaunchedSession = false
             switchingEpisodeLabel = null
@@ -879,6 +1016,22 @@ fun WatchScreen(
                                 autoLaunchedSession = true
                                 awaitingBackupSource = true
                                 showPlayer = false
+                            } else if (streamsFromCache && !didForceRefreshAfterCacheFailure) {
+                                // Auto-reload once if cached links all failed (e.g., expired Debrid URLs)
+                                didForceRefreshAfterCacheFailure = true
+                                failedStreamUrls = emptySet()
+                                failoverQueue = emptyList()
+                                pendingFailoverError = err
+                                playbackError = null
+                                switchingEpisodeLabel = "Cached links failed · Refreshing sources…"
+                                didCompleteInitialReveal = false
+                                isAutoSelectingFirstSource = true
+                                autoLaunchedSession = true
+                                awaitingBackupSource = true
+                                streamSessionForceRefresh = true
+                                retryFailedKeys = emptySet()
+                                streamSessionNonce += 1
+                                showPlayer = false
                             } else {
                                 awaitingBackupSource = false
                                 pendingFailoverError = null
@@ -900,6 +1053,18 @@ fun WatchScreen(
                     },
                     availableSources = playableStreams,
                     isLoadingSources = isLoadingStreams,
+                    pendingAddonCount = pendingAddonCount,
+                    failedAddons = failedAddons,
+                    excludedBySettingsCount = excludedSourceCount,
+                    bypassSourceFilters = bypassSourceFilters,
+                    onShowAllSources = { bypassSourceFilters = true },
+                    onRetryFailedAddons = {
+                        if (failedAddons.isNotEmpty()) {
+                            retryFailedKeys = failedAddons.map { it.installKey }.toSet()
+                            streamSessionForceRefresh = false
+                            streamSessionNonce += 1
+                        }
+                    },
                     onSelectSource = { selected, currentPosSec ->
                         val newUrl = selected.url ?: return@ExoPlayerScreen
                         if (newUrl != stream.url) {
@@ -919,29 +1084,10 @@ fun WatchScreen(
                             showPlayer = true
                         }
                     },
-                    isLoadingExternalSubtitlesList = isLoadingStreams || isRefreshingSubtitles,
+                    isLoadingExternalSubtitlesList = isRefreshingSubtitles,
                     onRefreshExternalSubtitles = {
-                        if (isRefreshingSubtitles) return@ExoPlayerScreen
-                        isRefreshingSubtitles = true
-                        scope.launch {
-                            try {
-                                var idToUse = imdbId?.takeIf { it.isNotBlank() }
-                                if (idToUse == null && target.tmdbId > 0) {
-                                    idToUse = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
-                                    if (!idToUse.isNullOrBlank()) imdbId = idToUse
-                                }
-                                if (!idToUse.isNullOrBlank()) {
-                                    subtitles = AddonService.fetchSubtitles(
-                                        mediaType = target.mediaType,
-                                        imdbId = idToUse,
-                                        season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                                        episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-                                        addons = addons
-                                    )
-                                }
-                            } finally {
-                                isRefreshingSubtitles = false
-                            }
+                        if (!isRefreshingSubtitles) {
+                            subtitleRefreshNonce += 1
                         }
                     },
                     initialShowControls = !autoLaunchedSession,
@@ -1030,25 +1176,17 @@ fun WatchScreen(
 
     fun triggerRetry() {
         failedStreamUrls = emptySet()
+        failoverQueue = emptyList()
         playbackError = null
+        awaitingBackupSource = true
         isAutoSelectingFirstSource = true
         autoLaunchedSession = true
         didCompleteInitialReveal = false
-        scope.launch {
-            val refreshed = fetchAddonStreams(
-                resolvedImdb = imdbId,
-                forceRefresh = true,
-                bypassFilters = bypassSourceFilters
-            )
-            val firstBest = refreshed.firstOrNull()
-            if (firstBest?.url != null) {
-                launchParsedStream(firstBest, queue = refreshed)
-            } else {
-                isAutoSelectingFirstSource = false
-                autoLaunchedSession = false
-                didCompleteInitialReveal = true
-            }
-        }
+        didForceRefreshAfterCacheFailure = false
+        switchingEpisodeLabel = "Refreshing sources…"
+        streamSessionForceRefresh = true
+        retryFailedKeys = emptySet()
+        streamSessionNonce += 1
     }
 
     WatchTerminalStateOverlay(

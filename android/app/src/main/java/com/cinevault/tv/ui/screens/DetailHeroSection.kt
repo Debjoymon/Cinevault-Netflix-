@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -135,6 +136,7 @@ private class NonInteractiveVideoContainer(context: Context) : FrameLayout(conte
 internal enum class SourcePreviewState {
     HIDDEN,
     LOADING,
+    PARTIAL,
     READY,
     NONE
 }
@@ -556,11 +558,21 @@ internal fun DetailHeroSection(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         when (sourcePreviewState) {
-                            SourcePreviewState.READY -> Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(CineSuccess)
+                            SourcePreviewState.READY -> Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = CineSuccess,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            SourcePreviewState.PARTIAL -> CircularProgressIndicator(
+                                color = CineSuccess,
+                                strokeWidth = 1.5.dp,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            SourcePreviewState.LOADING -> CircularProgressIndicator(
+                                color = Color.White.copy(alpha = 0.56f),
+                                strokeWidth = 1.5.dp,
+                                modifier = Modifier.size(11.dp)
                             )
                             SourcePreviewState.NONE -> Box(
                                 modifier = Modifier
@@ -568,17 +580,21 @@ internal fun DetailHeroSection(
                                     .clip(CircleShape)
                                     .background(CineGold)
                             )
-                            SourcePreviewState.LOADING, SourcePreviewState.HIDDEN -> Unit
+                            SourcePreviewState.HIDDEN -> Unit
                         }
                         Text(
                             text = sourcePreviewText,
                             color = when (sourcePreviewState) {
-                                SourcePreviewState.READY -> Color.White.copy(alpha = 0.80f)
+                                SourcePreviewState.READY, SourcePreviewState.PARTIAL -> Color.White.copy(alpha = 0.84f)
                                 SourcePreviewState.NONE -> Color.White.copy(alpha = 0.64f)
                                 else -> Color.White.copy(alpha = 0.56f)
                             },
                             fontSize = 12.sp,
-                            fontWeight = if (sourcePreviewState == SourcePreviewState.READY) FontWeight.Medium else FontWeight.Normal,
+                            fontWeight = if (sourcePreviewState == SourcePreviewState.READY || sourcePreviewState == SourcePreviewState.PARTIAL) {
+                                FontWeight.Medium
+                            } else {
+                                FontWeight.Normal
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
