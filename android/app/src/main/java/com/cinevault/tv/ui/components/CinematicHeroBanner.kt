@@ -1,6 +1,7 @@
 package com.cinevault.tv.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -9,10 +10,12 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -680,19 +683,19 @@ fun CinematicHeroBanner(
                     isCompact = isCompactHeight,
                     onClick = onClickPlay
                 )
-                NetflixHeroButton(
-                    text = if (inWatchlist) "In My List" else "My List",
+                NetflixHeroExpandableIconButton(
+                    label = if (inWatchlist) "In My List" else "My List",
                     icon = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
-                    isPrimary = false,
+                    isActive = inWatchlist,
                     isFocused = isHeroFocused && focusedButtonIndex == 1,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
                     onClick = onClickToggleWatchlist
                 )
-                NetflixHeroButton(
-                    text = "More Info",
+                NetflixHeroExpandableIconButton(
+                    label = "More Info",
                     icon = Icons.Default.Info,
-                    isPrimary = false,
+                    isActive = false,
                     isFocused = isHeroFocused && focusedButtonIndex == 2,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
@@ -830,6 +833,104 @@ private fun NetflixHeroButton(
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun NetflixHeroExpandableIconButton(
+    label: String,
+    icon: ImageVector,
+    isActive: Boolean,
+    isFocused: Boolean,
+    allowNativeFocus: Boolean,
+    isCompact: Boolean,
+    onClick: () -> Unit
+) {
+    var nativeFocused by remember { mutableStateOf(false) }
+    val effectiveFocused = isFocused || (allowNativeFocus && nativeFocused)
+    val buttonHeight = if (isCompact) 38.dp else 44.dp
+    val iconSize = 20.dp
+    val collapsedPad = (buttonHeight - iconSize) / 2
+    val startPad by animateDpAsState(
+        targetValue = if (effectiveFocused) (if (isCompact) 14.dp else 16.dp) else collapsedPad,
+        animationSpec = tween(durationMillis = 220, easing = HeroEaseOutCubic),
+        label = "heroIconBtnStartPad"
+    )
+    val endPad by animateDpAsState(
+        targetValue = if (effectiveFocused) (if (isCompact) 16.dp else 18.dp) else collapsedPad,
+        animationSpec = tween(durationMillis = 220, easing = HeroEaseOutCubic),
+        label = "heroIconBtnEndPad"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (effectiveFocused) NetflixSecondaryFocused else NetflixSecondarySurface,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "heroIconBtnBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            effectiveFocused -> Color.White
+            isActive -> Color.White.copy(alpha = 0.42f)
+            else -> Color.White.copy(alpha = 0.22f)
+        },
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "heroIconBtnBorder"
+    )
+    val btnScale by animateFloatAsState(
+        targetValue = if (effectiveFocused) 1.05f else 1f,
+        animationSpec = tween(durationMillis = 160, easing = HeroEaseOutCubic),
+        label = "heroIconBtnScale"
+    )
+    val borderWidth = if (effectiveFocused) 2.5.dp else 1.dp
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = btnScale
+                scaleY = btnScale
+            }
+            .height(buttonHeight)
+            .widthIn(min = buttonHeight)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(borderWidth, borderColor, CircleShape)
+            .focusProperties { canFocus = allowNativeFocus }
+            .onFocusChanged { if (allowNativeFocus) nativeFocused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(start = startPad, end = endPad)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize)
+        )
+        AnimatedVisibility(
+            visible = effectiveFocused,
+            enter = expandHorizontally(
+                animationSpec = tween(durationMillis = 220, easing = HeroEaseOutExpo),
+                expandFrom = Alignment.Start
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 160, delayMillis = 40, easing = HeroEaseOutCubic)
+            ),
+            exit = shrinkHorizontally(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Start
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)
+            )
+        ) {
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = if (isCompact) 13.5.sp else 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
     }
 }
 
