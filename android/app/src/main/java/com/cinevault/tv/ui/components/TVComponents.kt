@@ -742,6 +742,7 @@ fun CineFilterDropdown(
     triggerFocusRequester: FocusRequester? = null,
     isActive: Boolean = true,
     isFiltered: Boolean = false,
+    compact: Boolean = false,
     accentColor: Color = CineAccentRed,
     optionBadge: ((String) -> String?)? = null
 ) {
@@ -797,7 +798,7 @@ fun CineFilterDropdown(
                 else -> CineBorder
             },
             glowColor = Color.White,
-            focusedScale = 1.04f,
+            focusedScale = if (compact) 1.03f else 1.04f,
             focusedElevation = 0.dp,
             restingElevation = 0.dp,
             cornerRadius = 8.dp,
@@ -805,32 +806,69 @@ fun CineFilterDropdown(
             onFocusStateChange = { isTriggerFocused = it },
             modifier = triggerModifier.focusRequester(resolvedTriggerRequester)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = "$label:",
-                    color = if (isTriggerFocused || expanded) Color.White.copy(alpha = 0.82f) else CineTextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
-                Text(
-                    text = selectedDisplayText,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (expanded) "Close $label menu" else "Select $label",
-                    tint = if (isTriggerFocused || expanded || isFiltered) Color.White else CineTextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+            if (compact) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = label,
+                            color = if (isTriggerFocused || expanded) Color.White.copy(alpha = 0.80f) else CineTextSecondary,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedDisplayText,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Close $label menu" else "Select $label",
+                        tint = if (isTriggerFocused || expanded || isFiltered) Color.White else CineTextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "$label:",
+                        color = if (isTriggerFocused || expanded) Color.White.copy(alpha = 0.82f) else CineTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = selectedDisplayText,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Close $label menu" else "Select $label",
+                        tint = if (isTriggerFocused || expanded || isFiltered) Color.White else CineTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
 

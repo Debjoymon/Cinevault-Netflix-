@@ -33,6 +33,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
@@ -824,7 +825,37 @@ object AddonService {
         "Tamil", "Telugu", "Malayalam", "Kannada", "Bengali", "Punjabi", "Marathi"
     )
 
-    private val SIZE_REGEX = Regex("\\b\\d+(?:\\.\\d+)?\\s*(?:TiB|TB|GiB|GB|MiB|MB)\\b", RegexOption.IGNORE_CASE)
+    private val SIZE_REGEX = Regex("\\b\\d+(?:[.,]\\d+)?\\s*(?:TiB|TB|GiB|GB|MiB|MB)\\b", RegexOption.IGNORE_CASE)
+    private val CODEC_HEVC_REGEX = Regex("(?<![a-z0-9])(?:x265|hevc|h[ ._-]?265)(?![a-z0-9])")
+    private val CODEC_H264_REGEX = Regex("(?<![a-z0-9])(?:x264|h[ ._-]?264|avc)(?![a-z0-9])")
+    private val CODEC_AV1_REGEX = Regex("(?<![a-z0-9])av1(?![a-z0-9])")
+
+    private val RELEASE_REMUX_REGEX = Regex("(?<![a-z0-9])(?:bd[ ._-]?remux|uhd[ ._-]?remux|remux)(?![a-z0-9])")
+    private val RELEASE_BLURAY_REGEX = Regex("(?<![a-z0-9])(?:blu[ ._-]?ray|bdrip|brrip|uhdbd)(?![a-z0-9])")
+    private val RELEASE_WEBDL_REGEX = Regex("(?<![a-z0-9])(?:web[ ._-]?dl|webdl)(?![a-z0-9])")
+    private val RELEASE_WEBRIP_REGEX = Regex("(?<![a-z0-9])(?:web[ ._-]?rip|webrip)(?![a-z0-9])")
+    private val RELEASE_WEB_REGEX = Regex("(?<![a-z0-9])web(?![a-z0-9])")
+    private val RELEASE_HDTV_REGEX = Regex("(?<![a-z0-9])hdtv(?![a-z0-9])")
+    private val RELEASE_HDRIP_REGEX = Regex("(?<![a-z0-9])hdrip(?![a-z0-9])")
+    private val RELEASE_CAM_REGEX = Regex("(?<![a-z0-9])(?:cam|camrip|hdcam|hdts|telesync|telecine|tsrip)(?![a-z0-9])")
+
+    private val AUDIO_ATMOS_REGEX = Regex("(?<![a-z0-9])atmos(?![a-z0-9])")
+    private val AUDIO_DTSX_REGEX = Regex("(?<![a-z0-9])dts[ .:_-]?x(?![a-z0-9])")
+    private val AUDIO_DTSHD_REGEX = Regex("(?<![a-z0-9])dts[ ._-]?hd(?:[ ._-]?ma)?(?![a-z0-9])")
+    private val AUDIO_TRUEHD_REGEX = Regex("(?<![a-z0-9])true[ ._-]?hd(?![a-z0-9])")
+    private val AUDIO_DDP_REGEX = Regex("(?<![a-z0-9])(?:ddp|dd\\+|e[ ._-]?ac[ ._-]?3|eac3)(?![a-z0-9])")
+    private val AUDIO_DTS_REGEX = Regex("(?<![a-z0-9])dts(?![a-z0-9])")
+    private val AUDIO_AC3_REGEX = Regex("(?<![a-z0-9])(?:dd5\\.1|dd[ ._-]?5\\.1|ac[ ._-]?3|dolby[ ._-]?digital)(?![a-z0-9])")
+    private val AUDIO_FLAC_REGEX = Regex("(?<![a-z0-9])flac(?![a-z0-9])")
+    private val AUDIO_OPUS_REGEX = Regex("(?<![a-z0-9])opus(?![a-z0-9])")
+    private val AUDIO_AAC_REGEX = Regex("(?<![a-z0-9])aac(?![a-z0-9])")
+    private val AUDIO_71_REGEX = Regex("(?<![a-z0-9])7\\.1(?![a-z0-9])")
+    private val AUDIO_51_REGEX = Regex("(?<![a-z0-9])5\\.1(?![a-z0-9])")
+    private val AUDIO_20_REGEX = Regex("(?<![a-z0-9])2\\.0(?![a-z0-9])")
+    private val VIDEO_EXT_REGEX = Regex("\\.(?:mkv|mp4|m4v|avi|mov|ts|m2ts|webm|flv|wmv)$", RegexOption.IGNORE_CASE)
+    private val RES_TOKEN_STRIP_REGEX = Regex("(?i)(?<![a-z0-9])(?:2160p|4k|uhd|1080[pi]|720p|480p|576p|sd)(?![a-z0-9])")
+    private val STAT_LINE_PREFIX_REGEX = Regex("^(?:👤|💾|⚙️?|🔍|🌐|🔊|📦|⚡|🕒|🌱|🧲)")
+    private val FILE_LINE_PREFIX_REGEX = Regex("^(?:📁|📄|🎬|🎞️?|🎥|▶|•|\\|)+\\s*")
 
     private val json by lazy {
         Json {
@@ -878,7 +909,9 @@ object AddonService {
 
     @Serializable
     private data class RawBehaviorHints(
-        val proxyHeaders: RawProxyHeaders? = null
+        val proxyHeaders: RawProxyHeaders? = null,
+        val filename: String? = null,
+        val videoSize: Long? = null
     )
 
     @Serializable
@@ -1157,9 +1190,38 @@ object AddonService {
         }
 
         val codec = when {
-            lower.contains("x265") || lower.contains("hevc") || lower.contains("h.265") -> "HEVC"
-            lower.contains("x264") || lower.contains("h.264") || lower.contains("avc") -> "H.264"
-            lower.contains("av1") -> "AV1"
+            CODEC_HEVC_REGEX.containsMatchIn(lower) -> "HEVC"
+            CODEC_H264_REGEX.containsMatchIn(lower) -> "H.264"
+            CODEC_AV1_REGEX.containsMatchIn(lower) -> "AV1"
+            else -> null
+        }
+
+        val releaseType = when {
+            RELEASE_REMUX_REGEX.containsMatchIn(lower) -> "Remux"
+            RELEASE_BLURAY_REGEX.containsMatchIn(lower) -> "BluRay"
+            RELEASE_WEBDL_REGEX.containsMatchIn(lower) -> "WEB-DL"
+            RELEASE_WEBRIP_REGEX.containsMatchIn(lower) -> "WEBRip"
+            RELEASE_WEB_REGEX.containsMatchIn(lower) -> "WEB-DL"
+            RELEASE_HDTV_REGEX.containsMatchIn(lower) -> "HDTV"
+            RELEASE_HDRIP_REGEX.containsMatchIn(lower) -> "HDRip"
+            RELEASE_CAM_REGEX.containsMatchIn(lower) -> "CAM"
+            else -> null
+        }
+
+        val audioFormat = when {
+            AUDIO_ATMOS_REGEX.containsMatchIn(lower) -> "Atmos"
+            AUDIO_DTSX_REGEX.containsMatchIn(lower) -> "DTS:X"
+            AUDIO_DTSHD_REGEX.containsMatchIn(lower) -> "DTS-HD"
+            AUDIO_TRUEHD_REGEX.containsMatchIn(lower) -> "TrueHD"
+            AUDIO_DDP_REGEX.containsMatchIn(lower) -> if (AUDIO_51_REGEX.containsMatchIn(lower)) "DD+ 5.1" else "DD+"
+            AUDIO_DTS_REGEX.containsMatchIn(lower) -> "DTS"
+            AUDIO_AC3_REGEX.containsMatchIn(lower) -> if (AUDIO_51_REGEX.containsMatchIn(lower)) "DD 5.1" else "AC3"
+            AUDIO_FLAC_REGEX.containsMatchIn(lower) -> "FLAC"
+            AUDIO_OPUS_REGEX.containsMatchIn(lower) -> "Opus"
+            AUDIO_AAC_REGEX.containsMatchIn(lower) -> "AAC"
+            AUDIO_71_REGEX.containsMatchIn(lower) -> "7.1"
+            AUDIO_51_REGEX.containsMatchIn(lower) -> "5.1"
+            AUDIO_20_REGEX.containsMatchIn(lower) -> "2.0"
             else -> null
         }
 
@@ -1183,9 +1245,20 @@ object AddonService {
             audioTags.add("Hindi")
         }
 
-        val sizeLabel = SIZE_REGEX.find(combined)?.value
-        val sizeBytes = SourceFilterEngine.parseSizeString(sizeLabel ?: combined)
+        val hintSizeBytes = raw.behaviorHints?.videoSize?.takeIf { it > 0L } ?: 0L
+        val rawSizeMatch = SIZE_REGEX.find(combined)?.value?.replace(',', '.')
+        val sizeBytes = SourceFilterEngine.parseSizeString(rawSizeMatch ?: combined)
+            .takeIf { it > 0L }
+            ?: hintSizeBytes
+        val sizeLabel = rawSizeMatch ?: formatStreamSize(hintSizeBytes)
         val videoFormatTags = SourceFilterEngine.extractVideoFormatTags(lower)
+        val fileName = extractStreamFileName(
+            hintFilename = raw.behaviorHints?.filename,
+            detailText = detailText,
+            primaryTitle = primaryTitle,
+            addonName = addonName,
+            streamUrl = streamUrl
+        )
         val blockedHeaders = setOf("host", "content-length", "range", "connection", "accept-encoding")
         val safeHeaders = raw.behaviorHints?.proxyHeaders?.request
             ?.entries
@@ -1209,13 +1282,16 @@ object AddonService {
             addonName = addonName,
             title = primaryTitle,
             subtitle = detailText.ifEmpty { addonName },
+            fileName = fileName,
             url = streamUrl,
             externalUrl = extUrl,
             infoHash = raw.infoHash,
             fileIdx = raw.fileIdx,
             resolution = resolution,
+            releaseType = releaseType,
             codec = codec,
             videoFormatTags = videoFormatTags,
+            audioFormat = audioFormat,
             audioTags = audioTags,
             sizeLabel = sizeLabel,
             sizeBytes = sizeBytes,
@@ -1224,5 +1300,73 @@ object AddonService {
             incompatibilityReason = reason,
             requestHeaders = safeHeaders
         )
+    }
+
+    private fun formatStreamSize(bytes: Long): String? {
+        if (bytes <= 0L) return null
+        val gb = bytes / 1_073_741_824.0
+        if (gb >= 1.0) return String.format(Locale.US, "%.2f GB", gb).replace(".00 GB", " GB")
+        val mb = bytes / 1_048_576.0
+        return if (mb >= 1.0) String.format(Locale.US, "%.0f MB", mb) else null
+    }
+
+    private fun extractStreamFileName(
+        hintFilename: String?,
+        detailText: String,
+        primaryTitle: String,
+        addonName: String,
+        streamUrl: String?
+    ): String? {
+        hintFilename?.trim()?.takeIf { it.isNotBlank() }?.let { rawHint ->
+            val tail = rawHint.substringAfterLast('/').substringAfterLast('\\').trim()
+            if (tail.isNotBlank()) return tail
+        }
+
+        if (detailText.isNotBlank()) {
+            val lines = detailText.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
+            val candidate = lines.firstOrNull { line ->
+                !STAT_LINE_PREFIX_REGEX.containsMatchIn(line) &&
+                    !line.equals(addonName, ignoreCase = true)
+            } ?: lines.firstOrNull()
+            val cleaned = candidate
+                ?.replace(FILE_LINE_PREFIX_REGEX, "")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && !it.equals(addonName, ignoreCase = true) }
+            if (cleaned != null) {
+                val tail = if (cleaned.contains('/') && VIDEO_EXT_REGEX.containsMatchIn(cleaned)) {
+                    cleaned.substringAfterLast('/').trim()
+                } else {
+                    cleaned
+                }
+                if (tail.isNotBlank()) return tail
+            }
+        }
+
+        if (!streamUrl.isNullOrBlank()) {
+            val rawSegment = streamUrl
+                .substringBefore('?')
+                .substringBefore('#')
+                .substringAfterLast('/')
+            if (rawSegment.isNotBlank()) {
+                val decoded = runCatching { URLDecoder.decode(rawSegment, "UTF-8") }.getOrDefault(rawSegment).trim()
+                if (decoded.isNotBlank() && VIDEO_EXT_REGEX.containsMatchIn(decoded)) {
+                    return decoded
+                }
+            }
+        }
+
+        // Strip redundant add-on name and resolution from raw.name fallback so neither repeats in the UI.
+        var fallback = primaryTitle.replace('\n', ' ').trim()
+        if (addonName.isNotBlank()) {
+            fallback = fallback.replace(Regex(Regex.escape(addonName), RegexOption.IGNORE_CASE), "")
+        }
+        fallback = fallback
+            .replace(RES_TOKEN_STRIP_REGEX, "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim(' ', '-', '|', '·', '•', ':', '/', '[', ']')
+        return fallback.takeIf { it.isNotBlank() }
     }
 }

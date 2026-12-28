@@ -87,7 +87,9 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineOverlayScrim
 import com.cinevault.tv.ui.theme.CineSuccess
+import com.cinevault.tv.ui.theme.CineSuccessSoft
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineTextBody
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.CineWarningBorder
@@ -699,8 +701,9 @@ internal fun SourcesDrawerDialog(
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
         val isCompact = maxWidth < 800.dp || maxHeight <= 500.dp
-        val drawerWidth = (maxWidth * 0.48f).coerceIn(300.dp, 520.dp)
-        val drawerPad = if (isCompact) 18.dp else 24.dp
+        val drawerWidth = (maxWidth * 0.50f).coerceIn(320.dp, 540.dp)
+        val drawerPad = if (isCompact) 16.dp else 22.dp
+        val fitFiltersSingleRow = drawerWidth >= 340.dp
         Column(
             modifier = Modifier
                 .width(drawerWidth)
@@ -785,46 +788,101 @@ internal fun SourcesDrawerDialog(
             }
 
             if (sources.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup()
-                ) {
-                    CineFilterDropdown(
-                        label = "Source",
-                        selectedOption = selectedSource,
-                        options = sourceOptions,
-                        onSelectOption = { selectedSource = it },
-                        isFiltered = selectedSource != "All",
-                        optionBadge = { option -> (sourceCountMap[option] ?: 0).toString() }
-                    )
-                    CineFilterDropdown(
-                        label = "Audio",
-                        selectedOption = selectedAudio,
-                        options = audioOptions,
-                        onSelectOption = { selectedAudio = it },
-                        isFiltered = selectedAudio != "All",
-                        optionBadge = { option -> (audioCountMap[option] ?: 0).toString() }
-                    )
-                    CineFilterDropdown(
-                        label = "Quality",
-                        selectedOption = selectedRes,
-                        options = resOptions,
-                        onSelectOption = { selectedRes = it },
-                        isFiltered = selectedRes != "All",
-                        optionBadge = { option -> (resCountMap[option] ?: 0).toString() }
-                    )
-                    CineFilterDropdown(
-                        label = "Sort",
-                        selectedOption = selectedSort.label,
-                        selectedDisplayText = selectedSort.shortLabel,
-                        options = sortOptions,
-                        onSelectOption = { selectedSort = SourceDrawerSort.fromLabel(it) },
-                        isFiltered = selectedSort != SourceDrawerSort.DEFAULT
-                    )
+                Spacer(modifier = Modifier.height(12.dp))
+                if (fitFiltersSingleRow) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusGroup()
+                    ) {
+                        CineFilterDropdown(
+                            label = "Source",
+                            selectedOption = selectedSource,
+                            options = sourceOptions,
+                            onSelectOption = { selectedSource = it },
+                            isFiltered = selectedSource != "All",
+                            compact = true,
+                            optionBadge = { option -> (sourceCountMap[option] ?: 0).toString() },
+                            modifier = Modifier.weight(1f),
+                            triggerModifier = Modifier.fillMaxWidth()
+                        )
+                        CineFilterDropdown(
+                            label = "Audio",
+                            selectedOption = selectedAudio,
+                            options = audioOptions,
+                            onSelectOption = { selectedAudio = it },
+                            isFiltered = selectedAudio != "All",
+                            compact = true,
+                            optionBadge = { option -> (audioCountMap[option] ?: 0).toString() },
+                            modifier = Modifier.weight(1f),
+                            triggerModifier = Modifier.fillMaxWidth()
+                        )
+                        CineFilterDropdown(
+                            label = "Quality",
+                            selectedOption = selectedRes,
+                            options = resOptions,
+                            onSelectOption = { selectedRes = it },
+                            isFiltered = selectedRes != "All",
+                            compact = true,
+                            optionBadge = { option -> (resCountMap[option] ?: 0).toString() },
+                            modifier = Modifier.weight(1f),
+                            triggerModifier = Modifier.fillMaxWidth()
+                        )
+                        CineFilterDropdown(
+                            label = "Sort",
+                            selectedOption = selectedSort.label,
+                            selectedDisplayText = selectedSort.shortLabel,
+                            options = sortOptions,
+                            onSelectOption = { selectedSort = SourceDrawerSort.fromLabel(it) },
+                            isFiltered = selectedSort != SourceDrawerSort.DEFAULT,
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                            triggerModifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusGroup()
+                    ) {
+                        CineFilterDropdown(
+                            label = "Source",
+                            selectedOption = selectedSource,
+                            options = sourceOptions,
+                            onSelectOption = { selectedSource = it },
+                            isFiltered = selectedSource != "All",
+                            optionBadge = { option -> (sourceCountMap[option] ?: 0).toString() }
+                        )
+                        CineFilterDropdown(
+                            label = "Audio",
+                            selectedOption = selectedAudio,
+                            options = audioOptions,
+                            onSelectOption = { selectedAudio = it },
+                            isFiltered = selectedAudio != "All",
+                            optionBadge = { option -> (audioCountMap[option] ?: 0).toString() }
+                        )
+                        CineFilterDropdown(
+                            label = "Quality",
+                            selectedOption = selectedRes,
+                            options = resOptions,
+                            onSelectOption = { selectedRes = it },
+                            isFiltered = selectedRes != "All",
+                            optionBadge = { option -> (resCountMap[option] ?: 0).toString() }
+                        )
+                        CineFilterDropdown(
+                            label = "Sort",
+                            selectedOption = selectedSort.label,
+                            selectedDisplayText = selectedSort.shortLabel,
+                            options = sortOptions,
+                            onSelectOption = { selectedSort = SourceDrawerSort.fromLabel(it) },
+                            isFiltered = selectedSort != SourceDrawerSort.DEFAULT
+                        )
+                    }
                 }
             }
 
@@ -994,6 +1052,12 @@ internal fun SourcesDrawerDialog(
     }
 }
 
+private data class SourceSmallTag(
+    val text: String,
+    val accent: Color? = null
+)
+
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceDrawerRowItem(
     stream: ParsedStream,
@@ -1004,35 +1068,50 @@ internal fun SourceDrawerRowItem(
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
 
-    val specLine = remember(stream.id) {
-        buildString {
-            stream.codec?.let { append(it) }
-            val tags = stream.audioTags
-            val maxTags = minOf(tags.size, 4)
-            for (i in 0 until maxTags) {
-                if (isNotEmpty()) append(" · ")
-                append(tags[i])
-            }
-            if (tags.size > maxTags) {
-                append(" +").append(tags.size - maxTags)
-            }
-            stream.sizeLabel?.let {
-                if (isNotEmpty()) append(" · ")
-                append(it)
-            }
-        }
+    val displayAddon = remember(stream.id) {
+        stream.addonName.trim()
     }
 
-    val metaLine = remember(stream.id) {
-        val hasAddon = stream.addonName.isNotBlank()
-        val hasSub = stream.subtitle.isNotBlank() &&
-            stream.subtitle != stream.title &&
-            stream.subtitle != stream.addonName
-        when {
-            hasAddon && hasSub -> "${stream.addonName} · ${stream.subtitle}"
-            hasAddon -> stream.addonName
-            hasSub -> stream.subtitle
-            else -> ""
+    val displayFileName = remember(stream.id) {
+        stream.fileName?.trim()?.takeIf { it.isNotBlank() }
+            ?: stream.subtitle
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() && !it.equals(displayAddon, ignoreCase = true) }
+            ?: ""
+    }
+
+    val detailTags = remember(stream.id) {
+        buildList {
+            stream.sizeLabel?.takeIf { it.isNotBlank() }?.let {
+                add(SourceSmallTag(text = it))
+            }
+            stream.releaseType?.takeIf { it.isNotBlank() }?.let { rel ->
+                val accent = when (rel) {
+                    "Remux", "BluRay" -> CineSuccessSoft
+                    "CAM" -> CineWarningSoft
+                    else -> null
+                }
+                add(SourceSmallTag(text = rel, accent = accent))
+            }
+            stream.codec?.takeIf { it.isNotBlank() }?.let {
+                add(SourceSmallTag(text = it))
+            }
+            for (i in 0 until stream.videoFormatTags.size) {
+                val fmtTag = stream.videoFormatTags[i]
+                add(SourceSmallTag(text = fmtTag, accent = if (fmtTag == "DV") CineGold else CineInfo))
+            }
+            stream.audioFormat?.takeIf { it.isNotBlank() }?.let {
+                add(SourceSmallTag(text = it))
+            }
+            val langs = stream.audioTags
+            val maxLangs = minOf(langs.size, 3)
+            for (i in 0 until maxLangs) {
+                add(SourceSmallTag(text = langs[i]))
+            }
+            if (langs.size > maxLangs) {
+                add(SourceSmallTag(text = "+${langs.size - maxLangs}"))
+            }
         }
     }
 
@@ -1050,7 +1129,7 @@ internal fun SourceDrawerRowItem(
     val borderWidth = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
             .fillMaxWidth()
             .clip(SOURCE_ROW_SHAPE)
@@ -1063,9 +1142,9 @@ internal fun SourceDrawerRowItem(
                 role = Role.Button,
                 onClick = { onSelect(stream) }
             )
-            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .padding(horizontal = 13.dp, vertical = 10.dp)
     ) {
-        if (isPlayingNow || stream.resolution != null || stream.videoFormatTags.isNotEmpty() || specLine.isNotEmpty()) {
+        if (isPlayingNow || stream.resolution != null || displayAddon.isNotEmpty()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1075,7 +1154,7 @@ internal fun SourceDrawerRowItem(
                     Text(
                         text = "PLAYING",
                         color = CineOnAccent,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         modifier = Modifier
@@ -1088,7 +1167,7 @@ internal fun SourceDrawerRowItem(
                     Text(
                         text = res,
                         color = CineObsidian,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         modifier = Modifier
@@ -1097,29 +1176,12 @@ internal fun SourceDrawerRowItem(
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
-                for (i in 0 until stream.videoFormatTags.size) {
-                    val fmtTag = stream.videoFormatTags[i]
-                    val isDv = fmtTag == "DV"
-                    val badgeAccent = if (isDv) CineGold else CineInfo
+                if (displayAddon.isNotEmpty()) {
                     Text(
-                        text = fmtTag,
-                        color = badgeAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(SOURCE_BADGE_SHAPE)
-                            .background(badgeAccent.copy(alpha = 0.16f))
-                            .border(0.75.dp, badgeAccent.copy(alpha = 0.65f), SOURCE_BADGE_SHAPE)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
-                }
-                if (specLine.isNotEmpty()) {
-                    Text(
-                        text = specLine,
+                        text = displayAddon,
                         color = if (isFocused) Color.White else CineTextSecondary,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -1128,23 +1190,46 @@ internal fun SourceDrawerRowItem(
             }
         }
 
-        Text(
-            text = stream.title,
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = if (isPlayingNow || isFocused) FontWeight.Bold else FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        if (metaLine.isNotEmpty()) {
+        if (displayFileName.isNotEmpty()) {
             Text(
-                text = metaLine,
-                color = CineTextSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
+                text = displayFileName,
+                color = Color.White,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                fontWeight = if (isPlayingNow || isFocused) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+
+        if (detailTags.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                for (i in 0 until detailTags.size) {
+                    val tag = detailTags[i]
+                    val accent = tag.accent
+                    val textColor = accent ?: if (isFocused) Color.White else CineTextBody
+                    val bgColor = accent?.copy(alpha = 0.14f) ?: Color.White.copy(alpha = 0.08f)
+                    val tagBorder = accent?.copy(alpha = 0.55f) ?: Color.White.copy(alpha = 0.18f)
+                    Text(
+                        text = tag.text,
+                        color = textColor,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = if (accent != null) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(SOURCE_BADGE_SHAPE)
+                            .background(bgColor)
+                            .border(0.75.dp, tagBorder, SOURCE_BADGE_SHAPE)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
     }
 }

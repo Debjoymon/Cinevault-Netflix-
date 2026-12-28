@@ -546,10 +546,12 @@ internal fun TVShowcaseHomeContent(
         // Full-bleed edge-to-edge hero backdrop spans top of screen down behind the peeking first row.
         val heroCanvasHeight = (viewportHeight * 0.78f).coerceIn(290.dp, 640.dp)
         // First content row peeks cleanly in the lower third over the hero's bottom fade.
-        val heroRowStartY = (viewportHeight * 0.67f).coerceIn(248.dp, 500.dp)
+        val firstRowIsContinue = rows.firstOrNull()?.isContinueWatching == true
+        val heroRowStartY = (viewportHeight * if (firstRowIsContinue) 0.61f else 0.67f)
+            .coerceIn(248.dp, 500.dp)
         val heroShiftPx = with(density) { (heroRowStartY - topPadding).coerceAtLeast(0.dp).toPx() }
         val cardHeight = (viewportHeight * 0.42f).coerceIn(148.dp, 260.dp)
-        val continueCardHeight = (cardHeight * 0.72f).coerceIn(112.dp, 174.dp)
+        val continueCardHeight = (cardHeight * 0.62f).coerceIn(112.dp, 150.dp)
         val continueCardWidth = (continueCardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.42f)
         val platformTileHeight = (viewportHeight * 0.145f).coerceIn(66.dp, 82.dp)
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
