@@ -108,21 +108,29 @@ private val HeroEaseOutCubic = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 private val NetflixLeftScrim = Brush.horizontalGradient(
     colorStops = arrayOf(
-        0.0f to Color.Black.copy(alpha = 0.94f),
-        0.28f to Color.Black.copy(alpha = 0.78f),
-        0.54f to Color.Black.copy(alpha = 0.34f),
-        0.78f to Color.Transparent,
+        0.0f to CineObsidian.copy(alpha = 0.95f),
+        0.22f to CineObsidian.copy(alpha = 0.80f),
+        0.42f to CineObsidian.copy(alpha = 0.48f),
+        0.60f to CineObsidian.copy(alpha = 0.18f),
+        0.76f to CineObsidian.copy(alpha = 0.04f),
+        0.88f to Color.Transparent,
         1.0f to Color.Transparent
     )
 )
 
 private val NetflixVerticalScrim = Brush.verticalGradient(
     colorStops = arrayOf(
-        0.0f to Color.Black.copy(alpha = 0.56f),
-        0.22f to Color.Transparent,
-        0.56f to Color.Transparent,
-        0.80f to Color.Black.copy(alpha = 0.72f),
-        0.94f to CineObsidian.copy(alpha = 0.96f),
+        0.0f to CineObsidian.copy(alpha = 0.68f),
+        0.12f to CineObsidian.copy(alpha = 0.34f),
+        0.26f to Color.Transparent,
+        0.40f to Color.Transparent,
+        0.52f to CineObsidian.copy(alpha = 0.08f),
+        0.62f to CineObsidian.copy(alpha = 0.24f),
+        0.72f to CineObsidian.copy(alpha = 0.48f),
+        0.81f to CineObsidian.copy(alpha = 0.74f),
+        0.88f to CineObsidian.copy(alpha = 0.90f),
+        0.94f to CineObsidian.copy(alpha = 0.98f),
+        0.98f to CineObsidian,
         1.0f to CineObsidian
     )
 )
@@ -361,11 +369,7 @@ fun CinematicHeroBanner(
             }
         }
 
-        // Layer 2: Stationary edge scrims so dark vignette never flickers or double-darkens during transitions
-        Box(modifier = Modifier.fillMaxSize().background(NetflixLeftScrim))
-        Box(modifier = Modifier.fillMaxSize().background(NetflixVerticalScrim))
-
-        // Dynamic ambient cinema glow tinted from the active poster palette (pure draw phase)
+        // Layer 2: Dynamic ambient cinema glow sits underneath the obsidian scrims so it never tints or clips the bottom seam
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -378,8 +382,8 @@ fun CinematicHeroBanner(
                                 0.48f to glow.copy(alpha = 0.07f),
                                 1.0f to Color.Transparent
                             ),
-                            center = Offset(size.width * 0.16f, size.height * 0.78f),
-                            radius = size.maxDimension * 0.65f
+                            center = Offset(size.width * 0.16f, size.height * 0.72f),
+                            radius = size.maxDimension * 0.58f
                         )
                     )
                     drawRect(
@@ -394,6 +398,10 @@ fun CinematicHeroBanner(
                     )
                 }
         )
+
+        // Stationary edge scrims fade smoothly into pure CineObsidian so no hard edge appears against the background
+        Box(modifier = Modifier.fillMaxSize().background(NetflixLeftScrim))
+        Box(modifier = Modifier.fillMaxSize().background(NetflixVerticalScrim))
 
         // Layer 3: Choreographed editorial title, logo & metadata with crisp upward glide-in
         val buttonRowReserve = if (hasResume) 80.dp else 62.dp

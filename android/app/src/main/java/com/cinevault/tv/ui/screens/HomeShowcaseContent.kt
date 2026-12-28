@@ -94,6 +94,7 @@ import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.ui.components.CinematicHeroBanner
+import com.cinevault.tv.ui.components.ContinueWatchingRowTV
 import com.cinevault.tv.ui.components.PLATFORM_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
@@ -548,6 +549,8 @@ internal fun TVShowcaseHomeContent(
         val heroRowStartY = (viewportHeight * 0.67f).coerceIn(248.dp, 500.dp)
         val heroShiftPx = with(density) { (heroRowStartY - topPadding).coerceAtLeast(0.dp).toPx() }
         val cardHeight = (viewportHeight * 0.42f).coerceIn(148.dp, 260.dp)
+        val continueCardHeight = (cardHeight * 0.72f).coerceIn(112.dp, 174.dp)
+        val continueCardWidth = (continueCardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.42f)
         val platformTileHeight = (viewportHeight * 0.145f).coerceIn(66.dp, 82.dp)
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
         val posterWidth = (cardHeight * 0.65f).coerceIn(98.dp, 174.dp)
@@ -556,6 +559,7 @@ internal fun TVShowcaseHomeContent(
         val viewportHInt = with(density) { viewportHeight.roundToPx() }.coerceAtLeast(1)
         val topPadPx = with(density) { topPadding.toPx() }
         val collapsedRowHPx = with(density) { (SHOWCASE_ROW_TITLE_HEIGHT + cardHeight).toPx() }
+        val continueRowHPx = with(density) { (SHOWCASE_ROW_TITLE_HEIGHT + continueCardHeight).toPx() }
         val platformRowHPx = with(density) { (PLATFORM_ROW_TITLE_HEIGHT + platformTileHeight + 4.dp).toPx() }
         val metaHPx = with(density) { SHOWCASE_META_HEIGHT.toPx() }
         val rowSpacingPx = with(density) { SHOWCASE_ROW_SPACING.toPx() }
@@ -858,6 +862,35 @@ internal fun TVShowcaseHomeContent(
                                         }
                                     }
                                 )
+                            } else if (row.isContinueWatching) {
+                                ContinueWatchingRowTV(
+                                    row = row,
+                                    progressByKey = progressByKey,
+                                    isRowActive = isRowActive,
+                                    rowExpandProvider = rowExpandProvider,
+                                    isContentFocusedProvider = isContentFocusedProvider,
+                                    isContentFocused = isContentFocused,
+                                    selectedColIndex = selectedCol,
+                                    snapToken = snapToken,
+                                    horizontalPadding = horizontalPadding,
+                                    cardWidth = continueCardWidth,
+                                    cardHeight = continueCardHeight,
+                                    onTapCard = { col ->
+                                        runCatching { stageFocusRequester.requestFocus() }
+                                        isHeroActive = false
+                                        val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
+                                        if (rowIndex == latestActiveRow && col == curCol) {
+                                            row.items.getOrNull(col)?.let { activateCard(row, it) }
+                                        } else {
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[row.id] = col
+                                        }
+                                    },
+                                    onLongPressCard = { col: Int ->
+                                        val target = row.items.getOrNull(col)
+                                        if (target != null) latestOnRemove(target)
+                                    }
+                                )
                             } else {
                                 ShowcaseRowTV(
                                     row = row,
@@ -894,14 +927,7 @@ internal fun TVShowcaseHomeContent(
                                             }
                                         }
                                     },
-                                    onLongPressCard = if (row.isContinueWatching) {
-                                        { col: Int ->
-                                            val target = row.items.getOrNull(col)
-                                            if (target != null) latestOnRemove(target)
-                                        }
-                                    } else {
-                                        null
-                                    }
+                                    onLongPressCard = null
                                 )
                             }
                         }
@@ -936,9 +962,14 @@ internal fun TVShowcaseHomeContent(
                                 if (k == k0) camY0 = acc
                                 if (k == k1) camY1 = acc
                                 val isPlat = rows[k].isPlatformRow
-                                val baseH = if (isPlat) platformRowHPx else collapsedRowHPx
+                                val isContinue = rows[k].isContinueWatching
+                                val baseH = when {
+                                    isPlat -> platformRowHPx
+                                    isContinue -> continueRowHPx
+                                    else -> collapsedRowHPx
+                                }
                                 val rowFactor = (1f - abs(k - vp)).coerceIn(0f, 1f)
-                                val extraMeta = if (isPlat) 0f else activeMetaH * rowFactor
+                                val extraMeta = if (isPlat || isContinue) 0f else activeMetaH * rowFactor
                                 acc += baseH + extraMeta + rowSpacingPx
                             }
                             val frac = (vp - k0).coerceIn(0f, 1f)
@@ -964,6 +995,9 @@ internal fun TVShowcaseHomeContent(
 private val StageBottomFadeBrush = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
+        0.35f to CineObsidian.copy(alpha = 0.18f),
+        0.65f to CineObsidian.copy(alpha = 0.54f),
+        0.86f to CineObsidian.copy(alpha = 0.86f),
         1.0f to CineObsidian
     )
 )
