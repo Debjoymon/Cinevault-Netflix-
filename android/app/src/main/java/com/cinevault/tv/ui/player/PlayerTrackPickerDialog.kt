@@ -2,12 +2,20 @@ package com.cinevault.tv.ui.player
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,7 +38,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
@@ -43,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,15 +62,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,6 +99,7 @@ import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
+import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -89,9 +107,41 @@ import com.cinevault.tv.ui.theme.CineError
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurface
-import com.cinevault.tv.ui.theme.CineSurfaceElevated
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+
+private val GlassDrawerBackground = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color(0xA814171F),
+        0.5f to Color(0x8C0E1117),
+        1.0f to Color(0xB30B0D12)
+    )
+)
+
+private val GlassDrawerBorderBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.White.copy(alpha = 0.28f),
+        0.35f to Color.White.copy(alpha = 0.14f),
+        1.0f to Color.White.copy(alpha = 0.08f)
+    )
+)
+
+private val GlassDrawerSpecularRim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.22f to Color.White.copy(alpha = 0.28f),
+        0.50f to Color.White.copy(alpha = 0.36f),
+        0.78f to Color.White.copy(alpha = 0.28f),
+        1.0f to Color.Transparent
+    )
+)
+
+private val GlassRowResting = Color.White.copy(alpha = 0.06f)
+private val GlassRowFocused = Color.White.copy(alpha = 0.18f)
+private val GlassRowBorder = Color.White.copy(alpha = 0.12f)
+private val GlassDrawerShape = RoundedCornerShape(18.dp)
+private val GlassTabContainerShape = RoundedCornerShape(10.dp)
+private val GlassTabItemShape = RoundedCornerShape(8.dp)
 
 @kotlin.OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -119,9 +169,11 @@ internal fun AudioSubtitleSwitcherDialog(
     val isFfmpegAudioDecoder by engine.isFfmpegAudioDecoder.collectAsState()
     val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
 
+    var activeTab by remember { mutableIntStateOf(if (initialTab == 1) 1 else 0) } // 0 = Subtitles, 1 = Audio
     var showAllLanguagesOverride by remember { mutableStateOf(false) }
     var showSubtitleSettings by remember { mutableStateOf(false) }
     var shouldRestoreSettingsButtonFocus by remember { mutableStateOf(false) }
+    var hasAppliedInitialFocus by remember { mutableStateOf(false) }
 
     val isPreferredFilterEnabled = onlyShowPreferredSubtitles && preferredSubLanguages.isNotEmpty()
     val applyPreferredFilter = isPreferredFilterEnabled && !showAllLanguagesOverride
@@ -171,6 +223,8 @@ internal fun AudioSubtitleSwitcherDialog(
     val audioListState = rememberLazyListState()
     val subtitleListState = rememberLazyListState()
     val doneFocus = remember { FocusRequester() }
+    val subtitlesTabFocus = remember { FocusRequester() }
+    val audioTabFocus = remember { FocusRequester() }
     val selectedAudioFocus = remember { FocusRequester() }
     val selectedSubtitleFocus = remember { FocusRequester() }
     val subtitleSettingsButtonFocus = remember { FocusRequester() }
@@ -222,44 +276,30 @@ internal fun AudioSubtitleSwitcherDialog(
     }
 
     LaunchedEffect(Unit) {
-        if (initialTab == 1 && selectedAudioIdx >= 0) {
-            audioListState.scrollToItem(selectedAudioScrollIndex)
-            withFrameNanos { }
-            val focused = runCatching {
-                selectedAudioFocus.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (!focused) {
-                subtitleListState.scrollToItem(selectedSubtitleScrollIndex)
-                withFrameNanos { }
-                if (!runCatching { selectedSubtitleFocus.requestFocus(); true }.getOrDefault(false)) {
-                    runCatching { doneFocus.requestFocus() }
+        if (activeTab == 1) {
+            if (selectedAudioIdx >= 0) {
+                audioListState.scrollToItem(selectedAudioScrollIndex)
+                val focused = requestFocusWithRetry(focusRequester = selectedAudioFocus, maxAttempts = 8)
+                if (!focused) {
+                    requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 6)
                 }
+            } else {
+                requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 6)
             }
         } else {
             subtitleListState.scrollToItem(selectedSubtitleScrollIndex)
-            withFrameNanos { }
-            val focused = runCatching {
-                selectedSubtitleFocus.requestFocus()
-                true
-            }.getOrDefault(false)
+            val focused = requestFocusWithRetry(focusRequester = selectedSubtitleFocus, maxAttempts = 8)
             if (!focused) {
-                if (selectedAudioIdx >= 0) {
-                    audioListState.scrollToItem(selectedAudioScrollIndex)
-                    withFrameNanos { }
-                }
-                if (!runCatching { selectedAudioFocus.requestFocus(); true }.getOrDefault(false)) {
-                    runCatching { doneFocus.requestFocus() }
-                }
+                requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 6)
             }
         }
+        hasAppliedInitialFocus = true
     }
 
     LaunchedEffect(showSubtitleSettings) {
         if (!showSubtitleSettings && shouldRestoreSettingsButtonFocus) {
             shouldRestoreSettingsButtonFocus = false
-            withFrameNanos { }
-            runCatching { subtitleSettingsButtonFocus.requestFocus() }
+            requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 8)
         }
     }
 
@@ -271,37 +311,49 @@ internal fun AudioSubtitleSwitcherDialog(
         }
     }
 
+    val totalSubCount = visibleEmbeddedSubtitles.size + sortedExternalSubtitles.size
+
     BoxWithConstraints(
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = Alignment.CenterEnd,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = if (showSubtitleSettings) 0.36f else 0.48f))
+            .background(Color.Black.copy(alpha = if (showSubtitleSettings) 0.16f else 0.20f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
     ) {
         val isCompact = maxWidth < 760.dp || maxHeight < 500.dp
-        val hPad = (maxWidth * 0.045f).coerceIn(20.dp, 52.dp)
-        val topPad = if (isCompact) 14.dp else 20.dp
-        val bottomPad = (maxHeight * 0.05f).coerceIn(22.dp, 36.dp)
-        val maxPanelHeight = if (showSubtitleSettings) {
-            (maxHeight * 0.84f).coerceIn(360.dp, 620.dp)
+        val outerPad = if (isCompact) 12.dp else 20.dp
+        val targetDrawerWidth = if (showSubtitleSettings) {
+            (maxWidth * 0.52f).coerceIn(360.dp, 560.dp)
         } else {
-            (maxHeight * 0.80f).coerceIn(320.dp, 560.dp)
+            (maxWidth * 0.44f).coerceIn(320.dp, 460.dp)
         }
-        val columnSpacing = if (isCompact) 14.dp else 24.dp
+        val drawerWidth by animateDpAsState(
+            targetValue = targetDrawerWidth,
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            label = "glassDrawerWidth"
+        )
+        val innerPadH = if (isCompact) 16.dp else 20.dp
+        val innerPadV = if (isCompact) 14.dp else 18.dp
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(maxPanelHeight)
-                .background(Color(if (showSubtitleSettings) 0xE6141416 else 0xF2141416))
-                .border(1.dp, Color.White.copy(alpha = 0.14f))
+                .padding(top = outerPad, bottom = outerPad, end = outerPad)
+                .width(drawerWidth)
+                .fillMaxHeight()
+                .focusGroup()
+                .clip(GlassDrawerShape)
+                .background(GlassDrawerBackground)
+                .border(1.dp, GlassDrawerBorderBrush, GlassDrawerShape)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = GlassDrawerSpecularRim,
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, 1.dp.toPx())
+                    )
+                }
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(
-                    start = hPad,
-                    end = hPad,
-                    top = topPad,
-                    bottom = bottomPad
-                )
+                .padding(horizontal = innerPadH, vertical = innerPadV)
         ) {
             if (showSubtitleSettings) {
                 SubtitleSettingsPanel(
@@ -312,176 +364,235 @@ internal fun AudioSubtitleSwitcherDialog(
                     onDone = onDismiss
                 )
             } else {
-            // Header row
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Audio & Subtitles",
-                    color = CineTextPrimary,
-                    fontSize = if (isCompact) 16.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
+                // Header row: active tab title + quick actions + Done
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isPreferredFilterEnabled && (totalHiddenCount > 0 || showAllLanguagesOverride)) {
-                        CineChip(
-                            text = if (showAllLanguagesOverride) "Preferred Only" else "Show All ($totalHiddenCount)",
-                            isSelected = showAllLanguagesOverride,
-                            onClick = { showAllLanguagesOverride = !showAllLanguagesOverride }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (activeTab == 1) Icons.Default.Audiotrack else Icons.Default.ClosedCaption,
+                            contentDescription = null,
+                            tint = CineAccentRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (activeTab == 1) "Audio" else "Subtitles",
+                            color = CineTextPrimary,
+                            fontSize = if (isCompact) 16.sp else 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (onRefreshExternalSubtitles != null) {
-                        CineTVIconButton(
-                            icon = Icons.Default.Refresh,
-                            contentDescription = "Refresh external subtitles",
-                            size = 36.dp,
-                            onClick = onRefreshExternalSubtitles
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (activeTab == 0 && onRefreshExternalSubtitles != null) {
+                            CineTVIconButton(
+                                icon = Icons.Default.Refresh,
+                                contentDescription = "Refresh external subtitles",
+                                size = 34.dp,
+                                onClick = onRefreshExternalSubtitles
+                            )
+                        }
+                        CineTVButton(
+                            text = "Done",
+                            isPrimary = true,
+                            onClick = onDismiss,
+                            modifier = Modifier.focusRequester(doneFocus)
                         )
                     }
-                    CineTVButton(
-                        text = "Done",
-                        isPrimary = true,
-                        onClick = onDismiss,
-                        modifier = Modifier.focusRequester(doneFocus)
+                }
+
+                Spacer(modifier = Modifier.height(if (isCompact) 10.dp else 12.dp))
+
+                // Segmented frosted-glass tab switcher: Subtitles (0) | Audio (1)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(GlassTabContainerShape)
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), GlassTabContainerShape)
+                        .padding(4.dp)
+                        .focusGroup()
+                ) {
+                    GlassTrackTabButton(
+                        label = "Subtitles",
+                        icon = Icons.Default.ClosedCaption,
+                        countBadge = if (totalSubCount > 0) totalSubCount.toString() else null,
+                        isSelected = activeTab == 0,
+                        allowFocusSelect = hasAppliedInitialFocus,
+                        onSelect = { activeTab = 0 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(subtitlesTabFocus)
+                            .focusProperties {
+                                up = doneFocus
+                                left = FocusRequester.Cancel
+                                right = audioTabFocus
+                            }
+                    )
+                    GlassTrackTabButton(
+                        label = "Audio",
+                        icon = Icons.Default.Audiotrack,
+                        countBadge = if (audioTracks.size > 1) audioTracks.size.toString() else null,
+                        isSelected = activeTab == 1,
+                        allowFocusSelect = hasAppliedInitialFocus,
+                        onSelect = { activeTab = 1 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(audioTabFocus)
+                            .focusProperties {
+                                up = doneFocus
+                                left = subtitlesTabFocus
+                                right = FocusRequester.Cancel
+                            }
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 12.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 10.dp else 12.dp))
 
-            // Two-column body: Audio (left) | Subtitles (right), flexibly sized so Subtitle Styling is never clipped
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(columnSpacing),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                // Column 1: Audio
-                Column(
+                // Active tab content (separate view per tab so the video stays visible)
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(durationMillis = 120, easing = FastOutSlowInEasing))
+                    },
+                    label = "trackPickerTabContent",
                     modifier = Modifier
+                        .fillMaxWidth()
                         .weight(1f)
-                        .fillMaxHeight()
-                ) {
-                    Text(
-                        text = "AUDIO",
-                        color = CineTextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-
-                    LazyColumn(
-                        state = audioListState,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .focusRestorer()
-                    ) {
-                        if (isSoftwareAudioDecoder) {
-                            item(key = "sw_decoder_notice", contentType = "decoder_notice") {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CineAccentRed.copy(alpha = 0.14f))
-                                        .border(1.dp, CineAccentRed.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = null,
-                                        tint = CineAccentRed,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (isFfmpegAudioDecoder) {
-                                            "Using FFmpeg software decoder"
-                                        } else {
-                                            "Using software audio decoder"
-                                        },
-                                        color = CineTextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        } else if (!ffmpegAvailable && currentDecoderMode == AudioDecoderMode.SOFTWARE_FIRST) {
-                            item(key = "ffmpeg_missing_notice", contentType = "decoder_notice") {
-                                Text(
-                                    text = "FFmpeg decoder not bundled; using device decoder.",
-                                    color = CineTextSecondary,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CineCard)
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-
-                        if (audioTracks.isEmpty()) {
-                            item(key = "default_audio_empty", contentType = "track_empty") {
-                                Box(
-                                    contentAlignment = Alignment.CenterStart,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CineCard)
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                                ) {
-                                    Text("Default stream audio", color = CineTextSecondary, fontSize = 14.sp)
-                                }
-                            }
-                        } else {
-                            itemsIndexed(
-                                items = audioTracks,
-                                key = { _, track -> track.id },
-                                contentType = { _, _ -> "audio_track" }
-                            ) { idx, track ->
-                                TrackRowItem(
-                                    title = track.displayName,
-                                    subtitle = track.detailBadge,
-                                    isSelected = track.isSelected,
-                                    isSupported = track.isSupported,
-                                    onClick = {
-                                        engine.selectAudioTrack(track)
-                                        if (!track.isSupported) {
-                                            onDismiss()
-                                        }
-                                    },
-                                    modifier = if (idx == selectedAudioIdx) {
-                                        Modifier.focusRequester(selectedAudioFocus)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                            }
-                        }
-
-                        item(key = "audio_decoder_mode_section", contentType = "decoder_mode_section") {
-                            Column(
+                ) { tab ->
+                    if (tab == 1) {
+                        // AUDIO TAB
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = audioListState,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 8.dp)
+                                    .weight(1f)
+                                    .focusRestorer()
+                            ) {
+                                if (isSoftwareAudioDecoder) {
+                                    item(key = "sw_decoder_notice", contentType = "decoder_notice") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(CineAccentRed.copy(alpha = 0.18f))
+                                                .border(1.dp, CineAccentRed.copy(alpha = 0.50f), RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = CineAccentRed,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = if (isFfmpegAudioDecoder) {
+                                                    "Using FFmpeg software decoder"
+                                                } else {
+                                                    "Using software audio decoder"
+                                                },
+                                                color = CineTextPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                } else if (!ffmpegAvailable && currentDecoderMode == AudioDecoderMode.SOFTWARE_FIRST) {
+                                    item(key = "ffmpeg_missing_notice", contentType = "decoder_notice") {
+                                        Text(
+                                            text = "FFmpeg decoder not bundled; using device decoder.",
+                                            color = CineTextSecondary,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(GlassRowResting)
+                                                .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+
+                                if (audioTracks.isEmpty()) {
+                                    item(key = "default_audio_empty", contentType = "track_empty") {
+                                        Box(
+                                            contentAlignment = Alignment.CenterStart,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(GlassRowResting)
+                                                .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        ) {
+                                            Text("Default stream audio", color = CineTextSecondary, fontSize = 14.sp)
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = audioTracks,
+                                        key = { _, track -> track.id },
+                                        contentType = { _, _ -> "audio_track" }
+                                    ) { idx, track ->
+                                        TrackRowItem(
+                                            title = track.displayName,
+                                            subtitle = track.detailBadge,
+                                            isSelected = track.isSelected,
+                                            isSupported = track.isSupported,
+                                            onClick = {
+                                                engine.selectAudioTrack(track)
+                                                if (!track.isSupported) {
+                                                    onDismiss()
+                                                }
+                                            },
+                                            modifier = if (idx == selectedAudioIdx) {
+                                                Modifier.focusRequester(selectedAudioFocus)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Glass hairline + Decoder selector pinned cleanly at bottom of Audio tab
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = "DECODER",
                                     color = CineTextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
                                 )
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -497,272 +608,354 @@ internal fun AudioSubtitleSwitcherDialog(
                                 }
                             }
                         }
-                    }
-                }
-
-                // Subtle column divider
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(Color.White.copy(alpha = 0.12f))
-                )
-
-                // Column 2: Subtitles
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                ) {
-                    val totalSubCount = visibleEmbeddedSubtitles.size + sortedExternalSubtitles.size
-                    Text(
-                        text = if (totalSubCount > 0) "SUBTITLES ($totalSubCount)" else "SUBTITLES",
-                        color = CineTextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-
-                    LazyColumn(
-                        state = subtitleListState,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .focusRestorer()
-                    ) {
-                        item(key = "sub_off", contentType = "subtitle_track") {
-                            TrackRowItem(
-                                title = "Off",
-                                subtitle = "Disable subtitles",
-                                isSelected = !hasSelectedSubtitle,
-                                onClick = { engine.selectSubtitleTrack(null) },
-                                modifier = if (targetSubIsOff) {
-                                    Modifier.focusRequester(selectedSubtitleFocus)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                        }
-
-                        if (visibleEmbeddedSubtitles.isNotEmpty()) {
-                            item(key = "embedded_sub_header", contentType = "track_section_header") {
-                                Text(
-                                    text = "EMBEDDED",
-                                    color = CineTextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-                                )
-                            }
-                            itemsIndexed(
-                                items = visibleEmbeddedSubtitles,
-                                key = { _, track -> track.id },
-                                contentType = { _, _ -> "subtitle_track" }
-                            ) { idx, track ->
-                                TrackRowItem(
-                                    title = track.displayName,
-                                    subtitle = track.detailBadge,
-                                    isSelected = track.isSelected,
-                                    onClick = { engine.selectSubtitleTrack(track) },
-                                    modifier = if (idx == selectedEmbeddedSubIdx) {
-                                        Modifier.focusRequester(selectedSubtitleFocus)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                            }
-                        }
-
-                        item(key = "addon_sub_header", contentType = "track_section_header") {
-                            Text(
-                                text = "EXTERNAL ADDONS",
-                                color = CineTextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                            )
-                        }
-
-                        if (isLoadingExternalSubtitlesList && sortedExternalSubtitles.isEmpty()) {
-                            item(key = "addon_sub_loading", contentType = "track_empty") {
+                    } else {
+                        // SUBTITLES TAB
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (isPreferredFilterEnabled && (totalHiddenCount > 0 || showAllLanguagesOverride)) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.End,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CineCard)
-                                        .padding(12.dp)
+                                        .padding(bottom = 8.dp)
                                 ) {
-                                    CircularProgressIndicator(
-                                        color = CineAccentRed,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp)
+                                    CineChip(
+                                        text = if (showAllLanguagesOverride) "Preferred Only" else "Show All ($totalHiddenCount)",
+                                        isSelected = showAllLanguagesOverride,
+                                        onClick = { showAllLanguagesOverride = !showAllLanguagesOverride }
                                     )
-                                    Text("Searching subtitle addons…", color = CineTextSecondary, fontSize = 12.sp)
                                 }
                             }
-                        } else if (sortedExternalSubtitles.isEmpty()) {
-                            item(key = "addon_sub_empty", contentType = "track_empty") {
-                                Text(
-                                    text = if (applyPreferredFilter && hiddenExternalCount > 0) {
-                                        "$hiddenExternalCount subtitle(s) hidden by preferred language filter."
-                                    } else {
-                                        "No external subtitles found for this title."
-                                    },
-                                    color = CineTextSecondary,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CineCard)
-                                        .padding(12.dp)
-                                )
-                            }
-                        } else {
-                            itemsIndexed(
-                                items = sortedExternalSubtitles,
-                                key = { idx, sub -> "ext-$idx-${sub.id}" },
-                                contentType = { _, _ -> "external_subtitle_track" }
-                            ) { idx, sub ->
-                                val isSelectedExt = selectedExternalId == sub.id
-                                val isPreferred = preferredSubLanguages.isNotEmpty() &&
-                                    SubtitleLanguageHelper.preferredRank(sub.language, preferredSubLanguages) < preferredSubLanguages.size
-                                val detailParts = buildList {
-                                    if (isPreferred) add("Preferred")
-                                    sub.label?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                    add(sub.addonName)
+
+                            LazyColumn(
+                                state = subtitleListState,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .focusRestorer()
+                            ) {
+                                item(key = "sub_off", contentType = "subtitle_track") {
+                                    TrackRowItem(
+                                        title = "Off",
+                                        subtitle = "Disable subtitles",
+                                        isSelected = !hasSelectedSubtitle,
+                                        onClick = { engine.selectSubtitleTrack(null) },
+                                        modifier = if (targetSubIsOff) {
+                                            Modifier.focusRequester(selectedSubtitleFocus)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                                 }
-                                TrackRowItem(
-                                    title = SubtitleLanguageHelper.displayName(sub.language),
-                                    subtitle = detailParts.joinToString(" · "),
-                                    isSelected = isSelectedExt,
-                                    isExternal = true,
-                                    isLoading = isSelectedExt && isLoadingExternalSubtitle,
-                                    onClick = { engine.loadExternalSubtitle(sub) },
-                                    modifier = if (idx == selectedExternalSubIdx) {
-                                        Modifier.focusRequester(selectedSubtitleFocus)
-                                    } else {
-                                        Modifier
+
+                                if (visibleEmbeddedSubtitles.isNotEmpty()) {
+                                    item(key = "embedded_sub_header", contentType = "track_section_header") {
+                                        Text(
+                                            text = "EMBEDDED",
+                                            color = CineTextSecondary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp,
+                                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                        )
                                     }
+                                    itemsIndexed(
+                                        items = visibleEmbeddedSubtitles,
+                                        key = { _, track -> track.id },
+                                        contentType = { _, _ -> "subtitle_track" }
+                                    ) { idx, track ->
+                                        TrackRowItem(
+                                            title = track.displayName,
+                                            subtitle = track.detailBadge,
+                                            isSelected = track.isSelected,
+                                            onClick = { engine.selectSubtitleTrack(track) },
+                                            modifier = if (idx == selectedEmbeddedSubIdx) {
+                                                Modifier.focusRequester(selectedSubtitleFocus)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                    }
+                                }
+
+                                item(key = "addon_sub_header", contentType = "track_section_header") {
+                                    Text(
+                                        text = "EXTERNAL ADDONS",
+                                        color = CineTextSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp,
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                    )
+                                }
+
+                                if (isLoadingExternalSubtitlesList && sortedExternalSubtitles.isEmpty()) {
+                                    item(key = "addon_sub_loading", contentType = "track_empty") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(GlassRowResting)
+                                                .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
+                                                .padding(12.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = CineAccentRed,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text("Searching subtitle addons…", color = CineTextSecondary, fontSize = 12.sp)
+                                        }
+                                    }
+                                } else if (sortedExternalSubtitles.isEmpty()) {
+                                    item(key = "addon_sub_empty", contentType = "track_empty") {
+                                        Text(
+                                            text = if (applyPreferredFilter && hiddenExternalCount > 0) {
+                                                "$hiddenExternalCount subtitle(s) hidden by preferred language filter."
+                                            } else {
+                                                "No external subtitles found for this title."
+                                            },
+                                            color = CineTextSecondary,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(GlassRowResting)
+                                                .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
+                                                .padding(12.dp)
+                                        )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = sortedExternalSubtitles,
+                                        key = { idx, sub -> "ext-$idx-${sub.id}" },
+                                        contentType = { _, _ -> "external_subtitle_track" }
+                                    ) { idx, sub ->
+                                        val isSelectedExt = selectedExternalId == sub.id
+                                        val isPreferred = preferredSubLanguages.isNotEmpty() &&
+                                            SubtitleLanguageHelper.preferredRank(sub.language, preferredSubLanguages) < preferredSubLanguages.size
+                                        val detailParts = buildList {
+                                            if (isPreferred) add("Preferred")
+                                            sub.label?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                            add(sub.addonName)
+                                        }
+                                        TrackRowItem(
+                                            title = SubtitleLanguageHelper.displayName(sub.language),
+                                            subtitle = detailParts.joinToString(" · "),
+                                            isSelected = isSelectedExt,
+                                            isExternal = true,
+                                            isLoading = isSelectedExt && isLoadingExternalSubtitle,
+                                            onClick = { engine.loadExternalSubtitle(sub) },
+                                            modifier = if (idx == selectedExternalSubIdx) {
+                                                Modifier.focusRequester(selectedSubtitleFocus)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Glass hairline above Subtitle Settings launcher
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            val previewFontSp = (13f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(11f, 17f).sp
+                            val previewTextColor = subtitleStyleConfig.textPreset.toComposeColor(subtitleStyleConfig.textOpacityPercent)
+                            val previewBgColor = if (subtitleStyleConfig.backgroundOpacityPercent <= 0) {
+                                Color.Transparent
+                            } else {
+                                subtitleStyleConfig.backgroundPreset.toComposeColor(subtitleStyleConfig.backgroundOpacityPercent)
+                            }
+                            val previewWindowColor = if (subtitleStyleConfig.windowOpacityPercent <= 0) {
+                                Color.Transparent
+                            } else {
+                                subtitleStyleConfig.windowPreset.toComposeColor(subtitleStyleConfig.windowOpacityPercent)
+                            }
+                            val previewEdgeColor = subtitleStyleConfig.edgePreset.toComposeColor(
+                                subtitleStyleConfig.textOpacityPercent.coerceAtLeast(85)
+                            )
+                            val previewShadow = when (subtitleStyleConfig.edgeStyle) {
+                                SubtitleEdgeStyle.NONE -> null
+                                SubtitleEdgeStyle.OUTLINE -> Shadow(color = previewEdgeColor, offset = Offset(0f, 0f), blurRadius = 5f)
+                                SubtitleEdgeStyle.DROP_SHADOW -> Shadow(color = previewEdgeColor, offset = Offset(2.5f, 2.5f), blurRadius = 5f)
+                                SubtitleEdgeStyle.RAISED -> Shadow(color = previewEdgeColor, offset = Offset(-1.5f, -1.5f), blurRadius = 3f)
+                                SubtitleEdgeStyle.DEPRESSED -> Shadow(color = previewEdgeColor, offset = Offset(1.5f, 1.5f), blurRadius = 3f)
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                CineTVButton(
+                                    text = "Subtitle Style",
+                                    icon = Icons.Default.Tune,
+                                    onClick = { showSubtitleSettings = true },
+                                    modifier = Modifier.focusRequester(subtitleSettingsButtonFocus)
                                 )
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(previewWindowColor)
+                                            .padding(
+                                                horizontal = if (subtitleStyleConfig.windowOpacityPercent > 0) 5.dp else 0.dp,
+                                                vertical = if (subtitleStyleConfig.windowOpacityPercent > 0) 2.dp else 0.dp
+                                            )
+                                    ) {
+                                        Text(
+                                            text = "Sample",
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = TextStyle(
+                                                color = previewTextColor,
+                                                fontSize = previewFontSp,
+                                                fontFamily = subtitleStyleConfig.fontOption.toComposeFontFamily(),
+                                                fontWeight = if (subtitleStyleConfig.fontOption == SubtitleFontOption.BOLD) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.SemiBold
+                                                },
+                                                shadow = previewShadow
+                                            ),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(previewBgColor)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.height(10.dp))
+@Composable
+private fun GlassTrackTabButton(
+    label: String,
+    icon: ImageVector,
+    countBadge: String?,
+    isSelected: Boolean,
+    allowFocusSelect: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            isSelected && isFocused -> CineAccentRed.copy(alpha = 0.34f)
+            isFocused -> Color.White.copy(alpha = 0.14f)
+            isSelected -> Color.White.copy(alpha = 0.16f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 140),
+        label = "glassTrackTabBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> Color.White
+            isSelected -> CineAccentRed.copy(alpha = 0.65f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(durationMillis = 140),
+        label = "glassTrackTabBorder"
+    )
+    val borderWidth = if (isFocused) 1.5.dp else if (isSelected) 1.dp else 0.dp
+    val contentColor = if (isSelected || isFocused) Color.White else Color.White.copy(alpha = 0.72f)
 
-            // Horizontal divider above Subtitle Styling section
+    Box(
+        modifier = modifier
+            .clip(GlassTabItemShape)
+            .background(bgColor, GlassTabItemShape)
+            .then(
+                if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, GlassTabItemShape)
+                else Modifier
+            )
+            .onFocusChanged { state ->
+                val focused = state.isFocused || state.hasFocus
+                isFocused = focused
+                if (focused && !isSelected && allowFocusSelect) {
+                    onSelect()
+                }
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+                onClick = onSelect
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isSelected && !isFocused) CineAccentRed else contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                color = contentColor,
+                fontSize = 13.5.sp,
+                fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (countBadge != null) {
+                Text(
+                    text = countBadge,
+                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.70f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (isSelected) CineAccentRed.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+        }
+        if (isSelected) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(0.45f)
+                    .height(2.dp)
+                    .clip(CircleShape)
+                    .background(CineAccentRed)
             )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Dedicated Subtitle Settings launcher bar (opens full multi-row settings view)
-            val previewFontSp = (14f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(12f, 20f).sp
-            val previewTextColor = subtitleStyleConfig.textPreset.toComposeColor(subtitleStyleConfig.textOpacityPercent)
-            val previewBgColor = if (subtitleStyleConfig.backgroundOpacityPercent <= 0) {
-                Color.Transparent
-            } else {
-                subtitleStyleConfig.backgroundPreset.toComposeColor(subtitleStyleConfig.backgroundOpacityPercent)
-            }
-            val previewWindowColor = if (subtitleStyleConfig.windowOpacityPercent <= 0) {
-                Color.Transparent
-            } else {
-                subtitleStyleConfig.windowPreset.toComposeColor(subtitleStyleConfig.windowOpacityPercent)
-            }
-            val previewEdgeColor = subtitleStyleConfig.edgePreset.toComposeColor(
-                subtitleStyleConfig.textOpacityPercent.coerceAtLeast(85)
-            )
-            val previewShadow = when (subtitleStyleConfig.edgeStyle) {
-                SubtitleEdgeStyle.NONE -> null
-                SubtitleEdgeStyle.OUTLINE -> Shadow(color = previewEdgeColor, offset = Offset(0f, 0f), blurRadius = 5f)
-                SubtitleEdgeStyle.DROP_SHADOW -> Shadow(color = previewEdgeColor, offset = Offset(2.5f, 2.5f), blurRadius = 5f)
-                SubtitleEdgeStyle.RAISED -> Shadow(color = previewEdgeColor, offset = Offset(-1.5f, -1.5f), blurRadius = 3f)
-                SubtitleEdgeStyle.DEPRESSED -> Shadow(color = previewEdgeColor, offset = Offset(1.5f, 1.5f), blurRadius = 3f)
-            }
-            val styleSummary = "${subtitleStyleConfig.fontSizePercent}% · ${subtitleStyleConfig.textPreset.label} · " +
-                "${if (subtitleStyleConfig.backgroundOpacityPercent == 0) "No BG" else "BG ${subtitleStyleConfig.backgroundOpacityPercent}%"} · " +
-                "${subtitleStyleConfig.edgeStyle.label} · ${subtitleStyleConfig.fontOption.label}"
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    CineTVButton(
-                        text = "Subtitle Settings",
-                        icon = Icons.Default.Tune,
-                        onClick = { showSubtitleSettings = true },
-                        modifier = Modifier.focusRequester(subtitleSettingsButtonFocus)
-                    )
-                    Text(
-                        text = styleSummary,
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(CineSurfaceElevated)
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(previewWindowColor)
-                            .padding(
-                                horizontal = if (subtitleStyleConfig.windowOpacityPercent > 0) 6.dp else 0.dp,
-                                vertical = if (subtitleStyleConfig.windowOpacityPercent > 0) 2.dp else 0.dp
-                            )
-                    ) {
-                        Text(
-                            text = "Sample Subtitle",
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(
-                                color = previewTextColor,
-                                fontSize = previewFontSp,
-                                fontFamily = subtitleStyleConfig.fontOption.toComposeFontFamily(),
-                                fontWeight = if (subtitleStyleConfig.fontOption == SubtitleFontOption.BOLD) {
-                                    FontWeight.Bold
-                                } else {
-                                    FontWeight.SemiBold
-                                },
-                                shadow = previewShadow
-                            ),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(previewBgColor)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-            }
         }
     }
 }
@@ -823,7 +1016,7 @@ private fun SubtitleSettingsPanel(
             ) {
                 CineTVIconButton(
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to Audio & Subtitles",
+                    contentDescription = "Back to Subtitles",
                     size = 38.dp,
                     onClick = onBack,
                     modifier = Modifier.focusRequester(backButtonFocus)
@@ -876,9 +1069,9 @@ private fun SubtitleSettingsPanel(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF1A2230),
-                            Color(0xFF28202C),
-                            Color(0xFF14151A)
+                            Color(0x991A2230),
+                            Color(0x8828202C),
+                            Color(0x9914151A)
                         )
                     )
                 )
@@ -1234,8 +1427,8 @@ private fun SubtitleSettingRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.04f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Row(
@@ -1341,8 +1534,8 @@ internal fun TrackRowItem(
     val borderColor by animateColorAsState(
         targetValue = when {
             isFocused -> Color.White
-            isSelected -> Color.White.copy(alpha = 0.72f)
-            else -> CineBorder
+            isSelected -> CineAccentRed.copy(alpha = 0.78f)
+            else -> GlassRowBorder
         },
         animationSpec = tween(durationMillis = 160),
         label = "trackRowBorderColor"
@@ -1356,8 +1549,8 @@ internal fun TrackRowItem(
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
-        containerColor = if (isSelected) CineAccentRed.copy(alpha = 0.16f) else CineCard,
-        focusedContainerColor = if (isSelected) CineAccentRed.copy(alpha = 0.26f) else CineSurface,
+        containerColor = if (isSelected) CineAccentRed.copy(alpha = 0.24f) else GlassRowResting,
+        focusedContainerColor = if (isSelected) CineAccentRed.copy(alpha = 0.36f) else GlassRowFocused,
         borderWidth = borderWidth,
         borderColor = borderColor,
         glowColor = Color.White,
