@@ -20,6 +20,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -205,6 +206,7 @@ class CineVaultExoEngine(
     private val recapEndSeconds: Double? = null,
     private val requestHeaders: Map<String, String> = emptyMap(),
     private val forcedMimeType: String? = null,
+    private val knownStreamSizeBytes: Long = 0L,
     private val onContainerRetry: ((newUrl: String?, forcedMimeType: String?, disableLibass: Boolean, banner: String) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
@@ -318,6 +320,9 @@ class CineVaultExoEngine(
     val playbackTechBadges: StateFlow<List<String>> = _playbackTechBadges.asStateFlow()
 
     private var activeAudioDecoderName: String? = null
+    @Volatile
+    private var resolvedContentLengthBytes: Long = 0L
+    private var activeVideoFormat: Format? = null
     private var didShowResumeBanner = !shouldShowResumeBanner
     private var introDismissed = false
     private var recapDismissed = false
@@ -514,7 +519,20 @@ class CineVaultExoEngine(
 
         val dataSourceFactory = streamDataSourceManager.buildPlaybackDataSourceFactory(
             bypassStreamingCache = bypassStreamingCache,
-            requestHeaders = requestHeaders
+            requestHeaders = requestHeaders,
+            onContentLengthResolved = { bytes ->
+                if (!isReleased && bytes > resolvedContentLengthBytes) {
+                    val wasEmpty = resolvedContentLengthBytes <= 0L
+                    resolvedContentLengthBytes = bytes
+                    if (wasEmpty) {
+                        scope.launch {
+                            if (!isReleased && exoPlayer.playbackState == Player.STATE_READY) {
+                                refreshTracks(exoPlayer.currentTracks)
+                            }
+                        }
+                    }
+                }
+            }
         )
 
         val loadErrorHandlingPolicy = ResilientLoadErrorHandlingPolicy(8)
@@ -598,6 +616,16 @@ class CineVaultExoEngine(
         }
 
         analyticsListener = object : AnalyticsListener {
+            override fun onVideoInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?
+            ) {
+                if (isReleased) return
+                activeVideoFormat = format
+                refreshTracks(exoPlayer.currentTracks)
+            }
+
             override fun onAudioDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime,
                 decoderName: String,
@@ -1534,10 +1562,19 @@ class CineVaultExoEngine(
         lastTextGroups = textGroups
 
         val audioList = mutableListOf<ExoTrackOption>()
+        var selectedAudioBitrateBps = 0L
         audioGroups.forEachIndexed { gIdx, group ->
             for (tIdx in 0 until group.length) {
                 val fmt = group.getTrackFormat(tIdx)
                 val supported = group.isTrackSupported(tIdx)
+                val selected = group.isTrackSelected(tIdx)
+                if (selected) {
+                    val audBps = (fmt.averageBitrate.takeIf { it > 0 }
+                        ?: fmt.bitrate.takeIf { it > 0 }
+                        ?: fmt.peakBitrate.takeIf { it > 0 }
+                        ?: 0).toLong()
+                    if (audBps > 0L) selectedAudioBitrateBps = audBps
+                }
                 val info = buildTrackInfo(fmt, "Audio Track ${audioList.size + 1}", isAudio = true, isSupported = supported)
                 audioList.add(
                     ExoTrackOption(
@@ -1548,7 +1585,7 @@ class CineVaultExoEngine(
                         languageCode = fmt.language,
                         languageName = info.languageName,
                         detailBadge = info.detailBadge,
-                        isSelected = group.isTrackSelected(tIdx),
+                        isSelected = selected,
                         isSupported = supported
                     )
                 )
@@ -1571,7 +1608,7 @@ class CineVaultExoEngine(
             selectedVideoFormat = videoGroups.firstOrNull()?.takeIf { it.length > 0 }?.getTrackFormat(0)
         }
 
-        val techBadges = ArrayList<String>(4)
+        val techBadges = ArrayList<String>(5)
         selectedVideoFormat?.let { vFmt ->
             val w = vFmt.width
             val h = vFmt.height
@@ -1596,6 +1633,10 @@ class CineVaultExoEngine(
                 MimeTypes.VIDEO_AV1 -> techBadges.add("AV1")
                 MimeTypes.VIDEO_H265 -> if ("Dolby Vision" !in techBadges) techBadges.add("HEVC")
             }
+        }
+        val videoBitrateBps = resolveVideoBitrateBps(selectedVideoFormat, selectedAudioBitrateBps)
+        if (videoBitrateBps > 0L) {
+            techBadges.add(formatVideoBitrate(videoBitrateBps))
         }
         audioList.firstOrNull { it.isSelected }?.detailBadge?.takeIf { it.isNotBlank() }?.let { audBadge ->
             techBadges.add(audBadge)
@@ -1658,6 +1699,44 @@ class CineVaultExoEngine(
             }
         } else {
             maybeAutoSelectPreferredExternalSubtitle()
+        }
+    }
+
+    private fun resolveVideoBitrateBps(videoFormat: Format?, selectedAudioBitrateBps: Long): Long {
+        for (fmt in listOfNotNull(videoFormat, activeVideoFormat, exoPlayer.videoFormat)) {
+            val directBps = (fmt.averageBitrate.takeIf { it > 0 }
+                ?: fmt.bitrate.takeIf { it > 0 }
+                ?: fmt.peakBitrate.takeIf { it > 0 }
+                ?: 0).toLong()
+            if (directBps > 0L) return directBps
+        }
+        if (exoPlayer.currentManifest != null) return 0L
+        val durMs = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 10_000L }
+            ?: (_durationSeconds.value * 1000.0).toLong().takeIf { it > 10_000L }
+            ?: return 0L
+        val totalBytes = resolvedContentLengthBytes.takeIf { it > 0L }
+            ?: knownStreamSizeBytes.takeIf { it > 0L }
+            ?: return 0L
+        val overallBps = ((totalBytes.toDouble() * 8.0) / (durMs / 1000.0)).toLong()
+        if (overallBps !in 100_000L..350_000_000L) return 0L
+        val estimatedVideoBps = if (selectedAudioBitrateBps in 1L..(overallBps / 2L)) {
+            overallBps - selectedAudioBitrateBps
+        } else {
+            overallBps
+        }
+        return if (estimatedVideoBps in 100_000L..350_000_000L) estimatedVideoBps else 0L
+    }
+
+    private fun formatVideoBitrate(bps: Long): String {
+        return if (bps >= 1_000_000L) {
+            val mbps = bps / 1_000_000.0
+            if (mbps >= 100.0) {
+                String.format(Locale.US, "%.0f Mbps", mbps)
+            } else {
+                String.format(Locale.US, "%.1f Mbps", mbps)
+            }
+        } else {
+            "${bps / 1_000L} kbps"
         }
     }
 

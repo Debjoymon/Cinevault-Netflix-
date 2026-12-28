@@ -359,6 +359,10 @@ fun ExoPlayerScreen(
         onCloseWithError(errMsg)
     }
 
+    val activeSourceSizeBytes = remember(availableSources, streamUrl) {
+        availableSources.firstOrNull { it.url == streamUrl }?.sizeBytes?.takeIf { it > 0L } ?: 0L
+    }
+
     val engine = remember(streamUrl, reloadSeed) {
         previousEngineRef[0]?.let { prev ->
             prev.release()
@@ -556,6 +560,7 @@ fun ExoPlayerScreen(
             recapEndSeconds = recapEndSeconds,
             requestHeaders = requestHeaders,
             forcedMimeType = sessionForcedMimeType,
+            knownStreamSizeBytes = activeSourceSizeBytes,
             onContainerRetry = { newUrl, forcedMime, disableLibass, banner ->
                 val current = previousEngineRef[0]
                 if (current != null && containerRetryCount < 2 && !restartInFlight) {
@@ -2010,6 +2015,7 @@ private fun PlayerTechBadgesRow(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .clip(CineShapes.Badge)
                     .background(bg)

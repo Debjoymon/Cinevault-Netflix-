@@ -2,11 +2,13 @@ package com.cinevault.tv.player
 
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
@@ -139,7 +141,8 @@ class StreamDataSourceManager(
 
     fun buildPlaybackDataSourceFactory(
         bypassStreamingCache: Boolean = true,
-        requestHeaders: Map<String, String> = emptyMap()
+        requestHeaders: Map<String, String> = emptyMap(),
+        onContentLengthResolved: ((Long) -> Unit)? = null
     ): DataSource.Factory {
         val baseUpstreamFactory = buildUpstreamDataSourceFactory(requestHeaders)
         val streamCacheFactory: DataSource.Factory = if (bypassStreamingCache) {
@@ -168,8 +171,13 @@ class StreamDataSourceManager(
         }
 
         return DataSource.Factory {
-            runCatching { streamCacheFactory.createDataSource() }
+            val dataSource = runCatching { streamCacheFactory.createDataSource() }
                 .getOrElse { baseUpstreamFactory.createDataSource() }
+            if (onContentLengthResolved != null) {
+                ContentLengthTrackingDataSource(dataSource, onContentLengthResolved)
+            } else {
+                dataSource
+            }
         }
     }
 
@@ -368,5 +376,51 @@ class StreamDataSourceManager(
         private const val DEFAULT_STREAM_CACHE_MAX_BYTES = 512L * 1024L * 1024L
         private const val MIN_FREE_SPACE_FOR_WRITES_BYTES = 128L * 1024L * 1024L
         private const val STREAM_CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class ContentLengthTrackingDataSource(
+    private val delegate: DataSource,
+    private val onContentLengthResolved: (Long) -> Unit
+) : DataSource by delegate {
+    override fun open(dataSpec: DataSpec): Long {
+        val len = delegate.open(dataSpec)
+        val resolvedUri = delegate.uri ?: dataSpec.uri
+        val scheme = resolvedUri.scheme.orEmpty().lowercase(Locale.US)
+        val path = resolvedUri.path.orEmpty().lowercase(Locale.US)
+        val isAuxiliary = scheme == "file" ||
+            scheme == "content" ||
+            path.endsWith(".srt") ||
+            path.endsWith(".vtt") ||
+            path.endsWith(".ass") ||
+            path.endsWith(".ssa") ||
+            path.endsWith(".m3u8") ||
+            path.endsWith(".mpd")
+        if (!isAuxiliary) {
+            val totalBytes = parseContentRangeTotal(delegate.responseHeaders)
+                ?: if (len > 0L && dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                    dataSpec.position + len
+                } else {
+                    0L
+                }
+            if (totalBytes > 0L) {
+                onContentLengthResolved(totalBytes)
+            }
+        }
+        return len
+    }
+
+    private fun parseContentRangeTotal(headers: Map<String, List<String>>): Long? {
+        for ((key, values) in headers) {
+            if (!key.equals("content-range", ignoreCase = true)) continue
+            for (value in values) {
+                val total = value.substringAfter('/', missingDelimiterValue = "")
+                    .trim()
+                    .toLongOrNull()
+                if (total != null && total > 0L) return total
+            }
+        }
+        return null
     }
 }
