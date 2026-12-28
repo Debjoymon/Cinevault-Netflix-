@@ -13,13 +13,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -201,6 +199,7 @@ fun BrowseScreen(
     var hasRestoredCardFocus by remember { mutableStateOf(false) }
 
     val typeLabels = remember { browseTypes.map { it.second } }
+    val genreLabels = remember { listOf("All Genres") + browseGenreOptions.map { it.label } }
     val languageLabels = remember { languageOptions.map { it.label } }
     val sortLabels = remember { browseSorts.map { it.second } }
 
@@ -216,6 +215,7 @@ fun BrowseScreen(
     val selectedGenre = remember(selectedHubId) {
         browseGenreOptions.firstOrNull { it.id == selectedHubId }
     }
+    val selectedGenreLabel = selectedGenre?.label ?: "All Genres"
     val hasActiveFilters = selectedType != "all" || selectedSort != "popular" || selectedLang != null || selectedHubId != null
 
     LaunchedEffect(focusContentTrigger) {
@@ -417,92 +417,71 @@ fun BrowseScreen(
                 .focusRestorer()
         ) {
             item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Row 1: Type, Language, Sort dropdowns (+ compact Reset when filtered)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp)
-                            .focusGroup()
-                            .onPreviewKeyEvent { event ->
-                                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-                                    onMoveToTopNav()
-                                } else {
-                                    false
-                                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 6.dp)
+                        .focusGroup()
+                        .focusRestorer()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                onMoveToTopNav()
+                            } else {
+                                false
                             }
-                    ) {
-                        CineFilterDropdown(
-                            label = "Type",
-                            selectedOption = selectedTypeLabel,
-                            options = typeLabels,
-                            onSelectOption = { label ->
-                                browseTypes.firstOrNull { it.second == label }?.first?.let { selectedType = it }
-                            },
-                            triggerFocusRequester = firstFilterFocus,
-                            isActive = isRouteActive,
-                            isFiltered = selectedType != "all",
-                            accentColor = Color.White
-                        )
-                        CineFilterDropdown(
-                            label = "Language",
-                            selectedOption = selectedLangLabel,
-                            selectedDisplayText = if (selectedLang == null) "All" else selectedLangLabel,
-                            options = languageLabels,
-                            onSelectOption = { label ->
-                                languageOptions.firstOrNull { it.label == label }?.let { selectedLang = it.code }
-                            },
-                            isActive = isRouteActive,
-                            isFiltered = selectedLang != null,
-                            accentColor = Color.White
-                        )
-                        CineFilterDropdown(
-                            label = "Sort",
-                            selectedOption = selectedSortLabel,
-                            options = sortLabels,
-                            onSelectOption = { label ->
-                                browseSorts.firstOrNull { it.second == label }?.first?.let { selectedSort = it }
-                            },
-                            isActive = isRouteActive,
-                            isFiltered = selectedSort != "popular",
-                            accentColor = Color.White
-                        )
-                        if (hasActiveFilters) {
-                            BrowseResetChip(onClick = ::resetFilters)
                         }
-                    }
-
-                    // Row 2: Compact neutral genre chips
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRestorer()
-                    ) {
-                        item(key = "genre_all", contentType = "genre_chip") {
-                            BrowseGenreChip(
-                                label = "All",
-                                isSelected = selectedHubId == null,
-                                onClick = { selectedHubId = null }
-                            )
-                        }
-                        items(
-                            items = browseGenreOptions,
-                            key = { "genre_${it.id}" },
-                            contentType = { "genre_chip" }
-                        ) { genre ->
-                            BrowseGenreChip(
-                                label = genre.label,
-                                isSelected = selectedHubId == genre.id,
-                                onClick = {
-                                    selectedHubId = if (selectedHubId == genre.id) null else genre.id
-                                }
-                            )
-                        }
+                ) {
+                    CineFilterDropdown(
+                        label = "Type",
+                        selectedOption = selectedTypeLabel,
+                        options = typeLabels,
+                        onSelectOption = { label ->
+                            browseTypes.firstOrNull { it.second == label }?.first?.let { selectedType = it }
+                        },
+                        triggerFocusRequester = firstFilterFocus,
+                        isActive = isRouteActive,
+                        isFiltered = selectedType != "all",
+                        accentColor = Color.White
+                    )
+                    CineFilterDropdown(
+                        label = "Genre",
+                        selectedOption = selectedGenreLabel,
+                        selectedDisplayText = selectedGenre?.label ?: "All",
+                        options = genreLabels,
+                        onSelectOption = { label ->
+                            selectedHubId = browseGenreOptions.firstOrNull { it.label == label }?.id
+                        },
+                        isActive = isRouteActive,
+                        isFiltered = selectedHubId != null,
+                        accentColor = Color.White
+                    )
+                    CineFilterDropdown(
+                        label = "Language",
+                        selectedOption = selectedLangLabel,
+                        selectedDisplayText = if (selectedLang == null) "All" else selectedLangLabel,
+                        options = languageLabels,
+                        onSelectOption = { label ->
+                            languageOptions.firstOrNull { it.label == label }?.let { selectedLang = it.code }
+                        },
+                        isActive = isRouteActive,
+                        isFiltered = selectedLang != null,
+                        accentColor = Color.White
+                    )
+                    CineFilterDropdown(
+                        label = "Sort",
+                        selectedOption = selectedSortLabel,
+                        options = sortLabels,
+                        onSelectOption = { label ->
+                            browseSorts.firstOrNull { it.second == label }?.first?.let { selectedSort = it }
+                        },
+                        isActive = isRouteActive,
+                        isFiltered = selectedSort != "popular",
+                        accentColor = Color.White
+                    )
+                    if (hasActiveFilters) {
+                        BrowseResetChip(onClick = ::resetFilters)
                     }
                 }
             }
@@ -629,45 +608,6 @@ fun BrowseScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun BrowseGenreChip(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    CineInteractiveSurface(
-        onClick = onClick,
-        shape = CineShapes.Control,
-        containerColor = if (isSelected) CineCrispWhite else CineSurfaceElevated,
-        focusedContainerColor = if (isSelected) CineCrispWhite else CineSurfaceHover,
-        borderWidth = 1.dp,
-        borderColor = if (isSelected) CineCrispWhite else CineBorder,
-        focusedBorderColor = if (isSelected) CineAccentRed else Color.White,
-        glowColor = Color.White,
-        focusedScale = 1.05f,
-        focusedElevation = 0.dp,
-        restingElevation = 0.dp,
-        cornerRadius = 8.dp,
-        pulseGlow = false,
-        onFocusStateChange = { isFocused = it }
-    ) {
-        Text(
-            text = label,
-            color = when {
-                isSelected -> CineObsidian
-                isFocused -> Color.White
-                else -> CineTextBody
-            },
-            fontSize = 12.5.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
-        )
     }
 }
 
