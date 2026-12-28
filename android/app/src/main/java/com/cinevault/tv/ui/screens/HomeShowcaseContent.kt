@@ -73,6 +73,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -156,6 +157,7 @@ internal fun TVShowcaseHomeContent(
     onRequestRemoveContinue: (MediaItem) -> Unit,
     suppressInitialFocus: Boolean = false
 ) {
+    val context = LocalContext.current
     val app = CineVaultApplication.instance
     val scope = rememberCoroutineScope()
     val stageFocusRequester = remember { FocusRequester() }
