@@ -134,6 +134,7 @@ internal fun NetflixActionButton(
     isHighlighted: Boolean = false,
     isCompact: Boolean = false,
     onClick: () -> Unit,
+    onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
@@ -151,7 +152,10 @@ internal fun NetflixActionButton(
         restingElevation = 0.dp,
         cornerRadius = 8.dp,
         pulseGlow = false,
-        onFocusStateChange = { isFocused = it },
+        onFocusStateChange = { focused ->
+            isFocused = focused
+            if (focused) onFocused?.invoke()
+        },
         modifier = modifier
     ) {
         Row(
@@ -229,6 +233,10 @@ internal fun TVSeekBarSection(
     onSeekDelta: (Double) -> Unit,
     onSeekToSeconds: (Double) -> Unit,
     onUserInteraction: () -> Unit = {},
+    focusRequester: FocusRequester = remember { FocusRequester() },
+    onMoveUp: (() -> Boolean)? = null,
+    onMoveDown: (() -> Boolean)? = null,
+    onTogglePlayPause: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var barFocused by remember { mutableStateOf(false) }
@@ -345,16 +353,36 @@ internal fun TVSeekBarSection(
                         isDragging = false
                     }
                 }
+                .focusRequester(focusRequester)
                 .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown || duration <= 0.0) return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.nativeKeyEvent.keyCode) {
                         AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                            onSeekDelta(-15.0)
-                            true
+                            if (duration > 0.0) {
+                                onSeekDelta(-15.0)
+                                true
+                            } else {
+                                false
+                            }
                         }
                         AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            onSeekDelta(15.0)
-                            true
+                            if (duration > 0.0) {
+                                onSeekDelta(15.0)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_DOWN -> onMoveDown?.invoke() ?: false
+                        AndroidKeyEvent.KEYCODE_DPAD_UP -> onMoveUp?.invoke() ?: false
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                        AndroidKeyEvent.KEYCODE_ENTER -> {
+                            if (onTogglePlayPause != null) {
+                                onTogglePlayPause()
+                                true
+                            } else {
+                                false
+                            }
                         }
                         else -> false
                     }

@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,11 +69,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -133,7 +136,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun ExoPlayerScreen(
     streamUrl: String,
@@ -620,11 +623,48 @@ fun ExoPlayerScreen(
 
     var isRootFocused by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
+    val backButtonFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val seekBarFocusRequester = remember { FocusRequester() }
     val upNextPlayFocusRequester = remember { FocusRequester() }
+    val speedFocusRequester = remember { FocusRequester() }
+    val zoomFocusRequester = remember { FocusRequester() }
+    val hdrFocusRequester = remember { FocusRequester() }
     val audioSubsFocusRequester = remember { FocusRequester() }
     val episodesFocusRequester = remember { FocusRequester() }
     val sourcesFocusRequester = remember { FocusRequester() }
+    val nextEpFocusRequester = remember { FocusRequester() }
+    var lastFocusedActionKey by remember { mutableStateOf("action_speed") }
+    val actionRowListState = rememberLazyListState()
+
+    fun focusBottomActionRow(): Boolean {
+        val preferred = when (lastFocusedActionKey) {
+            "action_speed" -> speedFocusRequester
+            "action_zoom" -> zoomFocusRequester
+            "action_hdr_sdr" -> hdrFocusRequester
+            "action_sources" -> if (canOpenSourcePicker) sourcesFocusRequester else null
+            "action_episodes" -> if (canOpenEpisodePicker) episodesFocusRequester else null
+            "action_audio_subs" -> audioSubsFocusRequester
+            "action_next_ep" -> if (onPlayNextEpisode != null && nextEpisodeLabel != null) nextEpFocusRequester else null
+            else -> null
+        }
+        val candidates = buildList {
+            if (preferred != null) add(preferred)
+            add(speedFocusRequester)
+            add(zoomFocusRequester)
+            add(hdrFocusRequester)
+            if (canOpenSourcePicker) add(sourcesFocusRequester)
+            if (canOpenEpisodePicker) add(episodesFocusRequester)
+            add(audioSubsFocusRequester)
+            if (onPlayNextEpisode != null && nextEpisodeLabel != null) add(nextEpFocusRequester)
+        }.distinct()
+        return candidates.any { requester ->
+            runCatching {
+                requester.requestFocus()
+                true
+            }.getOrDefault(false)
+        }
+    }
 
     // Keep screen awake, hide system bars, and lock window to SDR when HDR-to-SDR is active
     DisposableEffect(effectiveHdrToSdrMode) {
@@ -688,7 +728,8 @@ fun ExoPlayerScreen(
     val isEpisodePickerOpen = showEpisodePicker && canOpenEpisodePicker
     val isSourcePickerOpen = showSourcePicker && canOpenSourcePicker
     val hasModalOverlayOpen = showTrackPicker || isEpisodePickerOpen || isSourcePickerOpen || audioPlaybackError != null
-    val allowRootFocus = !hasModalOverlayOpen && !(showUpNextCard && !showControls)
+    val isControlsOverlayVisible = showControls && !showPauseInfo && !hasModalOverlayOpen
+    val allowRootFocus = !hasModalOverlayOpen && !isControlsOverlayVisible && !showUpNextCard
 
     LaunchedEffect(engine) {
         val recovery = pendingRecoveryBanner
@@ -734,15 +775,12 @@ fun ExoPlayerScreen(
     }
 
     LaunchedEffect(
-        showControls,
-        showTrackPicker,
-        isEpisodePickerOpen,
-        isSourcePickerOpen,
-        audioPlaybackError != null,
+        isControlsOverlayVisible,
+        hasModalOverlayOpen,
         showUpNextCard
     ) {
         if (hasModalOverlayOpen) return@LaunchedEffect
-        if (showControls) {
+        if (isControlsOverlayVisible) {
             val target = pendingControlsReturnFocus ?: playPauseFocusRequester
             pendingControlsReturnFocus = null
             withFrameNanos { }
@@ -1464,7 +1502,21 @@ fun ExoPlayerScreen(
                         size = if (isCompact) 40.dp else 44.dp,
                         iconSize = if (isCompact) 22.dp else 26.dp,
                         onClick = { onCloseWithError(null) },
-                        modifier = Modifier.align(Alignment.CenterStart)
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .focusRequester(backButtonFocusRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                ) {
+                                    runCatching {
+                                        playPauseFocusRequester.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                } else {
+                                    false
+                                }
+                            }
                     )
                 }
 
@@ -1472,7 +1524,26 @@ fun ExoPlayerScreen(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(transportGap),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.align(Alignment.Center)
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.nativeKeyEvent.keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_UP -> {
+                                    runCatching {
+                                        backButtonFocusRequester.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                }
+                                AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                                    runCatching {
+                                        seekBarFocusRequester.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                }
+                                else -> false
+                            }
+                        }
                 ) {
                     NetflixTransportIconButton(
                         icon = Icons.Default.Replay10,
@@ -1546,13 +1617,38 @@ fun ExoPlayerScreen(
                         isPlaying = isPlaying,
                         playbackSpeed = playbackSpeed,
                         isCompact = isCompact,
+                        focusRequester = seekBarFocusRequester,
+                        onMoveUp = {
+                            runCatching {
+                                playPauseFocusRequester.requestFocus()
+                                true
+                            }.getOrDefault(false)
+                        },
+                        onMoveDown = { focusBottomActionRow() },
+                        onTogglePlayPause = { engine.togglePlayPause() },
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     LazyRow(
+                        state = actionRowListState,
                         horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRestorer()
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.nativeKeyEvent.keyCode) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_UP -> {
+                                        runCatching {
+                                            seekBarFocusRequester.requestFocus()
+                                            true
+                                        }.getOrDefault(false)
+                                    }
+                                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> true
+                                    else -> false
+                                }
+                            }
                     ) {
                         item(key = "action_speed") {
                             NetflixActionButton(
@@ -1560,7 +1656,9 @@ fun ExoPlayerScreen(
                                 icon = Icons.Default.Speed,
                                 isHighlighted = kotlin.math.abs(playbackSpeed - 1.0f) >= 0.05f,
                                 isCompact = isCompact,
-                                onClick = { engine.cyclePlaybackSpeed() }
+                                onClick = { engine.cyclePlaybackSpeed() },
+                                onFocused = { lastFocusedActionKey = "action_speed" },
+                                modifier = Modifier.focusRequester(speedFocusRequester)
                             )
                         }
 
@@ -1570,7 +1668,9 @@ fun ExoPlayerScreen(
                                 icon = Icons.Default.AspectRatio,
                                 isHighlighted = isZoomedFill,
                                 isCompact = isCompact,
-                                onClick = { engine.toggleZoomFill() }
+                                onClick = { engine.toggleZoomFill() },
+                                onFocused = { lastFocusedActionKey = "action_zoom" },
+                                modifier = Modifier.focusRequester(zoomFocusRequester)
                             )
                         }
 
@@ -1580,7 +1680,9 @@ fun ExoPlayerScreen(
                                 icon = Icons.Default.Brightness6,
                                 isHighlighted = effectiveHdrToSdrMode.isSdrConversionEnabled,
                                 isCompact = isCompact,
-                                onClick = { cycleHdrToSdrMode() }
+                                onClick = { cycleHdrToSdrMode() },
+                                onFocused = { lastFocusedActionKey = "action_hdr_sdr" },
+                                modifier = Modifier.focusRequester(hdrFocusRequester)
                             )
                         }
 
@@ -1591,6 +1693,7 @@ fun ExoPlayerScreen(
                                     icon = Icons.Default.Layers,
                                     isCompact = isCompact,
                                     onClick = { showSourcePicker = true },
+                                    onFocused = { lastFocusedActionKey = "action_sources" },
                                     modifier = Modifier.focusRequester(sourcesFocusRequester)
                                 )
                             }
@@ -1606,6 +1709,7 @@ fun ExoPlayerScreen(
                                         onSelectDrawerSeason?.invoke(currentSeason)
                                         showEpisodePicker = true
                                     },
+                                    onFocused = { lastFocusedActionKey = "action_episodes" },
                                     modifier = Modifier.focusRequester(episodesFocusRequester)
                                 )
                             }
@@ -1621,6 +1725,7 @@ fun ExoPlayerScreen(
                                     trackPickerInitialTab = 0
                                     showTrackPicker = true
                                 },
+                                onFocused = { lastFocusedActionKey = "action_audio_subs" },
                                 modifier = Modifier.focusRequester(audioSubsFocusRequester)
                             )
                         }
@@ -1631,7 +1736,9 @@ fun ExoPlayerScreen(
                                     text = "Next Episode",
                                     icon = Icons.Default.SkipNext,
                                     isCompact = isCompact,
-                                    onClick = { engine.triggerNextEpisodeNow() }
+                                    onClick = { engine.triggerNextEpisodeNow() },
+                                    onFocused = { lastFocusedActionKey = "action_next_ep" },
+                                    modifier = Modifier.focusRequester(nextEpFocusRequester)
                                 )
                             }
                         }
@@ -1990,6 +2097,10 @@ private fun PlayerSeekBarHost(
     isPlaying: Boolean,
     playbackSpeed: Float,
     isCompact: Boolean,
+    focusRequester: FocusRequester,
+    onMoveUp: () -> Boolean,
+    onMoveDown: () -> Boolean,
+    onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentTime by engine.currentTimeSeconds.collectAsState()
@@ -2006,6 +2117,10 @@ private fun PlayerSeekBarHost(
             engine.notifyUserInput()
             engine.resetAutoHideTimerIfNeeded()
         },
+        focusRequester = focusRequester,
+        onMoveUp = onMoveUp,
+        onMoveDown = onMoveDown,
+        onTogglePlayPause = onTogglePlayPause,
         modifier = modifier
     )
 }
