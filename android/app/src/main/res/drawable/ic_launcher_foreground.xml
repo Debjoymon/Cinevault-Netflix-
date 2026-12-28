@@ -5,17 +5,17 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group android:translateX="3.5">
-        <!-- Bold cinema amber C emblem (upper half) -->
+        <!-- Bold crimson-coral C emblem (upper half) -->
         <path
-            android:fillColor="#E8A317"
+            android:fillColor="#E03E52"
             android:pathData="M76.98,34.72 A30,30 0 0,0 24.00,54.00 L39.00,54.00 A15,15 0 0,1 65.49,44.36 Z" />
-        <!-- Deep cinema amber C fold (lower half for subtle dimensional contrast) -->
+        <!-- Deep crimson-coral C fold (lower half for subtle dimensional contrast) -->
         <path
-            android:fillColor="#B87D0B"
+            android:fillColor="#A32435"
             android:pathData="M24.00,54.00 A30,30 0 0,0 76.98,73.28 L65.49,63.64 A15,15 0 0,1 39.00,54.00 Z" />
         <!-- Sharp integrated play facet nestled inside the aperture -->
         <path
-            android:fillColor="#F6BE4F"
+            android:fillColor="#F26B7C"
             android:pathData="M50.5,43.5 L69.5,54 L50.5,64.5 Z" />
     </group>
 </vector>

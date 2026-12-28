@@ -141,7 +141,7 @@ private val moodGenreHubs = listOf(
     MoodGenreHub("comedy", "Feel-Good Comedy", "35", "35", Icons.Default.Mood, 0xFFFFB300),
     MoodGenreHub("scifi", "Sci-Fi Worlds", "878", "10765", Icons.Default.RocketLaunch, 0xFF00ACC1),
     MoodGenreHub("suspense", "Dark Suspense", "53", "80|9648", Icons.Default.Visibility, 0xFF8E24AA),
-    MoodGenreHub("drama", "Prestige Drama", "18", "18", Icons.Default.TheaterComedy, 0xFFE50914),
+    MoodGenreHub("drama", "Prestige Drama", "18", "18", Icons.Default.TheaterComedy, 0xFFE03E52),
     MoodGenreHub("animation", "Anime & Animation", "16", "16", Icons.Default.Animation, 0xFFFB8C00),
     MoodGenreHub("horror", "Late-Night Horror", "27", "9648|10765", Icons.Default.NightsStay, 0xFFC62828),
     MoodGenreHub("crime", "Crime & Mystery", "80|9648", "80|9648", Icons.Default.Gavel, 0xFF5C6BC0),
