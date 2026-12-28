@@ -124,7 +124,7 @@ internal enum class SettingsCategory(
     PLAYBACK(
         railTitle = "Playback",
         title = "Playback & Subtitles",
-        description = "Configure HDR conversion, speed meter, audio decoder, and subtitles.",
+        description = "Configure HDR conversion, disk preload buffer, speed meter, audio decoder, and subtitles.",
         icon = Icons.Default.Audiotrack
     ),
     SOURCES(

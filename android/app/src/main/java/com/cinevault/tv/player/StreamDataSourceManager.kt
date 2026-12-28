@@ -84,8 +84,18 @@ class StreamDataSourceManager(
         }
     }
 
+    private val diskPreloadRootDir: File by lazy {
+        File(appContext.cacheDir, "cinevault_disk_preload").apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
+    @Volatile
+    private var streamingCacheInitialized = false
+
     // LRU-evicted cache in cacheDir so streaming chunks reduce rebuffering.
     val streamingCache: SimpleCache by lazy {
+        streamingCacheInitialized = true
         val dir = streamingCacheDir
         val usable = runCatching { dir.usableSpace }.getOrDefault(0L)
         val maxBytes = if (usable > 0L) {
@@ -139,34 +149,131 @@ class StreamDataSourceManager(
         return DefaultDataSource.Factory(appContext, okHttpFactory)
     }
 
+    fun createRollingDiskPreloadSession(
+        streamUrl: String,
+        requestHeaders: Map<String, String> = emptyMap(),
+        targetAheadBytes: Long,
+        parallelConnections: Int,
+        onContentLengthResolved: ((Long) -> Unit)? = null
+    ): RollingDiskPreloadSession? {
+        if (targetAheadBytes <= 0L) return null
+        val lowerUrl = streamUrl.lowercase(Locale.US)
+        if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
+        val cleanPath = lowerUrl.substringBefore('?').substringBefore('#')
+        if (cleanPath.endsWith(".m3u8") || cleanPath.endsWith(".m3u") || cleanPath.endsWith(".mpd")) {
+            return null
+        }
+        val (ua, extraHeaders) = sanitizeRequestHeaders(requestHeaders)
+        return RollingDiskPreloadSession(
+            cacheRootDir = diskPreloadRootDir,
+            originalStreamUrl = streamUrl,
+            userAgent = ua,
+            extraHeaders = extraHeaders,
+            httpClient = streamHttpClient,
+            targetAheadBytes = targetAheadBytes,
+            parallelConnections = parallelConnections,
+            onContentLengthResolved = onContentLengthResolved
+        )
+    }
+
+    fun diskPreloadCacheSizeBytes(): Long {
+        val preloadBytes = calculateDirectorySizeBytes(diskPreloadRootDir)
+        val legacyBytes = if (streamingCacheDir.exists()) {
+            calculateDirectorySizeBytes(streamingCacheDir)
+        } else {
+            0L
+        }
+        return preloadBytes + legacyBytes
+    }
+
+    fun clearAllPreloadCache() {
+        runCatching {
+            diskPreloadRootDir.listFiles()?.forEach { child ->
+                runCatching { child.deleteRecursively() }
+            }
+        }
+        if (streamingCacheInitialized) {
+            runCatching {
+                val cache = getStreamingCacheOrNull() ?: return@runCatching
+                for (key in cache.keys.toList()) {
+                    runCatching { cache.removeResource(key) }
+                }
+            }
+        } else {
+            runCatching {
+                streamingCacheDir.listFiles()?.forEach { child ->
+                    runCatching { child.deleteRecursively() }
+                }
+            }
+        }
+    }
+
+    fun cleanupOrphanedDiskPreloadIfNeeded(autoClear: Boolean) {
+        if (!diskPreloadRootDir.exists()) return
+        if (autoClear) {
+            runCatching {
+                diskPreloadRootDir.listFiles()?.forEach { child ->
+                    runCatching { child.deleteRecursively() }
+                }
+            }
+        } else {
+            runCatching {
+                diskPreloadRootDir.listFiles()?.forEach { dir ->
+                    if (dir.isDirectory) {
+                        dir.listFiles()?.forEach { f ->
+                            if (f.name.endsWith(".part")) {
+                                runCatching { f.delete() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun buildPlaybackDataSourceFactory(
         bypassStreamingCache: Boolean = true,
         requestHeaders: Map<String, String> = emptyMap(),
+        rollingPreloadSession: RollingDiskPreloadSession? = null,
         onContentLengthResolved: ((Long) -> Unit)? = null
     ): DataSource.Factory {
         val baseUpstreamFactory = buildUpstreamDataSourceFactory(requestHeaders)
-        val streamCacheFactory: DataSource.Factory = if (bypassStreamingCache) {
-            baseUpstreamFactory
-        } else {
-            val cache = getStreamingCacheOrNull()
-            if (cache == null) {
-                baseUpstreamFactory
-            } else {
-                val usable = runCatching { streamingCacheDir.usableSpace }.getOrDefault(0L)
-                val allowWrites = usable <= 0L || usable >= MIN_FREE_SPACE_FOR_WRITES_BYTES
-                CacheDataSource.Factory()
-                    .setCache(cache)
-                    .setUpstreamDataSourceFactory(baseUpstreamFactory)
-                    .setCacheWriteDataSinkFactory(
-                        if (allowWrites) {
-                            CacheDataSink.Factory()
-                                .setCache(cache)
-                                .setFragmentSize(STREAM_CACHE_FRAGMENT_BYTES)
-                        } else {
-                            null
-                        }
+        val useRollingPreload = !bypassStreamingCache &&
+            rollingPreloadSession != null &&
+            !rollingPreloadSession.isDisabled
+
+        val streamCacheFactory: DataSource.Factory = when {
+            useRollingPreload -> {
+                val activeSession = rollingPreloadSession!!
+                DataSource.Factory {
+                    RollingDiskPreloadDataSource(
+                        upstreamFactory = baseUpstreamFactory,
+                        session = activeSession
                     )
-                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                }
+            }
+            bypassStreamingCache -> baseUpstreamFactory
+            else -> {
+                val cache = getStreamingCacheOrNull()
+                if (cache == null) {
+                    baseUpstreamFactory
+                } else {
+                    val usable = runCatching { streamingCacheDir.usableSpace }.getOrDefault(0L)
+                    val allowWrites = usable <= 0L || usable >= MIN_FREE_SPACE_FOR_WRITES_BYTES
+                    CacheDataSource.Factory()
+                        .setCache(cache)
+                        .setUpstreamDataSourceFactory(baseUpstreamFactory)
+                        .setCacheWriteDataSinkFactory(
+                            if (allowWrites) {
+                                CacheDataSink.Factory()
+                                    .setCache(cache)
+                                    .setFragmentSize(STREAM_CACHE_FRAGMENT_BYTES)
+                            } else {
+                                null
+                            }
+                        )
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                }
             }
         }
 

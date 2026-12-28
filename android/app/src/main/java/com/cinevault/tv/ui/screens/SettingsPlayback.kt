@@ -27,9 +27,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,8 +66,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioSettingsStore
+import com.cinevault.tv.player.DiskPreloadSize
 import com.cinevault.tv.player.HdrToSdrMode
 import com.cinevault.tv.player.LibassRenderMode
+import com.cinevault.tv.player.ParallelDownloadConnections
+import com.cinevault.tv.player.PlaybackCacheSettingsStore
+import com.cinevault.tv.player.RebufferCushion
 import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_EDGE_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_LANGUAGE_OPTIONS
@@ -75,6 +84,7 @@ import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.VideoSettingsStore
+import com.cinevault.tv.player.formatPreloadStorageBytes
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -91,6 +101,7 @@ internal fun LazyListScope.settingsPlaybackSection(
     videoStore: VideoSettingsStore,
     subtitleStore: SubtitleSettingsStore,
     speedMeterStore: SpeedMeterSettingsStore,
+    playbackCacheStore: PlaybackCacheSettingsStore,
     hdrToSdrMode: HdrToSdrMode,
     audioDecoderMode: AudioDecoderMode,
     passthroughEnabled: Boolean,
@@ -102,6 +113,15 @@ internal fun LazyListScope.settingsPlaybackSection(
     subtitleStyleConfig: SubtitleStyleConfig,
     speedMeterEnabled: Boolean,
     speedMeterSize: SpeedMeterSize,
+    diskPreloadSize: DiskPreloadSize,
+    parallelConnections: ParallelDownloadConnections,
+    rebufferCushion: RebufferCushion,
+    autoClearPreloadOnExit: Boolean,
+    preloadCacheUsedBytes: Long,
+    cacheFreeSpaceBytes: Long,
+    isClearingPreloadCache: Boolean,
+    preloadCacheClearedMessage: String?,
+    onClearPreloadCache: () -> Unit,
     ffmpegAvailable: Boolean,
     libassAvailable: Boolean,
     firstItemFocusRequester: FocusRequester? = null,
@@ -222,6 +242,185 @@ internal fun LazyListScope.settingsPlaybackSection(
                     }
                 )
             }
+        }
+
+        item(key = "playback_buffer_preload_header") {
+            val freeSummary = if (cacheFreeSpaceBytes > 0L) {
+                "Free cache storage: ${formatPreloadStorageBytes(cacheFreeSpaceBytes)} (512 MB always kept free)."
+            } else {
+                "Uses a rolling window in app cache so your TV storage stays safe."
+            }
+            SettingsGroupHeader(
+                title = "Playback Buffer & Disk Preload",
+                subtitle = "Keeps a rolling disk cushion ahead of playback so large 4K streams stay smooth during speed drops. $freeSummary"
+            )
+        }
+
+        item(key = "playback_disk_preload_size") {
+            var showPreloadDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            var rowFocused by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            val safeBudgetBytes = remember(diskPreloadSize, preloadCacheUsedBytes, cacheFreeSpaceBytes) {
+                playbackCacheStore.resolveSafePreloadBudgetBytes(
+                    requestedBytes = diskPreloadSize.bytes,
+                    currentPreloadUsageBytes = preloadCacheUsedBytes
+                )
+            }
+            val effectiveDescription = if (
+                diskPreloadSize.isEnabled &&
+                cacheFreeSpaceBytes > 0L &&
+                safeBudgetBytes < diskPreloadSize.bytes
+            ) {
+                "Auto-capped to ${formatPreloadStorageBytes(safeBudgetBytes)} to keep at least 512 MB free on your TV."
+            } else {
+                diskPreloadSize.description
+            }
+            SettingsRow(
+                title = "Ahead disk preload size",
+                description = effectiveDescription,
+                value = diskPreloadSize.shortLabel,
+                icon = Icons.Default.Storage,
+                onClick = { showPreloadDialog = true },
+                onFocusStateChange = { rowFocused = it },
+                modifier = Modifier.focusRequester(rowFocus)
+            )
+            if (showPreloadDialog) {
+                SettingsChoiceDialog(
+                    title = "Ahead disk preload size",
+                    description = "How much video ahead of playback to keep in a rolling disk window. Watched chunks are deleted automatically; at least 512 MB free storage is always reserved.",
+                    options = DiskPreloadSize.entries.map { option ->
+                        SettingsChoiceOption(
+                            value = option,
+                            label = option.label,
+                            description = option.description
+                        )
+                    },
+                    selectedValue = diskPreloadSize,
+                    onSelect = { option -> playbackCacheStore.setDiskPreloadSize(option) },
+                    onDismiss = {
+                        showPreloadDialog = false
+                        scope.launch {
+                            requestFocusUntilFocused(
+                                focusRequester = rowFocus,
+                                isFocused = { rowFocused },
+                                maxAttempts = 24
+                            )
+                        }
+                    }
+                )
+            }
+        }
+
+        if (diskPreloadSize.isEnabled) {
+            item(key = "playback_parallel_connections") {
+                var showConnectionsDialog by remember { mutableStateOf(false) }
+                val rowFocus = remember { FocusRequester() }
+                var rowFocused by remember { mutableStateOf(false) }
+                val scope = rememberCoroutineScope()
+                SettingsRow(
+                    title = "Parallel download connections",
+                    description = parallelConnections.description,
+                    value = parallelConnections.shortLabel,
+                    icon = Icons.Default.CloudDownload,
+                    onClick = { showConnectionsDialog = true },
+                    onFocusStateChange = { rowFocused = it },
+                    modifier = Modifier.focusRequester(rowFocus)
+                )
+                if (showConnectionsDialog) {
+                    SettingsChoiceDialog(
+                        title = "Parallel download connections",
+                        description = "Number of concurrent HTTP Range workers filling the ahead disk preload window. Automatically throttles down if a server rate-limits.",
+                        options = ParallelDownloadConnections.entries.map { option ->
+                            SettingsChoiceOption(
+                                value = option,
+                                label = option.label,
+                                description = option.description
+                            )
+                        },
+                        selectedValue = parallelConnections,
+                        onSelect = { option -> playbackCacheStore.setParallelConnections(option) },
+                        onDismiss = {
+                            showConnectionsDialog = false
+                            scope.launch {
+                                requestFocusUntilFocused(
+                                    focusRequester = rowFocus,
+                                    isFocused = { rowFocused },
+                                    maxAttempts = 24
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        item(key = "playback_rebuffer_cushion") {
+            var showRebufferDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            var rowFocused by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            SettingsRow(
+                title = "Resume after buffer",
+                description = rebufferCushion.description,
+                value = rebufferCushion.shortLabel,
+                icon = Icons.Default.Timer,
+                onClick = { showRebufferDialog = true },
+                onFocusStateChange = { rowFocused = it },
+                modifier = Modifier.focusRequester(rowFocus)
+            )
+            if (showRebufferDialog) {
+                SettingsChoiceDialog(
+                    title = "Resume after buffer",
+                    description = "How many seconds of video ExoPlayer buffers after a stall before resuming playback.",
+                    options = RebufferCushion.entries.map { option ->
+                        SettingsChoiceOption(
+                            value = option,
+                            label = option.label,
+                            description = option.description
+                        )
+                    },
+                    selectedValue = rebufferCushion,
+                    onSelect = { option -> playbackCacheStore.setRebufferCushion(option) },
+                    onDismiss = {
+                        showRebufferDialog = false
+                        scope.launch {
+                            requestFocusUntilFocused(
+                                focusRequester = rowFocus,
+                                isFocused = { rowFocused },
+                                maxAttempts = 24
+                            )
+                        }
+                    }
+                )
+            }
+        }
+
+        item(key = "playback_preload_auto_clear") {
+            SettingsSwitchRow(
+                title = "Auto-clear preload on player exit",
+                description = if (autoClearPreloadOnExit) {
+                    "On: removes rolling preload chunks automatically when you leave the player"
+                } else {
+                    "Off: keeps cached chunks until you play another video or tap Clear preload cache"
+                },
+                checked = autoClearPreloadOnExit,
+                onCheckedChange = { enabled -> playbackCacheStore.setAutoClearOnExit(enabled) },
+                icon = Icons.Default.DeleteSweep
+            )
+        }
+
+        item(key = "playback_preload_clear_cache") {
+            SettingsRow(
+                title = "Clear preload cache",
+                description = preloadCacheClearedMessage
+                    ?: "Currently using ${formatPreloadStorageBytes(preloadCacheUsedBytes)} in app cache. Tap to free disk preload files immediately.",
+                value = if (isClearingPreloadCache) "Clearing…" else formatPreloadStorageBytes(preloadCacheUsedBytes),
+                icon = Icons.Default.Delete,
+                enabled = !isClearingPreloadCache,
+                showChevron = false,
+                onClick = onClearPreloadCache
+            )
         }
 
         item(key = "playback_audio_header") {

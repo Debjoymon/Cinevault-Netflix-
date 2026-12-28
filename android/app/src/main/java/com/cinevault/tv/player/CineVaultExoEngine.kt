@@ -111,27 +111,41 @@ data class ExoBufferConfig(
     companion object {
         fun forDevice(
             context: Context,
-            preferStabilityAfterStall: Boolean = false
+            preferStabilityAfterStall: Boolean = false,
+            rebufferCushionMs: Int? = null
         ): ExoBufferConfig {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val isLowRam = activityManager?.isLowRamDevice == true
             val maxHeapBytes = Runtime.getRuntime().maxMemory()
             val constrainedMemory = isLowRam || maxHeapBytes <= 200L * 1024L * 1024L
+            val customRebuffer = rebufferCushionMs?.coerceIn(1_500, 30_000)
             return if (constrainedMemory) {
+                val rebufferMs = when {
+                    customRebuffer != null && preferStabilityAfterStall -> maxOf(customRebuffer, 8_000)
+                    customRebuffer != null -> customRebuffer
+                    preferStabilityAfterStall -> 8_000
+                    else -> 5_000
+                }
                 ExoBufferConfig(
-                    minBufferMs = 120_000,
-                    maxBufferMs = 240_000,
+                    minBufferMs = maxOf(120_000, rebufferMs),
+                    maxBufferMs = maxOf(240_000, rebufferMs),
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_150,
-                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 8_000 else 5_000,
+                    bufferForPlaybackAfterRebufferMs = rebufferMs,
                     backBufferMs = 15_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
             } else {
+                val rebufferMs = when {
+                    customRebuffer != null && preferStabilityAfterStall -> maxOf(customRebuffer, 10_000)
+                    customRebuffer != null -> customRebuffer
+                    preferStabilityAfterStall -> 10_000
+                    else -> 6_000
+                }
                 ExoBufferConfig(
-                    minBufferMs = 240_000,
-                    maxBufferMs = 480_000,
+                    minBufferMs = maxOf(240_000, rebufferMs),
+                    maxBufferMs = maxOf(480_000, rebufferMs),
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 1_250,
-                    bufferForPlaybackAfterRebufferMs = if (preferStabilityAfterStall) 10_000 else 6_000,
+                    bufferForPlaybackAfterRebufferMs = rebufferMs,
                     backBufferMs = 30_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
@@ -194,7 +208,8 @@ class CineVaultExoEngine(
     private val disableAsyncMediaCodec: Boolean = false,
     autoPrepare: Boolean = true,
     bypassStreamingCache: Boolean = true,
-    bufferConfig: ExoBufferConfig = ExoBufferConfig.forDevice(context),
+    private val rollingPreloadSession: RollingDiskPreloadSession? = null,
+    private val bufferConfig: ExoBufferConfig = ExoBufferConfig.forDevice(context),
     private val onTimeoutError: ((String) -> Unit)? = null,
     private val onPlaybackStalled: (() -> Unit)? = null,
     private val onRecoverableRuntimeError: ((String) -> Unit)? = null,
@@ -520,6 +535,7 @@ class CineVaultExoEngine(
         val dataSourceFactory = streamDataSourceManager.buildPlaybackDataSourceFactory(
             bypassStreamingCache = bypassStreamingCache,
             requestHeaders = requestHeaders,
+            rollingPreloadSession = if (bypassStreamingCache) null else rollingPreloadSession,
             onContentLengthResolved = { bytes ->
                 if (!isReleased && bytes > resolvedContentLengthBytes) {
                     val wasEmpty = resolvedContentLengthBytes <= 0L
@@ -1078,8 +1094,12 @@ class CineVaultExoEngine(
             midBufferStallSinceMs = now
             return
         }
+        val midStallTimeoutMs = maxOf(
+            MID_BUFFER_STALL_TIMEOUT_MS,
+            bufferConfig.bufferForPlaybackAfterRebufferMs.toLong() + 10_000L
+        )
         if (midBufferStallSinceMs > 0L &&
-            now - midBufferStallSinceMs >= MID_BUFFER_STALL_TIMEOUT_MS &&
+            now - midBufferStallSinceMs >= midStallTimeoutMs &&
             midBufferRecoveryCount < MAX_MID_BUFFER_RECOVERIES
         ) {
             midBufferRecoveryCount += 1
@@ -1171,6 +1191,11 @@ class CineVaultExoEngine(
         if (isReleased) return preservedPositionMs
         val live = exoPlayer.currentPosition.coerceAtLeast(0L)
         return if (live > 0L) live else preservedPositionMs.coerceAtLeast((_currentTimeSeconds.value * 1000.0).toLong())
+    }
+
+    fun diskPreloadAheadBytes(): Long {
+        if (isReleased) return 0L
+        return rollingPreloadSession?.aheadCachedBytes() ?: 0L
     }
 
     fun shouldResumePlaying(): Boolean =

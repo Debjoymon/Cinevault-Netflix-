@@ -14,6 +14,7 @@ import com.cinevault.tv.data.WatchNextManager
 import com.cinevault.tv.network.NetworkMonitor
 import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.player.AudioSettingsStore
+import com.cinevault.tv.player.PlaybackCacheSettingsStore
 import com.cinevault.tv.player.StreamDataSourceManager
 import com.cinevault.tv.player.SourceFilterStore
 import com.cinevault.tv.player.SpeedMeterSettingsStore
@@ -84,6 +85,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val sourceFilterStore: SourceFilterStore by lazy { SourceFilterStore(this) }
     val subtitleSettingsStore: SubtitleSettingsStore by lazy { SubtitleSettingsStore(this) }
     val speedMeterSettingsStore: SpeedMeterSettingsStore by lazy { SpeedMeterSettingsStore(this) }
+    val playbackCacheSettingsStore: PlaybackCacheSettingsStore by lazy { PlaybackCacheSettingsStore(this) }
     val platformPreferencesStore: StreamingPlatformPreferencesStore by lazy { StreamingPlatformPreferencesStore(this) }
 
     private val appWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -95,6 +97,9 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
             // Pre-warm SharedPreferences & hydration off the main thread before HomeViewModel mounts.
             tmdbService
             libraryStore
+            streamDataSourceManager.cleanupOrphanedDiskPreloadIfNeeded(
+                autoClear = playbackCacheSettingsStore.autoClearOnExit.value
+            )
         }
     }
 

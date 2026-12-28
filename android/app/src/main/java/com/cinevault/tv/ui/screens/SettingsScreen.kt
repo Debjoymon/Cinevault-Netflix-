@@ -91,6 +91,8 @@ fun SettingsScreen(
     val sourceFilterStore = app.sourceFilterStore
     val subtitleStore = app.subtitleSettingsStore
     val speedMeterStore = app.speedMeterSettingsStore
+    val playbackCacheStore = app.playbackCacheSettingsStore
+    val streamDataSourceManager = app.streamDataSourceManager
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val activeProfileId by store.activeProfileId.collectAsState()
@@ -115,6 +117,14 @@ fun SettingsScreen(
     val subtitleStyleConfig by subtitleStore.styleConfig.collectAsState()
     val speedMeterEnabled by speedMeterStore.enabled.collectAsState()
     val speedMeterSize by speedMeterStore.size.collectAsState()
+    val diskPreloadSize by playbackCacheStore.diskPreloadSize.collectAsState()
+    val parallelConnections by playbackCacheStore.parallelConnections.collectAsState()
+    val rebufferCushion by playbackCacheStore.rebufferCushion.collectAsState()
+    val autoClearPreloadOnExit by playbackCacheStore.autoClearOnExit.collectAsState()
+    var preloadCacheUsedBytes by remember { mutableStateOf(0L) }
+    var cacheFreeSpaceBytes by remember { mutableStateOf(0L) }
+    var isClearingPreloadCache by remember { mutableStateOf(false) }
+    var preloadCacheClearedMessage by remember { mutableStateOf<String?>(null) }
     val ffmpegAvailable = remember { isFfmpegExtensionAvailable() }
     val libassAvailable = remember { isLibassAvailable() }
     val savedApiKey by tmdb.userApiKey.collectAsState()
@@ -208,6 +218,16 @@ fun SettingsScreen(
     }
 
     val activeCategory: SettingsCategory = selectedCategory
+    LaunchedEffect(activeCategory) {
+        if (activeCategory == SettingsCategory.PLAYBACK) {
+            preloadCacheClearedMessage = null
+            val (used, free) = withContext(Dispatchers.IO) {
+                streamDataSourceManager.diskPreloadCacheSizeBytes() to playbackCacheStore.cacheFreeSpaceBytes()
+            }
+            preloadCacheUsedBytes = used
+            cacheFreeSpaceBytes = free
+        }
+    }
     val categorySubtitle: (SettingsCategory) -> String = { cat ->
         when (cat) {
             SettingsCategory.APPEARANCE ->
@@ -527,6 +547,7 @@ fun SettingsScreen(
                 videoStore = videoStore,
                 subtitleStore = subtitleStore,
                 speedMeterStore = speedMeterStore,
+                playbackCacheStore = playbackCacheStore,
                 hdrToSdrMode = hdrToSdrMode,
                 audioDecoderMode = audioDecoderMode,
                 passthroughEnabled = passthroughEnabled,
@@ -538,6 +559,29 @@ fun SettingsScreen(
                 subtitleStyleConfig = subtitleStyleConfig,
                 speedMeterEnabled = speedMeterEnabled,
                 speedMeterSize = speedMeterSize,
+                diskPreloadSize = diskPreloadSize,
+                parallelConnections = parallelConnections,
+                rebufferCushion = rebufferCushion,
+                autoClearPreloadOnExit = autoClearPreloadOnExit,
+                preloadCacheUsedBytes = preloadCacheUsedBytes,
+                cacheFreeSpaceBytes = cacheFreeSpaceBytes,
+                isClearingPreloadCache = isClearingPreloadCache,
+                preloadCacheClearedMessage = preloadCacheClearedMessage,
+                onClearPreloadCache = {
+                    if (!isClearingPreloadCache) {
+                        isClearingPreloadCache = true
+                        scope.launch {
+                            val (used, free) = withContext(Dispatchers.IO) {
+                                streamDataSourceManager.clearAllPreloadCache()
+                                streamDataSourceManager.diskPreloadCacheSizeBytes() to playbackCacheStore.cacheFreeSpaceBytes()
+                            }
+                            preloadCacheUsedBytes = used
+                            cacheFreeSpaceBytes = free
+                            isClearingPreloadCache = false
+                            preloadCacheClearedMessage = "Preload cache cleared."
+                        }
+                    }
+                },
                 ffmpegAvailable = ffmpegAvailable,
                 libassAvailable = libassAvailable,
                 firstItemFocusRequester = detailFirstItemFocus,
