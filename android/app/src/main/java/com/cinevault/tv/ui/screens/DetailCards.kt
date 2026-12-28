@@ -150,7 +150,7 @@ internal fun MoreLikeThisCardTV(
     val certBadge = enrichment?.certification?.takeIf { it.isNotBlank() } ?: "HD"
 
     val borderColor: Color by animateColorAsState(
-        targetValue = if (isCardFocused || isAddFocused) Color.White else Color.Transparent,
+        targetValue = if (isCardFocused || isAddFocused) detailFocusAccent() else Color.Transparent,
         animationSpec = tween<Color>(durationMillis = 140),
         label = "mltBorderColor"
     )
@@ -235,7 +235,7 @@ internal fun MoreLikeThisCardTV(
                         .width(3.5.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(1.dp))
-                        .background(CineAccentRed)
+                        .background(detailFocusAccent(CineAccentRed))
                 )
 
                 if (topRightText != null) {

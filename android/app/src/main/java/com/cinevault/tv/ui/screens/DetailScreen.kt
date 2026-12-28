@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -1411,6 +1412,7 @@ fun DetailScreen(
                 .fillMaxSize()
                 .focusProperties { canFocus = isRouteActive && showCastCrewStudiosOverlay }
         ) {
+            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
             CastCrewStudiosOverlay(
                 title = resolvedTitle,
                 isTV = isTV,
@@ -1431,6 +1433,7 @@ fun DetailScreen(
                     onOpenStudio(company, isNetwork)
                 }
             )
+            }
         }
 
         AnimatedVisibility(
@@ -1441,6 +1444,7 @@ fun DetailScreen(
                 .fillMaxSize()
                 .focusProperties { canFocus = isRouteActive && showMoreLikeThisOverlay }
         ) {
+            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
             MoreLikeThisOverlay(
                 parentMediaId = item.id,
                 title = resolvedTitle,
@@ -1460,6 +1464,7 @@ fun DetailScreen(
                     onOpenDetail(rec)
                 }
             )
+            }
         }
 
         AnimatedVisibility(
@@ -1470,6 +1475,7 @@ fun DetailScreen(
                 .fillMaxSize()
                 .focusProperties { canFocus = isRouteActive && showReviewsOverlay && activeReview == null }
         ) {
+            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
             ReviewsOverlay(
                 title = resolvedTitle,
                 isTV = isTV,
@@ -1487,13 +1493,16 @@ fun DetailScreen(
                 onLoadMore = ::loadMoreReviews,
                 onSelectReview = { activeReview = it }
             )
+            }
         }
 
         activeReview?.let { review ->
-            ReviewReaderDialog(
-                review = review,
-                onDismiss = { activeReview = null }
-            )
+            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
+                ReviewReaderDialog(
+                    review = review,
+                    onDismiss = { activeReview = null }
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -1504,6 +1513,7 @@ fun DetailScreen(
                 .fillMaxSize()
                 .focusProperties { canFocus = isRouteActive && showEpisodesMoreOverlay && activeFullScreenTrailer == null }
         ) {
+            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
             EpisodesMoreOverlay(
                 title = resolvedTitle,
                 isTV = isTV,
@@ -1587,6 +1597,7 @@ fun DetailScreen(
                     activeFullScreenTrailer = video
                 }
             )
+            }
         }
 
         activeFullScreenTrailer?.let { selectedVideo ->

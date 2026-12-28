@@ -84,7 +84,11 @@ internal fun ReviewReaderDialog(
                 .heightIn(max = 520.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CineObsidian)
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                .border(
+                    1.dp,
+                    LocalDetailAccent.current?.copy(alpha = 0.55f) ?: Color.White.copy(alpha = 0.14f),
+                    RoundedCornerShape(12.dp)
+                )
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {

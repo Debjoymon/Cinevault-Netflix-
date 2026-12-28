@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
@@ -115,6 +116,7 @@ internal fun MoreLikeThisOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val accent = detailFocusAccent(CineAccentRed)
     val listState = rememberLazyListState()
     val targetRecFocusRequester = remember { FocusRequester() }
     var lastFocusedRecKey by rememberSaveable(parentMediaId) { mutableStateOf<String?>(null) }
@@ -352,7 +354,13 @@ internal fun MoreLikeThisOverlay(
                         .padding(top = 34.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
-                        .background(CineSurfaceControl.copy(alpha = 0.85f))
+                        .background(detailSelectedGlass(accent))
+                        .drawBehind {
+                            drawRect(
+                                color = accent,
+                                size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)
+                            )
+                        }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Text(
@@ -513,7 +521,7 @@ internal fun MoreLikeThisOverlay(
                                     .padding(vertical = 18.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    color = CineAccentRed,
+                                    color = accent,
                                     strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(26.dp)
                                 )

@@ -615,13 +615,14 @@ private fun CreditsRailTabItem(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val accent = detailFocusAccent()
     val bgColor = when {
-        isFocused -> Color.White
-        isSelected -> CineSurfaceControl.copy(alpha = 0.85f)
+        isFocused -> detailFocusedGlass(accent)
+        isSelected -> detailSelectedGlass(accent)
         else -> Color.White.copy(alpha = 0.06f)
     }
     val fgColor = when {
-        isFocused -> Color.Black
+        isFocused -> Color.White
         isSelected -> Color.White
         else -> Color.White.copy(alpha = 0.72f)
     }
@@ -633,6 +634,11 @@ private fun CreditsRailTabItem(
             .fillMaxWidth()
             .clip(CREDITS_TAB_SHAPE)
             .background(bgColor, CREDITS_TAB_SHAPE)
+            .border(
+                width = if (isFocused) 1.5.dp else 0.dp,
+                color = if (isFocused) accent.copy(alpha = 0.90f) else Color.Transparent,
+                shape = CREDITS_TAB_SHAPE
+            )
             .onFocusChanged { state ->
                 val focused = state.isFocused || state.hasFocus
                 isFocused = focused
@@ -661,7 +667,7 @@ private fun CreditsRailTabItem(
         )
         Text(
             text = count.toString(),
-            color = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.58f),
+            color = if (isFocused) Color.White.copy(alpha = 0.86f) else Color.White.copy(alpha = 0.58f),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
@@ -753,6 +759,7 @@ private fun CreditsPersonCard(
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val accent = detailFocusAccent()
     val imageRequest = remember(person.photoUrl) {
         person.photoUrl?.let { url ->
             ImageRequest.Builder(context)
@@ -773,7 +780,7 @@ private fun CreditsPersonCard(
             .background(CineSurfaceElevated)
             .border(
                 width = if (isFocused) 2.5.dp else 1.dp,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.12f),
+                color = if (isFocused) accent else Color.White.copy(alpha = 0.12f),
                 shape = CREDITS_CARD_SHAPE
             )
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
@@ -937,6 +944,7 @@ private fun CreditsStudioCard(
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val accent = detailFocusAccent()
     val logoRequest = remember(studio.logoUrl) {
         studio.logoUrl?.let { url ->
             ImageRequest.Builder(context)
@@ -954,10 +962,10 @@ private fun CreditsStudioCard(
         modifier = modifier
             .height(142.dp)
             .clip(CREDITS_CARD_SHAPE)
-            .background(if (isFocused) CineSurface else CineCard)
+            .background(if (isFocused) detailFocusedGlass(accent) else CineCard)
             .border(
                 width = if (isFocused) 2.5.dp else 1.dp,
-                color = if (isFocused) Color.White else CineBorder,
+                color = if (isFocused) accent else CineBorder,
                 shape = CREDITS_CARD_SHAPE
             )
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }

@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,7 @@ import androidx.compose.ui.geometry.Size
 import android.graphics.Color as AndroidColor
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -57,6 +59,7 @@ import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineShapes
+import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.DisplayFontFamily
 
@@ -79,7 +82,25 @@ internal fun DetailFallbackTitle(
     )
 }
 
-private fun resolveDetailActionAccent(accentColor: Color?): Color {
+/**
+ * Resolved poster-dominant accent shared with Details overlays (Cast, Episodes/Trailers,
+ * More Like This, Reviews). `null` outside the Details overlays so other screens keep white focus.
+ */
+internal val LocalDetailAccent = compositionLocalOf<Color?> { null }
+
+@Composable
+internal fun detailFocusAccent(fallback: Color = Color.White): Color =
+    LocalDetailAccent.current ?: fallback
+
+/** Opaque tinted-glass fill for a focused overlay row/tab. */
+internal fun detailFocusedGlass(accent: Color): Color =
+    accent.copy(alpha = 0.30f).compositeOver(CineObsidian)
+
+/** Soft tinted fill for a selected (non-focused) overlay row/tab or active section pill. */
+internal fun detailSelectedGlass(accent: Color): Color =
+    accent.copy(alpha = 0.18f).compositeOver(CineSurfaceControl.copy(alpha = 0.85f))
+
+internal fun resolveDetailActionAccent(accentColor: Color?): Color {
     if (accentColor == null) return CineAccentRed
     val chroma = maxOf(accentColor.red, accentColor.green, accentColor.blue) -
         minOf(accentColor.red, accentColor.green, accentColor.blue)

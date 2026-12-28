@@ -755,9 +755,10 @@ private fun OverlayRailRow(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
+    val accent = detailFocusAccent()
     val bgColor = when {
-        isFocused -> CineSurfaceControlFocused.copy(alpha = 0.92f)
-        isSelected -> CineSurfaceControl.copy(alpha = 0.85f)
+        isFocused -> detailFocusedGlass(accent)
+        isSelected -> detailSelectedGlass(accent)
         else -> Color.Transparent
     }
     Row(
@@ -768,8 +769,8 @@ private fun OverlayRailRow(
             .clip(shape)
             .background(bgColor)
             .border(
-                width = if (isFocused) 2.dp else 0.dp,
-                color = if (isFocused) Color.White else Color.Transparent,
+                width = if (isFocused) 1.5.dp else 0.dp,
+                color = if (isFocused) accent.copy(alpha = 0.90f) else Color.Transparent,
                 shape = shape
             )
             .onFocusChanged { isFocused = it.hasFocus }
@@ -819,6 +820,7 @@ private fun OverlayEpisodeRow(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
+    val accent = detailFocusAccent()
     val playOverlayAlpha by animateFloatAsState(
         targetValue = if (isFocused) 1f else 0f,
         animationSpec = tween(durationMillis = 120),
@@ -866,7 +868,7 @@ private fun OverlayEpisodeRow(
                 .background(CineCard)
                 .border(
                     width = if (isFocused) 2.5.dp else 0.dp,
-                    color = if (isFocused) Color.White else Color.Transparent,
+                    color = if (isFocused) accent else Color.Transparent,
                     shape = thumbShape
                 )
         ) {
@@ -961,7 +963,7 @@ private fun OverlayEpisodeRow(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(progressFraction.toFloat().coerceAtLeast(0.04f))
-                            .background(CineAccentRed)
+                            .background(accent)
                     )
                 }
             }

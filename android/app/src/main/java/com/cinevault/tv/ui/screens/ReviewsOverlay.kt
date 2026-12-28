@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -49,6 +50,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -120,6 +122,7 @@ internal fun ReviewsOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val accent = detailFocusAccent(CineAccentRed)
     val listState = rememberLazyListState()
     val targetReviewFocusRequester = remember { FocusRequester() }
     var lastFocusedReviewId by rememberSaveable(title) { mutableStateOf<String?>(null) }
@@ -374,7 +377,13 @@ internal fun ReviewsOverlay(
                         .padding(top = 28.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
-                        .background(CineSurfaceControl.copy(alpha = 0.85f))
+                        .background(detailSelectedGlass(accent))
+                        .drawBehind {
+                            drawRect(
+                                color = accent,
+                                size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)
+                            )
+                        }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Text(
@@ -470,7 +479,7 @@ internal fun ReviewsOverlay(
                                     .padding(vertical = 16.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    color = CineAccentRed,
+                                    color = accent,
                                     strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(26.dp)
                                 )
@@ -492,15 +501,16 @@ private fun OverlayReviewCard(
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val formattedDate = remember(review.createdAt) { formatReviewDate(review.createdAt) }
+    val accent = detailFocusAccent()
 
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .clip(REVIEWS_CARD_SHAPE)
-            .background(if (isFocused) CineSurfaceHover else CineSurfaceSubtle)
+            .background(if (isFocused) accent.copy(alpha = 0.16f).compositeOver(CineSurfaceHover) else CineSurfaceSubtle)
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.10f),
+                color = if (isFocused) accent else Color.White.copy(alpha = 0.10f),
                 shape = REVIEWS_CARD_SHAPE
             )
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
