@@ -627,6 +627,7 @@ fun ExoPlayerScreen(
     }
 
     var isRootFocused by remember { mutableStateOf(false) }
+    var consumeNextOkKeyUp by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
     val backButtonFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -838,8 +839,18 @@ fun ExoPlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
+                val isOkKey = keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+                    keyCode == AndroidKeyEvent.KEYCODE_ENTER ||
+                    keyCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
+                if (event.type == KeyEventType.KeyUp) {
+                    if (consumeNextOkKeyUp && isOkKey) {
+                        consumeNextOkKeyUp = false
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 engine.notifyUserInput()
                 val isBackLikeKey = keyCode == AndroidKeyEvent.KEYCODE_BACK ||
                     keyCode == AndroidKeyEvent.KEYCODE_ESCAPE ||
@@ -915,9 +926,13 @@ fun ExoPlayerScreen(
                         }
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-                    AndroidKeyEvent.KEYCODE_ENTER -> {
+                    AndroidKeyEvent.KEYCODE_ENTER,
+                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
                         if (!showControls && isRootFocused) {
-                            engine.togglePlayPause()
+                            if (event.nativeKeyEvent.repeatCount == 0) {
+                                consumeNextOkKeyUp = true
+                                engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                            }
                             true
                         } else {
                             engine.resetAutoHideTimerIfNeeded()

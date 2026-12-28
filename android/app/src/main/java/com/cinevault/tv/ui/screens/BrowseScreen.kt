@@ -2,19 +2,17 @@ package com.cinevault.tv.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -22,22 +20,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Animation
-import androidx.compose.material.icons.filled.ChildCare
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.HistoryEdu
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.Mood
-import androidx.compose.material.icons.filled.NightsStay
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.RocketLaunch
-import androidx.compose.material.icons.filled.TheaterComedy
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -60,12 +45,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -73,13 +55,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
-import com.cinevault.tv.ui.components.CineChip
+import com.cinevault.tv.ui.components.CineFilterDropdown
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
@@ -95,11 +76,13 @@ import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineCrispWhite
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineSurface
-import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.CineShapes
+import com.cinevault.tv.ui.theme.CineSurfaceElevated
+import com.cinevault.tv.ui.theme.CineSurfaceHover
+import com.cinevault.tv.ui.theme.CineTextBody
 import com.cinevault.tv.ui.theme.CineTextSecondary
-import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -112,13 +95,11 @@ private data class LanguageOption(
 )
 
 @Immutable
-private data class MoodGenreHub(
+private data class BrowseGenreOption(
     val id: String,
-    val title: String,
+    val label: String,
     val movieGenres: String,
-    val tvGenres: String,
-    val icon: ImageVector,
-    val accentHex: Long
+    val tvGenres: String
 )
 
 private val languageOptions = listOf(
@@ -138,19 +119,19 @@ private val languageOptions = listOf(
     LanguageOption("tr", "Turkish")
 )
 
-private val moodGenreHubs = listOf(
-    MoodGenreHub("action", "Action & Thrills", "28", "10759", Icons.Default.LocalFireDepartment, 0xFFE53935),
-    MoodGenreHub("comedy", "Feel-Good Comedy", "35", "35", Icons.Default.Mood, 0xFFFFB300),
-    MoodGenreHub("scifi", "Sci-Fi Worlds", "878", "10765", Icons.Default.RocketLaunch, 0xFF00ACC1),
-    MoodGenreHub("suspense", "Dark Suspense", "53", "80|9648", Icons.Default.Visibility, 0xFF8E24AA),
-    MoodGenreHub("drama", "Prestige Drama", "18", "18", Icons.Default.TheaterComedy, 0xFFE03E52),
-    MoodGenreHub("animation", "Anime & Animation", "16", "16", Icons.Default.Animation, 0xFFFB8C00),
-    MoodGenreHub("horror", "Late-Night Horror", "27", "9648|10765", Icons.Default.NightsStay, 0xFFC62828),
-    MoodGenreHub("crime", "Crime & Mystery", "80|9648", "80|9648", Icons.Default.Gavel, 0xFF5C6BC0),
-    MoodGenreHub("romance", "Romantic Nights", "10749", "10749|18", Icons.Default.Favorite, 0xFFEC407A),
-    MoodGenreHub("documentary", "Documentaries", "99", "99", Icons.Default.Public, 0xFF43A047),
-    MoodGenreHub("family", "Family Favorites", "10751", "10751", Icons.Default.ChildCare, 0xFF29B6F6),
-    MoodGenreHub("history", "History & War", "36|10752", "10768", Icons.Default.HistoryEdu, 0xFF8D6E63)
+private val browseGenreOptions = listOf(
+    BrowseGenreOption("action", "Action", "28", "10759"),
+    BrowseGenreOption("comedy", "Comedy", "35", "35"),
+    BrowseGenreOption("scifi", "Sci-Fi", "878", "10765"),
+    BrowseGenreOption("suspense", "Suspense", "53", "80|9648"),
+    BrowseGenreOption("drama", "Drama", "18", "18"),
+    BrowseGenreOption("animation", "Animation", "16", "16"),
+    BrowseGenreOption("horror", "Horror", "27", "9648|10765"),
+    BrowseGenreOption("crime", "Crime", "80|9648", "80|9648"),
+    BrowseGenreOption("romance", "Romance", "10749", "10749|18"),
+    BrowseGenreOption("documentary", "Documentary", "99", "99"),
+    BrowseGenreOption("family", "Family", "10751", "10751"),
+    BrowseGenreOption("history", "History & War", "36|10752", "10768")
 )
 
 private val browseTypes = listOf(
@@ -218,14 +199,30 @@ fun BrowseScreen(
     val targetCardFocus = remember { FocusRequester() }
     val focusGuard = remember { PendingFocusRestoreGuard(lastFocusedCardKey) }
     var hasRestoredCardFocus by remember { mutableStateOf(false) }
-    val selectedHub = remember(selectedHubId) { moodGenreHubs.firstOrNull { it.id == selectedHubId } }
+
+    val typeLabels = remember { browseTypes.map { it.second } }
+    val languageLabels = remember { languageOptions.map { it.label } }
+    val sortLabels = remember { browseSorts.map { it.second } }
+
+    val selectedTypeLabel = remember(selectedType) {
+        browseTypes.firstOrNull { it.first == selectedType }?.second ?: "All"
+    }
     val selectedLangLabel = remember(selectedLang) {
-        languageOptions.firstOrNull { it.code == selectedLang }?.label
+        languageOptions.firstOrNull { it.code == selectedLang }?.label ?: "All Languages"
+    }
+    val selectedSortLabel = remember(selectedSort) {
+        browseSorts.firstOrNull { it.first == selectedSort }?.second ?: "Popular"
+    }
+    val selectedGenre = remember(selectedHubId) {
+        browseGenreOptions.firstOrNull { it.id == selectedHubId }
     }
     val hasActiveFilters = selectedType != "all" || selectedSort != "popular" || selectedLang != null || selectedHubId != null
 
     LaunchedEffect(focusContentTrigger) {
         if (focusContentTrigger > 0) {
+            if (gridState.firstVisibleItemIndex > 0) {
+                gridState.scrollToItem(0)
+            }
             requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
             onFocusRestored()
         }
@@ -259,8 +256,8 @@ fun BrowseScreen(
             val fetched = tmdb.discoverPaged(
                 mediaType = selectedType,
                 languageCode = selectedLang,
-                movieGenreIds = selectedHub?.movieGenres,
-                tvGenreIds = selectedHub?.tvGenres,
+                movieGenreIds = selectedGenre?.movieGenres,
+                tvGenreIds = selectedGenre?.tvGenres,
                 sortMode = selectedSort,
                 page = 1
             )
@@ -315,6 +312,9 @@ fun BrowseScreen(
             onFocusRestored()
         } else {
             focusGuard.markRestored()
+            if (gridState.firstVisibleItemIndex > 0) {
+                gridState.scrollToItem(0)
+            }
             requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
             hasRestoredCardFocus = true
             onFocusRestored()
@@ -327,26 +327,26 @@ fun BrowseScreen(
         val typeSnap = selectedType
         val sortSnap = selectedSort
         val langSnap = selectedLang
-        val hubSnap = selectedHub
+        val genreSnap = selectedGenre
         isLoadingMore = true
         scope.launch {
             try {
                 val more = tmdb.discoverPaged(
                     mediaType = typeSnap,
                     languageCode = langSnap,
-                    movieGenreIds = hubSnap?.movieGenres,
-                    tvGenreIds = hubSnap?.tvGenres,
+                    movieGenreIds = genreSnap?.movieGenres,
+                    tvGenreIds = genreSnap?.tvGenres,
                     sortMode = sortSnap,
                     page = nextPage
                 )
-                if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == hubSnap?.id) {
+                if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == genreSnap?.id) {
                     val existingKeys = results.mapTo(HashSet(results.size)) { "${it.mediaType ?: "m"}:${it.id}" }
                     val uniqueMore = more.items.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
                     val updated = results + uniqueMore
                     results = updated
                     currentPage = more.page
                     canLoadMore = more.hasMore && uniqueMore.isNotEmpty()
-                    val filterKey = "$typeSnap|$sortSnap|${langSnap.orEmpty()}|${hubSnap?.id.orEmpty()}"
+                    val filterKey = "$typeSnap|$sortSnap|${langSnap.orEmpty()}|${genreSnap?.id.orEmpty()}"
                     ScreenSessionCache.putPagedMedia(
                         "browse_screen",
                         PagedMediaSnapshot(filterKey, updated, currentPage, canLoadMore)
@@ -387,32 +387,16 @@ fun BrowseScreen(
         selectedHubId = null
         lastFocusedCardKey = null
         scope.launch {
+            if (gridState.firstVisibleItemIndex > 0) {
+                gridState.scrollToItem(0)
+            }
             withFrameNanos { }
-            runCatching { firstFilterFocus.requestFocus() }
+            requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
         }
     }
 
     val viewport = LocalTVViewport.current
     val hPad = viewport.horizontalPadding
-    val summaryText = remember(selectedType, selectedSort, selectedLangLabel, selectedHub) {
-        buildList {
-            when (selectedType) {
-                "movie" -> add("Movies")
-                "tv" -> add("Series")
-                else -> add("Movies & Series")
-            }
-            if (selectedLangLabel != null && selectedLang != null) add(selectedLangLabel)
-            selectedHub?.let { add(it.title) }
-            add(
-                when (selectedSort) {
-                    "top_rated" -> "Top Rated"
-                    "newest" -> "Newest"
-                    else -> "Popular"
-                }
-            )
-        }.joinToString(" · ")
-    }
-
     val browseShimmerPhase = if (isLoading) rememberCineShimmerPhase() else null
 
     ProvideTVStableScroll {
@@ -422,358 +406,310 @@ fun BrowseScreen(
             contentPadding = PaddingValues(
                 start = hPad,
                 end = hPad,
-                top = 12.dp,
+                top = 4.dp,
                 bottom = viewport.verticalPadding + 8.dp
             ),
             horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
-            verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing + 2.dp),
+            verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
             modifier = Modifier
                 .fillMaxSize()
                 .background(CineObsidian)
                 .focusRestorer()
         ) {
-        item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Explore,
-                                contentDescription = null,
-                                tint = CineAccentRed,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Text(
-                                text = "Browse by Language & Mood",
-                                color = CineTextPrimary,
-                                fontSize = 26.sp,
-                                fontFamily = DisplayFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = summaryText,
-                            color = CineTextSecondary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    if (hasActiveFilters) {
-                        CineTVButton(
-                            text = "Reset",
-                            onClick = ::resetFilters
-                        )
-                    }
-                }
-
-                // Type & Sort chips
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .focusRestorer()
-                        .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-                                onMoveToTopNav()
-                            } else {
-                                false
-                            }
-                        }
-                ) {
-                    items(browseTypes, key = { "type_${it.first}" }, contentType = { "type_chip" }) { (id, label) ->
-                        CineChip(
-                            text = label,
-                            isSelected = selectedType == id,
-                            onClick = { selectedType = id },
-                            modifier = if (id == "all") Modifier.focusRequester(firstFilterFocus) else Modifier
-                        )
-                    }
-                    item(key = "sort_divider", contentType = "divider") {
-                        Text(
-                            text = "•",
-                            color = CineTextSecondary.copy(alpha = 0.5f),
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                    }
-                    items(browseSorts, key = { "sort_${it.first}" }, contentType = { "sort_chip" }) { (id, label) ->
-                        CineChip(
-                            text = label,
-                            isSelected = selectedSort == id,
-                            onClick = { selectedSort = id }
-                        )
-                    }
-                }
-
-                // Original Language quick filters
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Row 1: Type, Language, Sort dropdowns (+ compact Reset when filtered)
                     Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp)
+                            .focusGroup()
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                    onMoveToTopNav()
+                                } else {
+                                    false
+                                }
+                            }
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Language,
-                            contentDescription = null,
-                            tint = CineAccentRed,
-                            modifier = Modifier.size(15.dp)
+                        CineFilterDropdown(
+                            label = "Type",
+                            selectedOption = selectedTypeLabel,
+                            options = typeLabels,
+                            onSelectOption = { label ->
+                                browseTypes.firstOrNull { it.second == label }?.first?.let { selectedType = it }
+                            },
+                            triggerFocusRequester = firstFilterFocus,
+                            isActive = isRouteActive,
+                            isFiltered = selectedType != "all",
+                            accentColor = Color.White
                         )
-                        Text(
-                            text = "Original Language",
-                            color = CineTextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                        CineFilterDropdown(
+                            label = "Language",
+                            selectedOption = selectedLangLabel,
+                            selectedDisplayText = if (selectedLang == null) "All" else selectedLangLabel,
+                            options = languageLabels,
+                            onSelectOption = { label ->
+                                languageOptions.firstOrNull { it.label == label }?.let { selectedLang = it.code }
+                            },
+                            isActive = isRouteActive,
+                            isFiltered = selectedLang != null,
+                            accentColor = Color.White
                         )
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.focusRestorer()
-                    ) {
-                        items(
-                            items = languageOptions,
-                            key = { "lang_${it.code ?: "all"}" },
-                            contentType = { "lang_chip" }
-                        ) { option ->
-                            CineChip(
-                                text = option.label,
-                                isSelected = selectedLang == option.code,
-                                onClick = { selectedLang = option.code }
-                            )
+                        CineFilterDropdown(
+                            label = "Sort",
+                            selectedOption = selectedSortLabel,
+                            options = sortLabels,
+                            onSelectOption = { label ->
+                                browseSorts.firstOrNull { it.second == label }?.first?.let { selectedSort = it }
+                            },
+                            isActive = isRouteActive,
+                            isFiltered = selectedSort != "popular",
+                            accentColor = Color.White
+                        )
+                        if (hasActiveFilters) {
+                            BrowseResetChip(onClick = ::resetFilters)
                         }
                     }
-                }
 
-                // Mood & Genre Hubs
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Mood & Genre Hubs",
-                        color = CineTextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    // Row 2: Compact neutral genre chips
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.focusRestorer()
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRestorer()
                     ) {
+                        item(key = "genre_all", contentType = "genre_chip") {
+                            BrowseGenreChip(
+                                label = "All",
+                                isSelected = selectedHubId == null,
+                                onClick = { selectedHubId = null }
+                            )
+                        }
                         items(
-                            items = moodGenreHubs,
-                            key = { "hub_${it.id}" },
-                            contentType = { "mood_hub" }
-                        ) { hub ->
-                            MoodGenreHubCard(
-                                hub = hub,
-                                isSelected = selectedHubId == hub.id,
-                                compact = false,
+                            items = browseGenreOptions,
+                            key = { "genre_${it.id}" },
+                            contentType = { "genre_chip" }
+                        ) { genre ->
+                            BrowseGenreChip(
+                                label = genre.label,
+                                isSelected = selectedHubId == genre.id,
                                 onClick = {
-                                    selectedHubId = if (selectedHubId == hub.id) null else hub.id
+                                    selectedHubId = if (selectedHubId == genre.id) null else genre.id
                                 }
                             )
                         }
                     }
                 }
             }
-        }
 
-        when {
-            isLoading -> {
-                items(
-                    count = 12,
-                    key = { "browse_skeleton_$it" },
-                    contentType = { "browse_skeleton" }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .cineShimmer(
-                                phaseProvider = { browseShimmerPhase?.value ?: 0f },
-                                baseColor = CineCard
-                            )
-                            .border(1.dp, CineBorder.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                    )
-                }
-            }
-
-            errorMessage != null -> {
-                item(key = "browse_error", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_state") {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp)
+            when {
+                isLoading -> {
+                    items(
+                        count = 12,
+                        key = { "browse_skeleton_$it" },
+                        contentType = { "browse_skeleton" }
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = CineAccentRed,
-                            modifier = Modifier.size(38.dp)
-                        )
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            color = CineTextSecondary,
-                            fontSize = 15.sp
-                        )
-                        CineTVButton(
-                            text = "Retry",
-                            isPrimary = true,
-                            onClick = { retryToken++ }
-                        )
-                    }
-                }
-            }
-
-            results.isEmpty() -> {
-                item(key = "browse_empty", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_state") {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Explore,
-                            contentDescription = null,
-                            tint = CineTextSecondary,
-                            modifier = Modifier.size(38.dp)
-                        )
-                        Text(
-                            text = "No titles match these filters.",
-                            color = CineTextSecondary,
-                            fontSize = 15.sp
-                        )
-                        if (hasActiveFilters) {
-                            CineTVButton(
-                                text = "Reset Filters",
-                                isPrimary = true,
-                                onClick = ::resetFilters
-                            )
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                items(
-                    items = results,
-                    key = { "browse_${it.mediaType ?: "m"}_${it.id}" },
-                    contentType = { "browse_poster_${it.mediaType ?: "m"}" }
-                ) { item ->
-                    val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
-                    val cardFocusKey = "${typeKey}_${item.id}"
-                    MoviePosterCardTV(
-                        item = item,
-                        cardKey = "browse_${typeKey}_${item.id}",
-                        focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
-                        surfaceModifier = Modifier.onFocusChanged {
-                            if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
-                                lastFocusedCardKey = cardFocusKey
-                            }
-                        },
-                        libraryEntry = entries["$typeKey:${item.id}"],
-                        progressItem = progressByKey["$typeKey:${item.id}"],
-                        onClick = {
-                            lastFocusedCardKey = cardFocusKey
-                            onOpenDetail(item)
-                        }
-                    )
-                }
-
-                if (isLoadingMore) {
-                    item(key = "browse_loading_more", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_footer") {
                         Box(
-                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp, bottom = 8.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .cineShimmer(
+                                    phaseProvider = { browseShimmerPhase?.value ?: 0f },
+                                    baseColor = CineCard
+                                )
+                                .border(1.dp, CineBorder.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        )
+                    }
+                }
+
+                errorMessage != null -> {
+                    item(key = "browse_error", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_state") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp)
                         ) {
-                            CircularProgressIndicator(
-                                color = CineAccentRed,
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(28.dp)
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = CineAccentRed,
+                                modifier = Modifier.size(32.dp)
                             )
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                color = CineTextSecondary,
+                                fontSize = 15.sp
+                            )
+                            CineTVButton(
+                                text = "Retry",
+                                isPrimary = true,
+                                accentColor = CineCrispWhite,
+                                onClick = { retryToken++ }
+                            )
+                        }
+                    }
+                }
+
+                results.isEmpty() -> {
+                    item(key = "browse_empty", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_state") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp)
+                        ) {
+                            Text(
+                                text = "No titles match these filters.",
+                                color = CineTextSecondary,
+                                fontSize = 15.sp
+                            )
+                            if (hasActiveFilters) {
+                                CineTVButton(
+                                    text = "Reset Filters",
+                                    isPrimary = true,
+                                    accentColor = CineCrispWhite,
+                                    onClick = ::resetFilters
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    items(
+                        items = results,
+                        key = { "browse_${it.mediaType ?: "m"}_${it.id}" },
+                        contentType = { "browse_poster_${it.mediaType ?: "m"}" }
+                    ) { item ->
+                        val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                        val cardFocusKey = "${typeKey}_${item.id}"
+                        MoviePosterCardTV(
+                            item = item,
+                            cardKey = "browse_${typeKey}_${item.id}",
+                            focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
+                            surfaceModifier = Modifier.onFocusChanged {
+                                if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
+                                    lastFocusedCardKey = cardFocusKey
+                                }
+                            },
+                            libraryEntry = entries["$typeKey:${item.id}"],
+                            progressItem = progressByKey["$typeKey:${item.id}"],
+                            onClick = {
+                                lastFocusedCardKey = cardFocusKey
+                                onOpenDetail(item)
+                            }
+                        )
+                    }
+
+                    if (isLoadingMore) {
+                        item(key = "browse_loading_more", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_footer") {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp, bottom = 8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = CineAccentRed,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
     }
 }
 
 @Composable
-private fun MoodGenreHubCard(
-    hub: MoodGenreHub,
+private fun BrowseGenreChip(
+    label: String,
     isSelected: Boolean,
-    compact: Boolean,
     onClick: () -> Unit
 ) {
-    val accent = Color(hub.accentHex)
-    val shape = RoundedCornerShape(8.dp)
-    val brush = remember(isSelected, hub.accentHex) {
-        Brush.horizontalGradient(
-            colors = if (isSelected) {
-                listOf(accent.copy(alpha = 0.42f), accent.copy(alpha = 0.18f))
-            } else {
-                listOf(accent.copy(alpha = 0.18f), CineCard)
-            }
-        )
-    }
+    var isFocused by remember { mutableStateOf(false) }
 
     CineInteractiveSurface(
         onClick = onClick,
-        shape = shape,
-        containerColor = if (isSelected) accent.copy(alpha = 0.25f) else CineCard,
-        focusedContainerColor = if (isSelected) accent.copy(alpha = 0.36f) else CineSurface,
-        borderWidth = if (isSelected) 2.dp else 1.dp,
-        borderColor = if (isSelected) Color.White else accent.copy(alpha = 0.45f),
+        shape = CineShapes.Control,
+        containerColor = if (isSelected) CineCrispWhite else CineSurfaceElevated,
+        focusedContainerColor = if (isSelected) CineCrispWhite else CineSurfaceHover,
+        borderWidth = 1.dp,
+        borderColor = if (isSelected) CineCrispWhite else CineBorder,
+        focusedBorderColor = if (isSelected) CineAccentRed else Color.White,
+        glowColor = Color.White,
+        focusedScale = 1.05f,
+        focusedElevation = 0.dp,
+        restingElevation = 0.dp,
+        cornerRadius = 8.dp,
+        pulseGlow = false,
+        onFocusStateChange = { isFocused = it }
+    ) {
+        Text(
+            text = label,
+            color = when {
+                isSelected -> CineObsidian
+                isFocused -> Color.White
+                else -> CineTextBody
+            },
+            fontSize = 12.5.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun BrowseResetChip(
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = CineShapes.Control,
+        containerColor = CineSurfaceElevated,
+        focusedContainerColor = CineSurfaceHover,
+        borderWidth = 1.dp,
+        borderColor = CineBorder,
+        focusedBorderColor = Color.White,
         glowColor = Color.White,
         focusedScale = 1.04f,
         focusedElevation = 0.dp,
+        restingElevation = 0.dp,
         cornerRadius = 8.dp,
         pulseGlow = false,
-        modifier = Modifier
-            .width(if (compact) 152.dp else 174.dp)
-            .height(if (compact) 54.dp else 60.dp)
+        onFocusStateChange = { isFocused = it }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .background(brush)
-                .padding(horizontal = 12.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
         ) {
-            Icon(
-                imageVector = hub.icon,
-                contentDescription = null,
-                tint = if (isSelected) Color.White else accent,
-                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(CineAccentRed)
             )
             Text(
-                text = hub.title,
-                color = if (isSelected) Color.White else CineTextPrimary,
-                fontSize = if (compact) 12.sp else 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                lineHeight = 16.sp,
-                overflow = TextOverflow.Ellipsis
+                text = "Reset",
+                color = if (isFocused) Color.White else CineTextBody,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
             )
         }
     }

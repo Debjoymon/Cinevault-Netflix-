@@ -69,6 +69,10 @@ fun HomeScreen(
     val store = app.libraryStore
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    LaunchedEffect(Unit) {
+        homeViewModel.refreshPlatformOrderSnapshot()
+    }
+
     LaunchedEffect(category) {
         homeViewModel.selectCategory(category)
     }
@@ -213,6 +217,7 @@ fun HomeScreen(
                     onOpenPlatform = { platform, cardKey ->
                         stopHomePreviews()
                         homeViewModel.recordCardSelection(cardKey)
+                        homeViewModel.recordPlatformOpened(platform.id)
                         val initialType = when (uiState.category) {
                             HomeCategory.SHOWS -> "tv"
                             HomeCategory.MOVIES -> "movie"

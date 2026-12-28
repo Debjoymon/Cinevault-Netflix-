@@ -135,23 +135,32 @@ private val NetflixVerticalScrim = Brush.verticalGradient(
     )
 )
 
-private fun upgradeTmdbImageToOriginal(url: String?): String? {
+private fun normalizeTmdbBackdropUrl(url: String?): String? {
     if (url.isNullOrBlank()) return null
     return url
-        .replace("/t/p/w300/", "/t/p/original/")
-        .replace("/t/p/w500/", "/t/p/original/")
-        .replace("/t/p/w780/", "/t/p/original/")
-        .replace("/t/p/w1280/", "/t/p/original/")
+        .replace("/t/p/original/", "/t/p/w1280/")
+        .replace("/t/p/w300/", "/t/p/w1280/")
+        .replace("/t/p/w500/", "/t/p/w1280/")
+        .replace("/t/p/w780/", "/t/p/w1280/")
 }
 
-private fun buildHighResHeroBackdropRequest(context: android.content.Context, url: String): ImageRequest {
+private fun normalizeTmdbLogoUrl(url: String?): String? {
+    if (url.isNullOrBlank()) return null
+    return url
+        .replace("/t/p/original/", "/t/p/w500/")
+        .replace("/t/p/w300/", "/t/p/w500/")
+        .replace("/t/p/w780/", "/t/p/w500/")
+        .replace("/t/p/w1280/", "/t/p/w500/")
+}
+
+private fun buildHeroBackdropRequest(context: android.content.Context, url: String): ImageRequest {
     return ImageRequest.Builder(context)
         .data(url)
         .crossfade(false)
         .allowRgb565(false)
         .memoryCachePolicy(CachePolicy.ENABLED)
         .diskCachePolicy(CachePolicy.ENABLED)
-        .size(1920, 1080)
+        .size(1280, 720)
         .precision(Precision.INEXACT)
         .scale(Scale.FILL)
         .build()
@@ -159,7 +168,7 @@ private fun buildHighResHeroBackdropRequest(context: android.content.Context, ur
 
 /**
  * Clean, authentic Netflix TV–style hero banner shared across Home, Movies, TV Shows,
- * and Streaming Platform hubs. Uses ultra-sharp 1080p/original TMDB artwork with
+ * and Streaming Platform hubs. Uses crisp w1280 TMDB backdrops and w500 logos with
  * choreographed GPU depth-bloom backdrop transitions, subtle Ken Burns motion, and
  * staggered editorial slide-in animations.
  */
@@ -239,10 +248,10 @@ fun CinematicHeroBanner(
             }
         }
         neighbors.forEach { neighbor ->
-            val neighborUrl = upgradeTmdbImageToOriginal(neighbor.backdropURL)
-                ?: upgradeTmdbImageToOriginal(neighbor.posterURL)
+            val neighborUrl = normalizeTmdbBackdropUrl(neighbor.backdropURL)
+                ?: normalizeTmdbBackdropUrl(neighbor.posterURL)
             if (!neighborUrl.isNullOrBlank()) {
-                context.imageLoader.enqueue(buildHighResHeroBackdropRequest(context, neighborUrl))
+                context.imageLoader.enqueue(buildHeroBackdropRequest(context, neighborUrl))
             }
         }
     }
@@ -277,12 +286,12 @@ fun CinematicHeroBanner(
             }
             val meta = if (currentKey == activeItemKey) activeMeta else fallbackMeta
 
-            val highResBackdropUrl = upgradeTmdbImageToOriginal(currentItem.backdropURL ?: meta.backdropUrl)
-                ?: upgradeTmdbImageToOriginal(currentItem.posterURL)
+            val heroBackdropUrl = normalizeTmdbBackdropUrl(currentItem.backdropURL ?: meta.backdropUrl)
+                ?: normalizeTmdbBackdropUrl(currentItem.posterURL)
             val fallbackPreviewUrl = currentItem.cardBackdropURL ?: currentItem.backdropURL
 
-            val backdropRequest = remember(highResBackdropUrl) {
-                highResBackdropUrl?.let { url -> buildHighResHeroBackdropRequest(context, url) }
+            val backdropRequest = remember(heroBackdropUrl) {
+                heroBackdropUrl?.let { url -> buildHeroBackdropRequest(context, url) }
             }
             val previewRequest = remember(fallbackPreviewUrl) {
                 fallbackPreviewUrl?.let { url ->
@@ -447,16 +456,16 @@ fun CinematicHeroBanner(
             val meta = if (currentKey == activeItemKey) activeMeta else fallbackMeta
             val credits = if (currentKey == activeItemKey) activeCredits else HeroCredits()
 
-            val highResLogoUrl = upgradeTmdbImageToOriginal(meta.logoUrl)
-            val logoRequest = remember(highResLogoUrl) {
-                highResLogoUrl?.let { url ->
+            val heroLogoUrl = normalizeTmdbLogoUrl(meta.logoUrl)
+            val logoRequest = remember(heroLogoUrl) {
+                heroLogoUrl?.let { url ->
                     ImageRequest.Builder(context)
                         .data(url)
                         .crossfade(false)
                         .allowRgb565(false)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
-                        .size(960, 320)
+                        .size(500, 180)
                         .precision(Precision.INEXACT)
                         .build()
                 }

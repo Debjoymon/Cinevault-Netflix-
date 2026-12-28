@@ -853,6 +853,7 @@ object AddonService {
     private val AUDIO_51_REGEX = Regex("(?<![a-z0-9])5\\.1(?![a-z0-9])")
     private val AUDIO_20_REGEX = Regex("(?<![a-z0-9])2\\.0(?![a-z0-9])")
     private val VIDEO_EXT_REGEX = Regex("\\.(?:mkv|mp4|m4v|avi|mov|ts|m2ts|webm|flv|wmv)$", RegexOption.IGNORE_CASE)
+    private val RES_4K_FALLBACK_REGEX = Regex("(?<![a-z0-9])(?:4k|uhd)(?![a-z0-9])")
     private val RES_TOKEN_STRIP_REGEX = Regex("(?i)(?<![a-z0-9])(?:2160p|4k|uhd|1080[pi]|720p|480p|576p|sd)(?![a-z0-9])")
     private val STAT_LINE_PREFIX_REGEX = Regex("^(?:👤|💾|⚙️?|🔍|🌐|🔊|📦|⚡|🕒|🌱|🧲)")
     private val FILE_LINE_PREFIX_REGEX = Regex("^(?:📁|📄|🎬|🎞️?|🎥|▶|•|\\|)+\\s*")
@@ -1181,11 +1182,14 @@ object AddonService {
             else -> "External link only"
         }
 
+        val qualityText = "$primaryTitle $detailText ${raw.behaviorHints?.filename.orEmpty()}"
+            .lowercase(Locale.US)
         val resolution = when {
-            lower.contains("2160p") || lower.contains("4k") || lower.contains("uhd") -> "4K"
-            lower.contains("1080p") -> "1080p"
-            lower.contains("720p") -> "720p"
-            lower.contains("480p") -> "480p"
+            qualityText.contains("2160p") -> "4K"
+            qualityText.contains("1080p") -> "1080p"
+            qualityText.contains("720p") -> "720p"
+            qualityText.contains("480p") -> "480p"
+            RES_4K_FALLBACK_REGEX.containsMatchIn(qualityText) -> "4K"
             else -> null
         }
 

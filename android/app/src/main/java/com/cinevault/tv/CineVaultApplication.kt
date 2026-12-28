@@ -8,6 +8,7 @@ import coil.disk.DiskCache
 import coil.imageLoader
 import coil.memory.MemoryCache
 import com.cinevault.tv.data.LibraryStore
+import com.cinevault.tv.data.StreamingPlatformPreferencesStore
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.WatchNextManager
 import com.cinevault.tv.network.NetworkMonitor
@@ -83,6 +84,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val sourceFilterStore: SourceFilterStore by lazy { SourceFilterStore(this) }
     val subtitleSettingsStore: SubtitleSettingsStore by lazy { SubtitleSettingsStore(this) }
     val speedMeterSettingsStore: SpeedMeterSettingsStore by lazy { SpeedMeterSettingsStore(this) }
+    val platformPreferencesStore: StreamingPlatformPreferencesStore by lazy { StreamingPlatformPreferencesStore(this) }
 
     private val appWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

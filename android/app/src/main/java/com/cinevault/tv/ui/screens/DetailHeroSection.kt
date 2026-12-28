@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -69,6 +71,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -101,6 +104,15 @@ private val DetailHeroHorizontalScrim = Brush.horizontalGradient(
         0.30f to Color.Black.copy(alpha = 0.78f),
         0.50f to Color.Black.copy(alpha = 0.30f),
         0.66f to Color.Transparent,
+        1.0f to Color.Transparent
+    )
+)
+
+private val DetailHeroHorizontalScrimCinematic = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Black.copy(alpha = 0.52f),
+        0.22f to Color.Black.copy(alpha = 0.28f),
+        0.42f to Color.Transparent,
         1.0f to Color.Transparent
     )
 )
@@ -161,6 +173,7 @@ internal fun DetailHeroSection(
     trailerSource: TrailerSource?,
     playerHolder: TrailerPreviewPlayerHolder,
     videoAlphaProvider: () -> Float,
+    cinematicFadeProvider: () -> Float = { 0f },
     isTV: Boolean,
     resolvedTitle: String,
     resolvedYear: String,
@@ -296,35 +309,59 @@ internal fun DetailHeroSection(
                     )
                 }
                 is TrailerSource.YouTube -> {
-                    AndroidView(
-                        factory = { ctx ->
-                            NonInteractiveVideoContainer(ctx).apply {
-                                val ytView = playerHolder.getOrCreateYouTubePlayerView(ctx)
-                                (ytView.parent as? ViewGroup)?.removeView(ytView)
-                                addView(
-                                    ytView,
-                                    FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                )
-                            }
-                        },
-                        onRelease = { container -> container.removeAllViews() },
+                    BoxWithConstraints(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .matchParentSize()
-                            .focusProperties { canFocus = false }
-                            .graphicsLayer { alpha = videoAlphaProvider() }
-                    )
+                            .clipToBounds()
+                    ) {
+                        val ytSizeModifier = if (maxWidth > 0.dp && maxHeight > 0.dp) {
+                            // Crop 16:9 YouTube player to cover the entire screen and clip
+                            // cinema-aspect (2.39:1) letterbox bars and player edges cleanly.
+                            val targetH = maxOf(maxHeight * 1.35f, maxWidth * (9f / 16f))
+                            val targetW = targetH * (16f / 9f)
+                            Modifier.requiredSize(width = targetW, height = targetH)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                        AndroidView(
+                            factory = { ctx ->
+                                NonInteractiveVideoContainer(ctx).apply {
+                                    val ytView = playerHolder.getOrCreateYouTubePlayerView(ctx)
+                                    (ytView.parent as? ViewGroup)?.removeView(ytView)
+                                    addView(
+                                        ytView,
+                                        FrameLayout.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                    )
+                                }
+                            },
+                            onRelease = { container -> container.removeAllViews() },
+                            modifier = ytSizeModifier
+                                .focusProperties { canFocus = false }
+                                .graphicsLayer { alpha = videoAlphaProvider() }
+                        )
+                    }
                 }
             }
         }
 
-        // Rich left-to-right scrim for crisp logo, synopsis, and vertical action menu readability
+        // Rich left-to-right scrim for crisp logo, synopsis, and vertical action menu readability;
+        // lightens smoothly during cinematic fade so the background trailer stands out clearly.
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(DetailHeroHorizontalScrim)
+                .drawBehind {
+                    val p = cinematicFadeProvider().coerceIn(0f, 1f)
+                    if (p < 0.999f) {
+                        drawRect(brush = DetailHeroHorizontalScrim, alpha = 1f - p)
+                    }
+                    if (p > 0.001f) {
+                        drawRect(brush = DetailHeroHorizontalScrimCinematic, alpha = p)
+                    }
+                }
         )
 
         // Smooth bottom dark gradient blending directly into CineObsidian
@@ -406,7 +443,8 @@ internal fun DetailHeroSection(
             // Branded SERIES / FILM eyebrow above title logo
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.graphicsLayer { alpha = 1f - cinematicFadeProvider() }
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_cinevault_mark),
@@ -423,7 +461,7 @@ internal fun DetailHeroSection(
                 )
             }
 
-            // Title logo with crisp fallback
+            // Title logo with crisp fallback (stays at 100% alpha, scales slightly smaller during cinematic fade)
             val logoMaxH = when {
                 isUltraCompactHero -> 42.dp
                 isShortHero -> 54.dp
@@ -434,6 +472,12 @@ internal fun DetailHeroSection(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .heightIn(max = logoMaxH)
+                    .graphicsLayer {
+                        val s = 1f - 0.14f * cinematicFadeProvider()
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
             ) {
                 if (logoRequest != null) {
                     val logoPainter = rememberAsyncImagePainter(model = logoRequest)
@@ -464,7 +508,10 @@ internal fun DetailHeroSection(
             }
 
             // Metadata Block (Line 1: Year • Genre • Runtime • ★; Line 2: Cert, 4K/HD, DV, HDR, Audio & Languages badges)
-            Column(verticalArrangement = Arrangement.spacedBy(if (isShortHero) 4.dp else 6.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(if (isShortHero) 4.dp else 6.dp),
+                modifier = Modifier.graphicsLayer { alpha = 1f - cinematicFadeProvider() }
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -653,10 +700,14 @@ internal fun DetailHeroSection(
                     fontSize = if (isShortHero) 13.5.sp else 14.5.sp,
                     lineHeight = if (isShortHero) 18.sp else 20.5.sp,
                     maxLines = if (isShortHero) 2 else 3,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = 1f - cinematicFadeProvider() }
                 )
             } else if (!isDetailLoaded && loadError == null) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.graphicsLayer { alpha = 1f - cinematicFadeProvider() }
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.95f)
@@ -678,7 +729,8 @@ internal fun DetailHeroSection(
                     color = CineWarning,
                     fontSize = 12.5.sp,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = 1f - cinematicFadeProvider() }
                 )
             }
 
@@ -688,6 +740,7 @@ internal fun DetailHeroSection(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .padding(top = if (isShortHero) 2.dp else 4.dp)
+                    .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                     .focusRestorer()
             ) {
                 DetailHeroCircleButton(
@@ -773,6 +826,7 @@ internal fun DetailHeroSection(
                     modifier = Modifier
                         .width(heroActionWidth)
                         .padding(top = 4.dp)
+                        .graphicsLayer { alpha = 1f - cinematicFadeProvider() }
                 ) {
                     Box(
                         modifier = Modifier
@@ -814,7 +868,8 @@ internal fun DetailHeroSection(
                     isPrimary = true,
                     onClick = onPlayClick,
                     modifier = Modifier
-                        .width(heroActionWidth)
+                        .width(heroActionWidth * 0.70f)
+                        .graphicsLayer { alpha = 1f - 0.40f * cinematicFadeProvider() }
                         .focusRequester(playFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("play") }
                         .focusProperties {
@@ -833,6 +888,7 @@ internal fun DetailHeroSection(
                     onClick = onCastCrewStudiosClick,
                     modifier = Modifier
                         .width(heroActionWidth)
+                        .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                         .focusRequester(castCrewStudiosFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("cast") }
                         .focusProperties {
@@ -852,6 +908,7 @@ internal fun DetailHeroSection(
                         onClick = onEpisodesOrTrailersClick,
                         modifier = Modifier
                             .width(heroActionWidth)
+                            .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                             .focusRequester(episodesMoreFocusRequester)
                             .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("episodes") }
                             .focusProperties {
@@ -871,6 +928,7 @@ internal fun DetailHeroSection(
                     onClick = onMoreLikeThisClick,
                     modifier = Modifier
                         .width(heroActionWidth)
+                        .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                         .focusRequester(moreLikeFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("moreLike") }
                         .focusProperties {
@@ -889,6 +947,7 @@ internal fun DetailHeroSection(
                     onClick = onReviewsClick,
                     modifier = Modifier
                         .width(heroActionWidth)
+                        .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                         .focusRequester(reviewsFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("reviews") }
                         .focusProperties {
@@ -908,6 +967,7 @@ internal fun DetailHeroSection(
                         onClick = onRetryLoad,
                         modifier = Modifier
                             .width(heroActionWidth)
+                            .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                             .focusProperties {
                                 up = reviewsFocusRequester
                                 left = FocusRequester.Cancel

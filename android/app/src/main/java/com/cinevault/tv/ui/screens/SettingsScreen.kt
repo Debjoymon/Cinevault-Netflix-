@@ -119,6 +119,17 @@ fun SettingsScreen(
     val libassAvailable = remember { isLibassAvailable() }
     val savedApiKey by tmdb.userApiKey.collectAsState()
     val addons by store.addons.collectAsState()
+    val platformPrefsStore = app.platformPreferencesStore
+    val platformPrefsRevision by platformPrefsStore.settingsRevision.collectAsState()
+    val platformPrefs = remember(activeProfileId, platformPrefsRevision) {
+        platformPrefsStore.getPrefs(activeProfileId)
+    }
+    val platformsSummary = remember(platformPrefs) {
+        val modePart = if (platformPrefs.isManualOrder) "Custom" else "Auto"
+        val hiddenCount = platformPrefs.hiddenIds.size
+        if (hiddenCount > 0) "$modePart · $hiddenCount hidden" else "$modePart · All shown"
+    }
+    var showPlatformsDialog by remember { mutableStateOf(false) }
     var showLicencesDialog by remember { mutableStateOf(false) }
 
     val statusMessageState = remember { mutableStateOf<String?>(null) }
@@ -185,6 +196,7 @@ fun SettingsScreen(
     }
     val detailListState = rememberLazyListState()
     var lastScrolledCategoryName by rememberSaveable { mutableStateOf(selectedCategoryName) }
+    val platformsRowFocus = remember { FocusRequester() }
     val licencesRowFocus = remember { FocusRequester() }
 
     val installedStreamAddons = remember(addons) {
@@ -230,6 +242,7 @@ fun SettingsScreen(
     var focusedSidebarCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var isSidebarFocused by remember { mutableStateOf(false) }
     var isDetailFocused by remember { mutableStateOf(false) }
+    var platformsRowFocused by remember { mutableStateOf(false) }
     var licencesRowFocused by remember { mutableStateOf(false) }
     var focusTransitionJob by remember { mutableStateOf<Job?>(null) }
 
@@ -247,7 +260,7 @@ fun SettingsScreen(
                 isFocused = { focusedSidebarCategory == targetCategory },
                 maxAttempts = 16,
                 delayMs = 20L,
-                isStillValid = { isRouteActive && !showLicencesDialog }
+                isStillValid = { isRouteActive && !showLicencesDialog && !showPlatformsDialog }
             )
         }
     }
@@ -288,14 +301,14 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(isRouteActive, focusContentTrigger) {
-        if (!isRouteActive || showLicencesDialog) return@LaunchedEffect
+        if (!isRouteActive || showLicencesDialog || showPlatformsDialog) return@LaunchedEffect
         if (focusContentTrigger > 0 || (!isDetailFocused && !isSidebarFocused)) {
             focusTransitionJob?.cancel()
             requestFocusUntilFocused(
                 focusRequester = categoryRequesters.getValue(activeCategory),
                 isFocused = { focusedSidebarCategory == activeCategory },
                 maxAttempts = 16,
-                isStillValid = { isRouteActive && !showLicencesDialog }
+                isStillValid = { isRouteActive && !showLicencesDialog && !showPlatformsDialog }
             )
         }
         onFocusRestored()
@@ -308,7 +321,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = isRouteActive && isDetailFocused && !showLicencesDialog) {
+    BackHandler(enabled = isRouteActive && isDetailFocused && !showLicencesDialog && !showPlatformsDialog) {
         focusSidebar(activeCategory)
     }
 
@@ -422,7 +435,8 @@ fun SettingsScreen(
                             if (event.type == KeyEventType.KeyUp &&
                                 !event.nativeKeyEvent.isCanceled &&
                                 isDetailFocused &&
-                                !showLicencesDialog
+                                !showLicencesDialog &&
+                                !showPlatformsDialog
                             ) {
                                 focusSidebar(activeCategory)
                                 return@onPreviewKeyEvent true
@@ -498,6 +512,10 @@ fun SettingsScreen(
             settingsGeneralSection(
                 layoutStore = layoutStore,
                 autoplayPreviews = autoplayPreviews,
+                platformsSummary = platformsSummary,
+                platformsRowFocusRequester = platformsRowFocus,
+                onPlatformsRowFocusChanged = { platformsRowFocused = it },
+                onOpenPlatformsSettings = { showPlatformsDialog = true },
                 firstItemFocusRequester = if (onSwitchProfile == null) detailFirstItemFocus else null,
                 sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.APPEARANCE)
             )
@@ -567,6 +585,24 @@ fun SettingsScreen(
             )
         }
             }
+        }
+
+        if (showPlatformsDialog) {
+            StreamingPlatformsSettingsDialog(
+                profileId = activeProfileId,
+                profileName = activeProfileName,
+                platformPrefsStore = platformPrefsStore,
+                onDismiss = {
+                    showPlatformsDialog = false
+                    scope.launch {
+                        requestFocusUntilFocused(
+                            focusRequester = platformsRowFocus,
+                            isFocused = { platformsRowFocused },
+                            maxAttempts = 24
+                        )
+                    }
+                }
+            )
         }
 
         if (showLicencesDialog) {

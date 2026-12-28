@@ -553,7 +553,8 @@ internal fun TVShowcaseHomeContent(
         val cardHeight = (viewportHeight * 0.42f).coerceIn(148.dp, 260.dp)
         val continueCardHeight = (cardHeight * 0.62f).coerceIn(112.dp, 150.dp)
         val continueCardWidth = (continueCardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.42f)
-        val platformTileHeight = (viewportHeight * 0.145f).coerceIn(66.dp, 82.dp)
+        val platformTileHeight = continueCardHeight
+        val platformTileWidth = continueCardWidth
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
         val posterWidth = (cardHeight * 0.65f).coerceIn(98.dp, 174.dp)
 
@@ -562,7 +563,7 @@ internal fun TVShowcaseHomeContent(
         val topPadPx = with(density) { topPadding.toPx() }
         val collapsedRowHPx = with(density) { (SHOWCASE_ROW_TITLE_HEIGHT + cardHeight).toPx() }
         val continueRowHPx = with(density) { (SHOWCASE_ROW_TITLE_HEIGHT + continueCardHeight).toPx() }
-        val platformRowHPx = with(density) { (PLATFORM_ROW_TITLE_HEIGHT + platformTileHeight + 4.dp).toPx() }
+        val platformRowHPx = with(density) { (PLATFORM_ROW_TITLE_HEIGHT + platformTileHeight).toPx() }
         val metaHPx = with(density) { SHOWCASE_META_HEIGHT.toPx() }
         val rowSpacingPx = with(density) { SHOWCASE_ROW_SPACING.toPx() }
         val expandedRowHInt = (collapsedRowHPx + metaHPx).roundToInt().coerceAtLeast(1)
@@ -851,6 +852,7 @@ internal fun TVShowcaseHomeContent(
                                     selectedColIndex = selectedCol,
                                     snapToken = snapToken,
                                     horizontalPadding = horizontalPadding,
+                                    tileWidth = platformTileWidth,
                                     tileHeight = platformTileHeight,
                                     onTapPlatform = { col ->
                                         runCatching { stageFocusRequester.requestFocus() }

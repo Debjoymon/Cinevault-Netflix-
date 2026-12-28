@@ -12,7 +12,6 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.StreamingPlatform
-import com.cinevault.tv.model.StreamingPlatformCatalog
 import com.cinevault.tv.network.HomeFeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +94,7 @@ class HomeViewModel : ViewModel() {
     private val app = CineVaultApplication.instance
     private val tmdb = app.tmdbService
     private val store = app.libraryStore
+    private val platformPrefs = app.platformPreferencesStore
 
     private val _feed = MutableStateFlow<HomeFeed?>(tmdb.currentCachedHomeFeed())
     private val _isLoading = MutableStateFlow(_feed.value == null)
@@ -105,6 +105,9 @@ class HomeViewModel : ViewModel() {
     private val _extraSlotItems = MutableStateFlow<Map<String, List<MediaItem>>>(emptyMap())
     private val _exhaustedSlots = MutableStateFlow<Set<String>>(emptySet())
     private val _providerLogos = MutableStateFlow<Map<Int, String>>(emptyMap())
+    private val _orderedPlatforms = MutableStateFlow(
+        platformPrefs.resolveOrderedPlatforms(store.activeProfileId.value, includeHidden = false)
+    )
 
     private val _pendingFocusRestoreKey = MutableStateFlow<String?>(null)
     val pendingFocusRestoreKey: StateFlow<String?> = _pendingFocusRestoreKey.asStateFlow()
@@ -226,15 +229,17 @@ class HomeViewModel : ViewModel() {
     private data class ExtraRowState(
         val extraSlotItems: Map<String, List<MediaItem>>,
         val exhaustedSlots: Set<String>,
-        val providerLogos: Map<Int, String>
+        val providerLogos: Map<Int, String>,
+        val orderedPlatforms: List<StreamingPlatform>
     )
 
     private val extraRowStateFlow = combine(
         _extraSlotItems,
         _exhaustedSlots,
-        _providerLogos
-    ) { extra, exhausted, logos ->
-        ExtraRowState(extra, exhausted, logos)
+        _providerLogos,
+        _orderedPlatforms
+    ) { extra, exhausted, logos, platforms ->
+        ExtraRowState(extra, exhausted, logos, platforms)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
@@ -252,7 +257,8 @@ class HomeViewModel : ViewModel() {
                 signals = signals,
                 personalizedRecs = personalizedRecs,
                 extraSlotItems = extraState.extraSlotItems,
-                exhaustedSlots = extraState.exhaustedSlots
+                exhaustedSlots = extraState.exhaustedSlots,
+                orderedPlatforms = extraState.orderedPlatforms
             )
         } else {
             emptyList()
@@ -311,9 +317,16 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             store.activeProfileId.collect { profileId ->
                 if (lastObservedProfileId != null && lastObservedProfileId != profileId) {
-                    resetForProfileSwitch()
+                    resetForProfileSwitch(profileId)
                 }
                 lastObservedProfileId = profileId
+            }
+        }
+        viewModelScope.launch {
+            platformPrefs.settingsRevision.collect { rev ->
+                if (rev > 0) {
+                    refreshPlatformOrderSnapshot()
+                }
             }
         }
         viewModelScope.launch {
@@ -323,7 +336,18 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    fun resetForProfileSwitch() {
+    fun refreshPlatformOrderSnapshot(profileId: String = store.activeProfileId.value) {
+        val next = platformPrefs.resolveOrderedPlatforms(profileId, includeHidden = false)
+        if (_orderedPlatforms.value != next) {
+            _orderedPlatforms.value = next
+        }
+    }
+
+    fun recordPlatformOpened(platformId: String) {
+        platformPrefs.recordPlatformOpen(store.activeProfileId.value, platformId)
+    }
+
+    fun resetForProfileSwitch(profileId: String = store.activeProfileId.value) {
         personalizedJob?.cancel()
         personalizedJob = null
         lastFetchedRecSeedKeys = emptyList()
@@ -335,6 +359,7 @@ class HomeViewModel : ViewModel() {
         showcaseStates.clear()
         slotPages.clear()
         loadingSlots.clear()
+        refreshPlatformOrderSnapshot(profileId)
     }
 
     /**
@@ -614,7 +639,8 @@ class HomeViewModel : ViewModel() {
         signals: LibrarySignals,
         personalizedRecs: Map<String, List<MediaItem>>,
         extraSlotItems: Map<String, List<MediaItem>>,
-        exhaustedSlots: Set<String>
+        exhaustedSlots: Set<String>,
+        orderedPlatforms: List<StreamingPlatform>
     ): List<HomeRow> = buildList {
         val prefix = category.name.lowercase()
         val dismissed = signals.dismissedIds
@@ -623,21 +649,6 @@ class HomeViewModel : ViewModel() {
             HomeCategory.HOME -> type != MediaType.PERSON
             HomeCategory.SHOWS -> type == MediaType.TV
             HomeCategory.MOVIES -> type == MediaType.MOVIE
-        }
-
-        fun addPlatformCatalogRow() {
-            val title = when (category) {
-                HomeCategory.SHOWS -> "Streaming Platforms · TV Shows"
-                HomeCategory.MOVIES -> "Streaming Platforms · Movies"
-                HomeCategory.HOME -> "Streaming Platforms"
-            }
-            add(
-                HomeRow(
-                    id = "${prefix}_streaming_platforms",
-                    title = title,
-                    platforms = StreamingPlatformCatalog.platforms
-                )
-            )
         }
 
         fun addRow(
@@ -729,7 +740,6 @@ class HomeViewModel : ViewModel() {
         when (category) {
             HomeCategory.HOME -> {
                 addRow("top10_today", "Today", feed.trending, isRanked = true, maxItems = 10)
-                addPlatformCatalogRow()
                 addPersonalizedRows(maxRows = 2)
                 addRow("trending", "Trending Now", remainingAfterTop10(feed.trending), paginateSlot = "trending")
                 addRow("popular_movies", "Popular Movies", feed.popularMovies, paginateSlot = "popularMovies")
@@ -751,7 +761,6 @@ class HomeViewModel : ViewModel() {
                     feed.trending.filter { it.resolvedMediaType == MediaType.TV }
                 }
                 addRow("top10_shows", "Shows Today", trendingShows, isRanked = true, maxItems = 10)
-                addPlatformCatalogRow()
                 addPersonalizedRows(maxRows = 2)
                 addRow("trending_tv", "Trending TV Shows", remainingAfterTop10(trendingShows), paginateSlot = "trendingTV")
                 addRow("popular_tv", "Popular TV Shows", feed.popularTV, paginateSlot = "popularTV")
@@ -764,7 +773,6 @@ class HomeViewModel : ViewModel() {
             HomeCategory.MOVIES -> {
                 val trendingMovies = feed.trending.filter { it.resolvedMediaType == MediaType.MOVIE }
                 addRow("top10_movies", "Movies Today", trendingMovies, isRanked = true, maxItems = 10)
-                addPlatformCatalogRow()
                 addPersonalizedRows(maxRows = 2)
                 addRow("trending_movies", "Trending Movies", remainingAfterTop10(trendingMovies), paginateSlot = "trending")
                 addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying, paginateSlot = "nowPlaying")
@@ -777,6 +785,30 @@ class HomeViewModel : ViewModel() {
                 addRow("horror_movies", "Horror & Suspense", feed.horrorMovies, paginateSlot = "horrorMovies")
                 addRow("top_rated_movies", "Top Rated Movies", feed.topRated, paginateSlot = "topRated")
             }
+        }
+
+        // Place Streaming Platforms below Continue Watching and the first two poster rows
+        // (or right after the first two poster rows when Continue Watching is absent).
+        if (orderedPlatforms.isNotEmpty()) {
+            var posterRowsSeen = 0
+            var insertIndex = size
+            for (idx in indices) {
+                if (!this[idx].isContinueWatching) {
+                    posterRowsSeen++
+                    if (posterRowsSeen == 2) {
+                        insertIndex = idx + 1
+                        break
+                    }
+                }
+            }
+            add(
+                insertIndex,
+                HomeRow(
+                    id = "${prefix}_streaming_platforms",
+                    title = "Streaming Platforms",
+                    platforms = orderedPlatforms
+                )
+            )
         }
     }
 }

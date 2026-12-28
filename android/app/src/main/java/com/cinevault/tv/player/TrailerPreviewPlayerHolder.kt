@@ -97,6 +97,7 @@ class TrailerPreviewPlayerHolder(
     private var pendingYouTubeKey: String? = null
     private var currentYouTubeKey: String? = null
     private var currentMuted = false
+    private var currentDisableCaptions = false
     private var currentActiveCardKey: String? = null
     private var currentSource: TrailerSource? = null
     private var isPaused = false
@@ -105,6 +106,12 @@ class TrailerPreviewPlayerHolder(
 
     private val _isVideoReady = MutableStateFlow(false)
     val isVideoReady: StateFlow<Boolean> = _isVideoReady.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _playbackEndedCount = MutableStateFlow(0L)
+    val playbackEndedCount: StateFlow<Long> = _playbackEndedCount.asStateFlow()
 
     private val _hasError = MutableStateFlow(false)
     val hasError: StateFlow<Boolean> = _hasError.asStateFlow()
@@ -127,28 +134,45 @@ class TrailerPreviewPlayerHolder(
 
     private var audioFocusRequest: Any? = null
 
-    fun play(cardKey: String, source: TrailerSource, muted: Boolean) {
+    fun play(
+        cardKey: String,
+        source: TrailerSource,
+        muted: Boolean,
+        disableCaptions: Boolean = false
+    ) {
         if (isReleased) return
         if (currentActiveCardKey == cardKey && currentSource == source && !_hasError.value) {
+            currentDisableCaptions = disableCaptions
             if (isPaused) {
-                resume(cardKey, muted)
+                resume(cardKey, muted, disableCaptions)
             } else {
                 setMuted(muted)
+                if (disableCaptions) {
+                    when (source) {
+                        is TrailerSource.DirectStream -> applyExoCaptionsState(true)
+                        is TrailerSource.YouTube -> {
+                            applyYouTubeCaptionsDisabled()
+                            scheduleYouTubeCaptionsVerify()
+                        }
+                    }
+                }
             }
             return
         }
         currentActiveCardKey = cardKey
         currentSource = source
+        currentDisableCaptions = disableCaptions
         isPaused = false
         _activeCardKey.value = cardKey
         currentMuted = muted
         _hasError.value = false
         _isVideoReady.value = false
+        _isPlaying.value = false
 
         when (source) {
             is TrailerSource.DirectStream -> {
                 stopYouTubeOnly()
-                playDirectStream(source.url, muted)
+                playDirectStream(source.url, muted, disableCaptions)
             }
             is TrailerSource.YouTube -> {
                 stopExoOnly()
@@ -168,6 +192,8 @@ class TrailerPreviewPlayerHolder(
             installFocusGuard(this)
         }.also { exoPlayerView = it }
         (view.parent as? ViewGroup)?.removeView(view)
+        view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        view.subtitleView?.visibility = if (currentDisableCaptions) View.GONE else View.VISIBLE
         view.player = player
         disableFocusRecursively(view)
         return view
@@ -216,6 +242,10 @@ class TrailerPreviewPlayerHolder(
         }
         if (!currentMuted) {
             scheduleYouTubeUnmuteVerify(yt)
+        }
+        if (currentDisableCaptions) {
+            applyYouTubeCaptionsDisabled()
+            scheduleYouTubeCaptionsVerify()
         }
     }
 
@@ -312,6 +342,7 @@ class TrailerPreviewPlayerHolder(
             .controls(0)
             .autoplay(1)
             .rel(0)
+            .ccLoadPolicy(0)
             .ivLoadPolicy(3)
             .build()
 
@@ -323,11 +354,21 @@ class TrailerPreviewPlayerHolder(
                         if (isReleased) return
                         activeYouTubePlayer = youTubePlayer
                         applyYouTubeMuteState(youTubePlayer, currentMuted)
+                        if (currentDisableCaptions) {
+                            applyYouTubeCaptionsDisabled()
+                        }
                         val queued = pendingYouTubeKey
                         if (queued != null && currentActiveCardKey != null && !isPaused) {
                             currentYouTubeKey = queued
                             pendingYouTubeKey = null
                             youTubePlayer.loadVideo(queued, 0f)
+                        }
+                    }
+
+                    override fun onApiChange(youTubePlayer: YouTubePlayer) {
+                        if (isReleased) return
+                        if (currentDisableCaptions) {
+                            applyYouTubeCaptionsDisabled()
                         }
                     }
 
@@ -342,21 +383,37 @@ class TrailerPreviewPlayerHolder(
                                 if (!currentMuted) {
                                     scheduleYouTubeUnmuteVerify(youTubePlayer)
                                 }
+                                if (currentDisableCaptions) {
+                                    applyYouTubeCaptionsDisabled()
+                                    scheduleYouTubeCaptionsVerify()
+                                }
                                 if (currentActiveCardKey != null) {
                                     _isVideoReady.value = true
+                                    _isPlaying.value = !isPaused
                                 }
                             }
                             PlayerConstants.PlayerState.VIDEO_CUED -> {
+                                _isPlaying.value = false
                                 if (currentActiveCardKey != null && !isPaused) {
                                     applyYouTubeMuteState(youTubePlayer, currentMuted)
+                                    if (currentDisableCaptions) {
+                                        applyYouTubeCaptionsDisabled()
+                                    }
                                     youTubePlayer.play()
                                 }
                             }
                             PlayerConstants.PlayerState.ENDED -> {
+                                _isPlaying.value = false
                                 if (currentActiveCardKey != null) {
+                                    _playbackEndedCount.value = _playbackEndedCount.value + 1L
                                     youTubePlayer.seekTo(0f)
                                     youTubePlayer.play()
                                 }
+                            }
+                            PlayerConstants.PlayerState.PAUSED,
+                            PlayerConstants.PlayerState.BUFFERING,
+                            PlayerConstants.PlayerState.UNSTARTED -> {
+                                _isPlaying.value = false
                             }
                             else -> Unit
                         }
@@ -368,6 +425,7 @@ class TrailerPreviewPlayerHolder(
                     ) {
                         youTubeInitializing = false
                         _isVideoReady.value = false
+                        _isPlaying.value = false
                         _hasError.value = true
                     }
                 },
@@ -419,8 +477,37 @@ class TrailerPreviewPlayerHolder(
                 val listener = object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (isReleased) return
-                        if (playbackState == Player.STATE_READY && currentActiveCardKey != null) {
-                            _isVideoReady.value = true
+                        when (playbackState) {
+                            Player.STATE_READY -> {
+                                if (currentActiveCardKey != null) {
+                                    _isVideoReady.value = true
+                                }
+                            }
+                            Player.STATE_ENDED -> {
+                                _isPlaying.value = false
+                                if (currentActiveCardKey != null) {
+                                    _playbackEndedCount.value = _playbackEndedCount.value + 1L
+                                }
+                            }
+                            Player.STATE_BUFFERING, Player.STATE_IDLE -> {
+                                _isPlaying.value = false
+                            }
+                        }
+                    }
+
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        if (isReleased) return
+                        _isPlaying.value = isPlaying && currentActiveCardKey != null && !isPaused
+                    }
+
+                    override fun onPositionDiscontinuity(
+                        oldPosition: Player.PositionInfo,
+                        newPosition: Player.PositionInfo,
+                        reason: Int
+                    ) {
+                        if (isReleased) return
+                        if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && currentActiveCardKey != null) {
+                            _playbackEndedCount.value = _playbackEndedCount.value + 1L
                         }
                     }
 
@@ -434,6 +521,7 @@ class TrailerPreviewPlayerHolder(
                     override fun onPlayerError(error: PlaybackException) {
                         if (isReleased) return
                         _isVideoReady.value = false
+                        _isPlaying.value = false
                         _hasError.value = true
                     }
                 }
@@ -444,7 +532,7 @@ class TrailerPreviewPlayerHolder(
         return created
     }
 
-    private fun playDirectStream(url: String, muted: Boolean) {
+    private fun playDirectStream(url: String, muted: Boolean, disableCaptions: Boolean) {
         val player = runCatching { ensureExoPlayer() }.getOrElse {
             _isVideoReady.value = false
             _hasError.value = true
@@ -452,6 +540,7 @@ class TrailerPreviewPlayerHolder(
         }
         syncAudioFocus(muted)
         runCatching {
+            applyExoCaptionsState(disableCaptions)
             player.volume = if (muted) 0f else 1f
             player.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
             player.playWhenReady = true
@@ -482,6 +571,10 @@ class TrailerPreviewPlayerHolder(
         }
         if (!muted) {
             scheduleYouTubeUnmuteVerify(player)
+        }
+        if (currentDisableCaptions) {
+            applyYouTubeCaptionsDisabled()
+            scheduleYouTubeCaptionsVerify()
         }
     }
 
@@ -530,21 +623,73 @@ class TrailerPreviewPlayerHolder(
         }, 250L)
     }
 
+    private fun applyExoCaptionsState(disableCaptions: Boolean) {
+        exoPlayer?.let { player ->
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableCaptions)
+                .build()
+        }
+        exoPlayerView?.subtitleView?.visibility = if (disableCaptions) View.GONE else View.VISIBLE
+    }
+
+    private fun findWebView(root: View?): WebView? {
+        if (root == null) return null
+        if (root is WebView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findWebView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun applyYouTubeCaptionsDisabled() {
+        if (isReleased || !currentDisableCaptions) return
+        val webView = findWebView(youTubePlayerView) ?: return
+        runCatching {
+            webView.evaluateJavascript(DISABLE_YOUTUBE_CAPTIONS_JS, null)
+        }
+    }
+
+    private fun scheduleYouTubeCaptionsVerify() {
+        if (isReleased || !currentDisableCaptions) return
+        val view = youTubePlayerView ?: return
+        val expectedKey = currentActiveCardKey
+        view.postDelayed({
+            if (!isReleased && currentDisableCaptions && !isPaused && currentActiveCardKey == expectedKey) {
+                applyYouTubeCaptionsDisabled()
+            }
+        }, 350L)
+        view.postDelayed({
+            if (!isReleased && currentDisableCaptions && !isPaused && currentActiveCardKey == expectedKey) {
+                applyYouTubeCaptionsDisabled()
+            }
+        }, 900L)
+    }
+
     fun pause(cardKey: String) {
         if (isReleased || currentActiveCardKey != cardKey || isPaused) return
         isPaused = true
+        _isPlaying.value = false
         exoPlayer?.pause()
         activeYouTubePlayer?.pause()
         abandonAudioFocus()
     }
 
-    fun resume(cardKey: String, muted: Boolean = currentMuted) {
+    fun resume(
+        cardKey: String,
+        muted: Boolean = currentMuted,
+        disableCaptions: Boolean = currentDisableCaptions
+    ) {
         if (isReleased || currentActiveCardKey != cardKey) return
         isPaused = false
         currentMuted = muted
+        currentDisableCaptions = disableCaptions
         when (val source = currentSource) {
             is TrailerSource.DirectStream -> {
                 syncAudioFocus(muted)
+                applyExoCaptionsState(disableCaptions)
                 exoPlayer?.apply {
                     volume = if (muted) 0f else 1f
                     playWhenReady = true
@@ -570,6 +715,10 @@ class TrailerPreviewPlayerHolder(
                     if (!muted) {
                         scheduleYouTubeUnmuteVerify(yt)
                     }
+                    if (disableCaptions) {
+                        applyYouTubeCaptionsDisabled()
+                        scheduleYouTubeCaptionsVerify()
+                    }
                 } else {
                     pendingYouTubeKey = source.videoKey
                 }
@@ -581,6 +730,7 @@ class TrailerPreviewPlayerHolder(
     fun pauseForLifecycle(cardKey: String? = null) {
         if (cardKey != null && currentActiveCardKey != cardKey) return
         isPaused = true
+        _isPlaying.value = false
         exoPlayer?.pause()
         activeYouTubePlayer?.pause()
         abandonAudioFocus()
@@ -597,10 +747,12 @@ class TrailerPreviewPlayerHolder(
         if (cardKey != null && currentActiveCardKey != cardKey) return
         currentActiveCardKey = null
         currentSource = null
+        currentDisableCaptions = false
         isPaused = false
         _activeCardKey.value = null
         pendingYouTubeKey = null
         _isVideoReady.value = false
+        _isPlaying.value = false
         _hasError.value = false
         stopExoOnly(releaseExoPlayer = releaseExoPlayer)
         stopYouTubeOnly()
@@ -701,5 +853,33 @@ class TrailerPreviewPlayerHolder(
         youTubePlayerView = null
         configuredViews.clear()
         abandonAudioFocus()
+    }
+
+    private companion object {
+        private const val DISABLE_YOUTUBE_CAPTIONS_JS =
+            "(function(){" +
+                "try{" +
+                    "if(typeof player!=='undefined'&&player!==null){" +
+                        "if(typeof player.unloadModule==='function'){" +
+                            "player.unloadModule('captions');" +
+                            "player.unloadModule('cc');" +
+                        "}" +
+                        "if(typeof player.setOption==='function'){" +
+                            "player.setOption('captions','track',{});" +
+                            "player.setOption('cc','track',{});" +
+                        "}" +
+                    "}" +
+                    "var iframes=document.querySelectorAll('iframe');" +
+                    "for(var i=0;i<iframes.length;i++){" +
+                        "var w=iframes[i].contentWindow;" +
+                        "if(w&&typeof w.postMessage==='function'){" +
+                            "w.postMessage('{\"event\":\"command\",\"func\":\"unloadModule\",\"args\":[\"captions\"]}','*');" +
+                            "w.postMessage('{\"event\":\"command\",\"func\":\"unloadModule\",\"args\":[\"cc\"]}','*');" +
+                            "w.postMessage('{\"event\":\"command\",\"func\":\"setOption\",\"args\":[\"captions\",\"track\",{}]}','*');" +
+                            "w.postMessage('{\"event\":\"command\",\"func\":\"setOption\",\"args\":[\"cc\",\"track\",{}]}','*');" +
+                        "}" +
+                    "}" +
+                "}catch(e){}" +
+            "})();"
     }
 }

@@ -935,25 +935,23 @@ private fun CineTopNavBarTV(
             .drawBehind {
                 drawRect(brush = scrimBrush)
                 val depth = scrollDepthProgress
-                if (depth > 0.01f) {
-                    val solidBarH = (navTopPad + viewport.topNavHeight + 12.dp).toPx().coerceAtMost(size.height)
+                if (depth > 0.01f && size.height > 0f) {
+                    val solidBarH = (navTopPad + viewport.topNavHeight + 12.dp).toPx()
+                        .coerceAtMost(size.height * 0.72f)
+                    val solidStop = (solidBarH / size.height).coerceIn(0.50f, 0.72f)
+                    val fadeRange = 1f - solidStop
                     drawRect(
                         brush = Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to CineObsidian.copy(alpha = 0.95f * depth),
-                                0.72f to CineObsidian.copy(alpha = 0.86f * depth),
+                                0.0f to CineObsidian.copy(alpha = depth),
+                                solidStop to CineObsidian.copy(alpha = depth),
+                                (solidStop + fadeRange * 0.42f) to CineObsidian.copy(alpha = 0.62f * depth),
+                                (solidStop + fadeRange * 0.76f) to CineObsidian.copy(alpha = 0.22f * depth),
                                 1.0f to Color.Transparent
                             ),
                             startY = 0f,
                             endY = size.height
                         )
-                    )
-                    val hairlineY = solidBarH
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.09f * depth),
-                        start = Offset(0f, hairlineY),
-                        end = Offset(size.width, hairlineY),
-                        strokeWidth = 1.dp.toPx()
                     )
                 }
             }

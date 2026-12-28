@@ -37,10 +37,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import android.graphics.Color as AndroidColor
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +86,62 @@ private fun resolveDetailActionAccent(accentColor: Color?): Color {
     return if (chroma < 0.10f) CineAccentRed else accentColor
 }
 
+private fun resolvePrimaryPlayAccent(accentColor: Color?): Color {
+    if (accentColor == null) return CineAccentRed
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(accentColor.toArgb(), hsv)
+    val hue = hsv[0]
+    val sat = hsv[1]
+    val value = hsv[2]
+
+    val adjusted = if (sat < 0.22f) {
+        // Dull or near-achromatic accent: lift into a bright, clearly visible tint on dark backgrounds
+        val liftedSat = (sat * 0.85f).coerceIn(0f, 0.18f)
+        val liftedVal = value.coerceAtLeast(0.78f)
+        Color(AndroidColor.HSVToColor(floatArrayOf(hue, liftedSat, liftedVal)))
+    } else {
+        // Chromatic accent: gently lift dull saturation and dark value so the button pops cleanly
+        val liftedSat = if (sat < 0.45f) (sat + 0.14f).coerceAtMost(0.55f) else sat
+        val liftedVal = value.coerceAtLeast(0.72f)
+        Color(AndroidColor.HSVToColor(floatArrayOf(hue, liftedSat, liftedVal)))
+    }
+
+    val minLuminance = when {
+        sat < 0.22f -> 0.48f
+        sat < 0.45f -> 0.24f
+        else -> 0.18f
+    }
+    return if (adjusted.luminance() >= minLuminance) {
+        adjusted
+    } else {
+        lightenToMinLuminance(adjusted, minLuminance)
+    }
+}
+
+private fun lightenToMinLuminance(color: Color, minLuminance: Float): Color {
+    var low = 0f
+    var high = 1f
+    repeat(16) {
+        val mid = (low + high) * 0.5f
+        val candidate = Color(
+            red = color.red + (1f - color.red) * mid,
+            green = color.green + (1f - color.green) * mid,
+            blue = color.blue + (1f - color.blue) * mid,
+            alpha = 1f
+        )
+        if (candidate.luminance() < minLuminance) low = mid else high = mid
+    }
+    return Color(
+        red = color.red + (1f - color.red) * high,
+        green = color.green + (1f - color.green) * high,
+        blue = color.blue + (1f - color.blue) * high,
+        alpha = 1f
+    )
+}
+
+private fun choosePlayButtonForeground(background: Color): Color =
+    if (background.luminance() > 0.24f) Color.Black else Color.White
+
 @Composable
 internal fun DetailActionButton(
     text: String,
@@ -95,13 +153,17 @@ internal fun DetailActionButton(
     isPrimary: Boolean = false
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val resolvedAccent = resolveDetailActionAccent(accentColor)
+    val resolvedAccent = if (isPrimary) {
+        resolvePrimaryPlayAccent(accentColor)
+    } else {
+        resolveDetailActionAccent(accentColor)
+    }
     val animatedAccent by animateColorAsState(
         targetValue = resolvedAccent,
         animationSpec = tween(durationMillis = 220),
         label = "detailActionAccent"
     )
-    val primaryFocusedFg = if (resolvedAccent.luminance() > 0.30f) CineObsidian else Color.White
+    val primaryFg = choosePlayButtonForeground(resolvedAccent)
     val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.02f else 1.0f,
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
@@ -122,7 +184,7 @@ internal fun DetailActionButton(
     )
     val bgColor by animateColorAsState(
         targetValue = when {
-            isFocused && isPrimary -> resolvedAccent
+            isPrimary -> resolvedAccent
             isFocused -> resolvedAccent.copy(alpha = 0.24f)
             else -> Color.Transparent
         },
@@ -131,7 +193,7 @@ internal fun DetailActionButton(
     )
     val borderColor by animateColorAsState(
         targetValue = when {
-            isFocused && isPrimary -> Color.White.copy(alpha = 0.24f)
+            isFocused && isPrimary -> Color.White
             isFocused -> resolvedAccent.copy(alpha = 0.86f)
             else -> Color.Transparent
         },
@@ -140,19 +202,14 @@ internal fun DetailActionButton(
     )
     val fgColor by animateColorAsState(
         targetValue = when {
-            isFocused && isPrimary -> primaryFocusedFg
+            isPrimary -> primaryFg
             isFocused -> Color.White
-            isPrimary -> Color.White.copy(alpha = 0.84f)
             else -> Color.White.copy(alpha = 0.68f)
         },
         animationSpec = tween(durationMillis = 110),
         label = "detailActionFg"
     )
-    val borderWidth = when {
-        !isFocused -> 0.dp
-        isPrimary -> 1.dp
-        else -> 1.5.dp
-    }
+    val borderWidth = if (isFocused) 1.5.dp else 0.dp
     val shape = CineShapes.Control
 
     Row(
@@ -168,9 +225,9 @@ internal fun DetailActionButton(
             .height(buttonHeight)
             .drawBehind {
                 val p = focusProgress.value
-                if (p > 0.01f && size.minDimension > 0f) {
-                    val spread = (if (isPrimary) 10.dp else 6.dp).toPx()
-                    val glowAlpha = (if (isPrimary) 0.28f else 0.16f) * p
+                if (!isPrimary && p > 0.01f && size.minDimension > 0f) {
+                    val spread = 6.dp.toPx()
+                    val glowAlpha = 0.16f * p
                     val radius = 8.dp.toPx() + spread
                     drawRoundRect(
                         brush = Brush.radialGradient(
@@ -201,29 +258,20 @@ internal fun DetailActionButton(
             .drawWithContent {
                 drawContent()
                 val p = focusProgress.value
-                if (p > 0.01f && size.minDimension > 0f) {
-                    if (isPrimary) {
-                        val rimHeight = 1.dp.toPx()
-                        drawRect(
-                            color = Color.White.copy(alpha = 0.28f * p),
-                            topLeft = Offset(0f, 0f),
-                            size = Size(size.width, rimHeight)
-                        )
-                    } else {
-                        val railWidth = 3.dp.toPx()
-                        drawRect(
-                            color = animatedAccent.copy(alpha = 0.96f * p),
-                            topLeft = Offset(0f, 0f),
-                            size = Size(railWidth, size.height)
-                        )
-                    }
+                if (!isPrimary && p > 0.01f && size.minDimension > 0f) {
+                    val railWidth = 3.dp.toPx()
+                    drawRect(
+                        color = animatedAccent.copy(alpha = 0.96f * p),
+                        topLeft = Offset(0f, 0f),
+                        size = Size(railWidth, size.height)
+                    )
                 }
             }
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(
-                    color = if (isPrimary && primaryFocusedFg == CineObsidian) {
+                    color = if (isPrimary && primaryFg == Color.Black) {
                         Color.Black.copy(alpha = 0.16f)
                     } else {
                         Color.White.copy(alpha = 0.20f)
@@ -244,7 +292,7 @@ internal fun DetailActionButton(
             text = text,
             color = fgColor,
             fontSize = 15.5.sp,
-            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (isFocused || isPrimary) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

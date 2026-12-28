@@ -32,6 +32,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -908,6 +911,8 @@ fun DetailScreen(
     }
     val activePlayerKey by playerHolder.activeCardKey.collectAsState()
     val isVideoReady by playerHolder.isVideoReady.collectAsState()
+    val isPlayerPlaying by playerHolder.isPlaying.collectAsState()
+    val playbackEndedCount by playerHolder.playbackEndedCount.collectAsState()
     val hasPlayerError by playerHolder.hasError.collectAsState()
 
     val canAutoplayTrailer = remember(
@@ -1101,10 +1106,20 @@ fun DetailScreen(
         handleDetailBack()
     }
 
+    var isCinematicFaded by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var remoteActivityNonce by remember(uniqueMediaKey) { mutableIntStateOf(0) }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(CineObsidian)
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                    isCinematicFaded = false
+                    remoteActivityNonce++
+                }
+                false
+            }
     ) {
         val viewport = LocalTVViewport.current
         val hPad = viewport.horizontalPadding
@@ -1130,11 +1145,16 @@ fun DetailScreen(
                 return@LaunchedEffect
             }
             if (playerHolder.activeCardKey.value == detailCardKey && manualTrailerVideo == null) {
-                playerHolder.resume(detailCardKey, muted = isMuted)
+                playerHolder.resume(detailCardKey, muted = isMuted, disableCaptions = true)
             } else {
                 if (manualTrailerVideo == null) delay(650L)
                 if (!hasActiveOverlay && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
-                    playerHolder.play(cardKey = detailCardKey, source = source, muted = isMuted)
+                    playerHolder.play(
+                        cardKey = detailCardKey,
+                        source = source,
+                        muted = isMuted,
+                        disableCaptions = true
+                    )
                 }
             }
         }
@@ -1153,6 +1173,35 @@ fun DetailScreen(
             !hasPlayerError &&
             activePlayerKey == detailCardKey
         val isVideoShowing = shouldAttachVideo && isVideoReady && !hasActiveOverlay && canAutoplayTrailer
+        val isTrailerActuallyPlaying = isVideoShowing && isPlayerPlaying
+
+        // Enter cinematic fade 5s after the background trailer actually starts playing
+        // with no remote input; restore immediately on remote key, trailer end/error/pause, or overlay.
+        LaunchedEffect(
+            uniqueMediaKey,
+            isTrailerActuallyPlaying,
+            hasActiveOverlay,
+            hasPlayerError,
+            playbackEndedCount,
+            remoteActivityNonce
+        ) {
+            isCinematicFaded = false
+            if (!isTrailerActuallyPlaying || hasActiveOverlay || hasPlayerError) {
+                return@LaunchedEffect
+            }
+            delay(5_000L)
+            isCinematicFaded = true
+        }
+
+        val cinematicFadeState = animateFloatAsState(
+            targetValue = if (isCinematicFaded) 1f else 0f,
+            animationSpec = if (isCinematicFaded) {
+                tween(durationMillis = 600, easing = FastOutSlowInEasing)
+            } else {
+                tween(durationMillis = 120, easing = FastOutSlowInEasing)
+            },
+            label = "detailCinematicFade"
+        )
 
         val videoAlphaState = animateFloatAsState(
             targetValue = if (isVideoShowing) 1f else 0f,
@@ -1271,6 +1320,7 @@ fun DetailScreen(
             trailerSource = trailerSource,
             playerHolder = playerHolder,
             videoAlphaProvider = { videoAlphaState.value },
+            cinematicFadeProvider = { cinematicFadeState.value },
             isTV = isTV,
             resolvedTitle = resolvedTitle,
             resolvedYear = resolvedYear,
