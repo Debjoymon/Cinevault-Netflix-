@@ -87,7 +87,9 @@ import com.cinevault.tv.ui.components.PagedMediaSnapshot
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.ScreenSessionCache
+import com.cinevault.tv.ui.components.cineShimmer
 import com.cinevault.tv.ui.components.prefetchPosterCards
+import com.cinevault.tv.ui.components.rememberCineShimmerPhase
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -411,6 +413,8 @@ fun BrowseScreen(
         }.joinToString(" · ")
     }
 
+    val browseShimmerPhase = if (isLoading) rememberCineShimmerPhase() else null
+
     ProvideTVStableScroll {
         LazyVerticalGrid(
             state = gridState,
@@ -596,7 +600,10 @@ fun BrowseScreen(
                             .fillMaxWidth()
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(CineCard)
+                            .cineShimmer(
+                                phaseProvider = { browseShimmerPhase?.value ?: 0f },
+                                baseColor = CineCard
+                            )
                             .border(1.dp, CineBorder.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                     )
                 }

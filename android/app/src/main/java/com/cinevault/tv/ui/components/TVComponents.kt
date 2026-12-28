@@ -1,8 +1,13 @@
 package com.cinevault.tv.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -71,6 +76,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -120,12 +126,57 @@ import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineSurfaceElevated
+import com.cinevault.tv.ui.theme.CineSurfaceHover
+import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
 private val PosterFallbackGradient = Brush.linearGradient(
     listOf(CineSurfaceElevated, CineBackgroundDeep)
 )
+
+/**
+ * Shared single-timer shimmer phase for dark cinema loading skeletons.
+ * Read strictly in the draw phase via [Modifier.cineShimmer] for zero per-frame recomposition.
+ */
+@Composable
+fun rememberCineShimmerPhase(): State<Float> {
+    val transition = rememberInfiniteTransition(label = "cineDarkShimmer")
+    return transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.45f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1550, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cineDarkShimmerPhase"
+    )
+}
+
+fun Modifier.cineShimmer(
+    phaseProvider: () -> Float,
+    baseColor: Color = CineSurfaceSubtle,
+    highlightColor: Color = CineSurfaceHover
+): Modifier = this.drawBehind {
+    val p = phaseProvider()
+    val w = size.width.coerceAtLeast(1f)
+    val h = size.height.coerceAtLeast(1f)
+    val bandWidth = (w * 0.85f).coerceAtLeast(120.dp.toPx())
+    val centerX = p * (w + bandWidth) - (bandWidth * 0.5f)
+    drawRect(color = baseColor)
+    drawRect(
+        brush = Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.Transparent,
+                0.45f to highlightColor.copy(alpha = 0.82f),
+                0.55f to highlightColor,
+                1.0f to Color.Transparent
+            ),
+            start = Offset(centerX - bandWidth * 0.5f, 0f),
+            end = Offset(centerX + bandWidth * 0.5f, h * 0.36f)
+        )
+    )
+}
 
 /**
  * Custom Android TV D-pad focus animation modifier adding spring scaling

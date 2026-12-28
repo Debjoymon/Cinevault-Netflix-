@@ -67,12 +67,15 @@ import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.PersonSessionSnapshot
 import com.cinevault.tv.ui.components.ScreenSessionCache
+import com.cinevault.tv.ui.components.cineShimmer
+import com.cinevault.tv.ui.components.rememberCineShimmerPhase
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import com.cinevault.tv.ui.theme.CineSurfaceElevated
+import com.cinevault.tv.ui.theme.CineSurfaceHover
 import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.DisplayFontFamily
@@ -307,6 +310,7 @@ fun PersonScreen(
                         .fillMaxSize()
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
+                    val personShimmerPhase = rememberCineShimmerPhase()
                     Column(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.width(leftRailWidth)
@@ -316,21 +320,33 @@ fun PersonScreen(
                                 .width(108.dp)
                                 .aspectRatio(3f / 4f)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(SkeletonSurface)
+                                .cineShimmer(
+                                    phaseProvider = { personShimmerPhase.value },
+                                    baseColor = SkeletonSurface,
+                                    highlightColor = CineSurfaceHover
+                                )
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.75f)
                                 .height(22.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
+                                .cineShimmer(
+                                    phaseProvider = { personShimmerPhase.value },
+                                    baseColor = SkeletonSurface,
+                                    highlightColor = CineSurfaceHover
+                                )
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(0.55f)
                                 .height(13.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = 0.07f))
+                                .cineShimmer(
+                                    phaseProvider = { personShimmerPhase.value },
+                                    baseColor = SkeletonSurface,
+                                    highlightColor = CineSurfaceHover
+                                )
                         )
                         repeat(3) {
                             Box(
@@ -338,7 +354,11 @@ fun PersonScreen(
                                     .fillMaxWidth(if (it == 2) 0.65f else 0.92f)
                                     .height(11.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .cineShimmer(
+                                        phaseProvider = { personShimmerPhase.value },
+                                        baseColor = SkeletonSurface,
+                                        highlightColor = CineSurfaceHover
+                                    )
                             )
                         }
                     }
@@ -358,7 +378,11 @@ fun PersonScreen(
                                             .weight(1f)
                                             .aspectRatio(2f / 3f)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(SkeletonSurface)
+                                            .cineShimmer(
+                                                phaseProvider = { personShimmerPhase.value },
+                                                baseColor = SkeletonSurface,
+                                                highlightColor = CineSurfaceHover
+                                            )
                                     )
                                 }
                             }

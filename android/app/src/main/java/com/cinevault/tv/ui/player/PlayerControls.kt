@@ -431,12 +431,12 @@ internal fun TVSeekBarSection(
                 fontWeight = FontWeight.Medium,
                 fontSize = if (isCompact) 12.sp else 13.sp
             )
-            if (endsAtLabel != null && !isCompact) {
+            if (endsAtLabel != null) {
                 Text(
-                    text = "Ends $endsAtLabel",
-                    color = Color.White.copy(alpha = 0.62f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Normal
+                    text = "Ends at $endsAtLabel",
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = if (isCompact) 11.sp else 12.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }

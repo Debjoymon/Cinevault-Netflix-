@@ -119,11 +119,19 @@ import com.cinevault.tv.player.formatPlaybackSpeed
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineBorder
+import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineInfo
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineShapes
+import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -669,6 +677,7 @@ fun ExoPlayerScreen(
     val nextEpCountdownTotal by engine.nextEpisodeCountdownTotal.collectAsState()
     val nextEpCancelled by engine.nextEpisodeCancelled.collectAsState()
     val audioPlaybackError by engine.audioPlaybackError.collectAsState()
+    val playbackTechBadges by engine.playbackTechBadges.collectAsState()
     val showUpNextCard = nextEpCountdown != null &&
         nextEpisodeLabel != null &&
         !nextEpCancelled &&
@@ -1205,7 +1214,25 @@ fun ExoPlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.64f))
+                    .background(
+                        Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.88f),
+                                0.42f to Color.Black.copy(alpha = 0.64f),
+                                0.76f to Color.Black.copy(alpha = 0.28f),
+                                1.0f to Color.Black.copy(alpha = 0.14f)
+                            )
+                        )
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.36f),
+                                0.55f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.76f)
+                            )
+                        )
+                    )
                     .pointerInput(engine) {
                         detectTapGestures(onTap = {
                             engine.dismissPauseInfo()
@@ -1218,14 +1245,14 @@ fun ExoPlayerScreen(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(start = 64.dp, end = 64.dp)
-                        .widthIn(max = 560.dp)
+                        .widthIn(max = 580.dp)
                 ) {
                     Text(
                         text = "PAUSED",
-                        color = Color.White.copy(alpha = 0.68f),
+                        color = CineAccentRed,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.6.sp
+                        letterSpacing = 1.8.sp
                     )
                     Text(
                         text = title,
@@ -1246,6 +1273,12 @@ fun ExoPlayerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    PlayerTimeAndBadgesStrip(
+                        engine = engine,
+                        playbackSpeed = playbackSpeed,
+                        techBadges = playbackTechBadges,
+                        showRemainingText = true
+                    )
                     if (!synopsis.isNullOrBlank()) {
                         Text(
                             text = synopsis,
@@ -1401,17 +1434,18 @@ fun ExoPlayerScreen(
                     }
                 }
 
-                // Bottom-heavy scrim with subtle top protection for back arrow
+                // Smooth multi-stop cinema scrim keeping center video crystal clear
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.56f),
-                                    0.18f to Color.Black.copy(alpha = 0.18f),
-                                    0.52f to Color.Black.copy(alpha = 0.24f),
-                                    1.0f to Color.Black.copy(alpha = 0.90f)
+                                    0.0f to Color.Black.copy(alpha = 0.52f),
+                                    0.16f to Color.Black.copy(alpha = 0.10f),
+                                    0.48f to Color.Black.copy(alpha = 0.14f),
+                                    0.74f to Color.Black.copy(alpha = 0.64f),
+                                    1.0f to Color.Black.copy(alpha = 0.94f)
                                 )
                             )
                         )
@@ -1475,26 +1509,35 @@ fun ExoPlayerScreen(
                         .padding(horizontal = hPad, vertical = vPad)
                 ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.fillMaxWidth(0.75f)
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(0.82f)
                     ) {
                         Text(
                             text = title,
                             color = Color.White,
                             fontSize = titleFontSize,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (!episodeMetaLine.isNullOrBlank()) {
-                            Text(
-                                text = episodeMetaLine,
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = if (isCompact) 13.sp else 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (!episodeMetaLine.isNullOrBlank()) {
+                                Text(
+                                    text = episodeMetaLine,
+                                    color = Color.White.copy(alpha = 0.80f),
+                                    fontSize = if (isCompact) 13.sp else 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (playbackTechBadges.isNotEmpty()) {
+                                PlayerTechBadgesRow(techBadges = playbackTechBadges)
+                            }
                         }
                     }
 
@@ -1823,6 +1866,119 @@ fun ExoPlayerScreen(
                 onRetryFailedAddons = onRetryFailedAddons,
                 onSelectSource = handleSelectDrawerSource,
                 onDismiss = handleDismissSourceDrawer
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerTechBadgesRow(
+    techBadges: List<String>,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+    ) {
+        techBadges.forEach { badge ->
+            val accent = when (badge) {
+                "Dolby Vision" -> CineGold
+                "4K", "HDR10", "HLG" -> CineInfo
+                else -> CineTextSecondary
+            }
+            val bg = when (badge) {
+                "Dolby Vision" -> CineGold.copy(alpha = 0.14f)
+                "4K", "HDR10", "HLG" -> CineInfo.copy(alpha = 0.12f)
+                else -> CineSurface.copy(alpha = 0.82f)
+            }
+            val border = when (badge) {
+                "Dolby Vision" -> CineGold.copy(alpha = 0.36f)
+                "4K", "HDR10", "HLG" -> CineInfo.copy(alpha = 0.30f)
+                else -> CineBorder
+            }
+            Text(
+                text = badge,
+                color = if (badge == "Dolby Vision" || badge == "4K" || badge == "HDR10" || badge == "HLG") accent else Color.White.copy(alpha = 0.88f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CineShapes.Badge)
+                    .background(bg)
+                    .border(1.dp, border, CineShapes.Badge)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerTimeAndBadgesStrip(
+    engine: CineVaultExoEngine,
+    playbackSpeed: Float,
+    techBadges: List<String>,
+    showRemainingText: Boolean = true
+) {
+    val currentTime by engine.currentTimeSeconds.collectAsState()
+    val duration by engine.durationSeconds.collectAsState()
+    val remainingSec = if (duration > 0.0) (duration - currentTime).coerceAtLeast(0.0) else 0.0
+    val safeSpeed = playbackSpeed.coerceAtLeast(0.5f)
+    val endsAtBucket = ((remainingSec / safeSpeed) / 15.0).toInt()
+    val formatter = remember(Locale.getDefault()) {
+        SimpleDateFormat("h:mm a", Locale.getDefault())
+    }
+    val endsAtText = remember(duration > 0.0, endsAtBucket, formatter) {
+        if (duration <= 0.0) null
+        else {
+            val remainingMs = ((remainingSec / safeSpeed) * 1000.0).toLong()
+            "Ends at ${formatter.format(Date(System.currentTimeMillis() + remainingMs))}"
+        }
+    }
+    val remainingText = remember(duration > 0.0, (remainingSec / 60.0).toInt()) {
+        if (!showRemainingText || duration <= 0.0) null
+        else {
+            val totalMin = (remainingSec / 60.0).toInt()
+            when {
+                totalMin <= 0 -> "< 1m left"
+                totalMin >= 60 -> "${totalMin / 60}h ${totalMin % 60}m left"
+                else -> "${totalMin}m left"
+            }
+        }
+    }
+
+    if (techBadges.isEmpty() && endsAtText == null && remainingText == null) return
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 2.dp)
+    ) {
+        if (techBadges.isNotEmpty()) {
+            PlayerTechBadgesRow(techBadges = techBadges)
+        }
+        if (remainingText != null) {
+            if (techBadges.isNotEmpty()) {
+                Text("•", color = Color.White.copy(alpha = 0.42f), fontSize = 12.sp)
+            }
+            Text(
+                text = remainingText,
+                color = Color.White.copy(alpha = 0.80f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+        if (endsAtText != null) {
+            if (techBadges.isNotEmpty() || remainingText != null) {
+                Text("•", color = Color.White.copy(alpha = 0.42f), fontSize = 12.sp)
+            }
+            Text(
+                text = endsAtText,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
             )
         }
     }

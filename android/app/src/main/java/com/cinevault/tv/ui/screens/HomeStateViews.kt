@@ -37,15 +37,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.ui.components.CineTVButton
+import com.cinevault.tv.ui.components.cineShimmer
+import com.cinevault.tv.ui.components.rememberCineShimmerPhase
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceHover
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
 @Composable
 internal fun HomeSkeletonTV() {
     val hPad = 48.dp
+    val shimmerPhase = rememberCineShimmerPhase()
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val heroCardW = (maxWidth * 0.42f).coerceIn(280.dp, 540.dp)
         val heroCardH = (maxHeight * 0.38f).coerceIn(180.dp, 300.dp)
@@ -70,7 +75,11 @@ internal fun HomeSkeletonTV() {
                     .width(titleBarW)
                     .height(20.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(CineSurface)
+                    .cineShimmer(
+                        phaseProvider = { shimmerPhase.value },
+                        baseColor = CineSurface,
+                        highlightColor = CineSurfaceMuted
+                    )
             )
             Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
                 Box(
@@ -78,7 +87,11 @@ internal fun HomeSkeletonTV() {
                         .width(heroCardW)
                         .height(heroCardH)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(CineSurface)
+                        .cineShimmer(
+                            phaseProvider = { shimmerPhase.value },
+                            baseColor = CineSurface,
+                            highlightColor = CineSurfaceMuted
+                        )
                 )
                 repeat(3) {
                     Box(
@@ -86,7 +99,11 @@ internal fun HomeSkeletonTV() {
                             .width(posterW)
                             .height(heroCardH)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(CineCard)
+                            .cineShimmer(
+                                phaseProvider = { shimmerPhase.value },
+                                baseColor = CineCard,
+                                highlightColor = CineSurfaceHover
+                            )
                     )
                 }
             }
@@ -96,21 +113,33 @@ internal fun HomeSkeletonTV() {
                     .width(metaBarW1)
                     .height(14.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(CineSurface)
+                    .cineShimmer(
+                        phaseProvider = { shimmerPhase.value },
+                        baseColor = CineSurface,
+                        highlightColor = CineSurfaceMuted
+                    )
             )
             Box(
                 modifier = Modifier
                     .width(metaBarW2)
                     .height(14.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(CineCard)
+                    .cineShimmer(
+                        phaseProvider = { shimmerPhase.value },
+                        baseColor = CineCard,
+                        highlightColor = CineSurfaceHover
+                    )
             )
             Box(
                 modifier = Modifier
                     .width(metaBarW3)
                     .height(14.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(CineCard)
+                    .cineShimmer(
+                        phaseProvider = { shimmerPhase.value },
+                        baseColor = CineCard,
+                        highlightColor = CineSurfaceHover
+                    )
             )
             Spacer(modifier = Modifier.height(18.dp))
             Box(
@@ -118,7 +147,11 @@ internal fun HomeSkeletonTV() {
                     .width(secondRowTitleW)
                     .height(18.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(CineCard)
+                    .cineShimmer(
+                        phaseProvider = { shimmerPhase.value },
+                        baseColor = CineCard,
+                        highlightColor = CineSurfaceHover
+                    )
             )
             Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
                 repeat(5) {
@@ -127,7 +160,11 @@ internal fun HomeSkeletonTV() {
                             .width(posterW)
                             .height(secondRowH)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(CineCard)
+                            .cineShimmer(
+                                phaseProvider = { shimmerPhase.value },
+                                baseColor = CineCard,
+                                highlightColor = CineSurfaceHover
+                            )
                     )
                 }
             }

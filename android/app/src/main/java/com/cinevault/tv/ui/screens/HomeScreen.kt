@@ -56,6 +56,7 @@ fun HomeScreen(
     onOpenMyList: () -> Unit = {},
     onMoveToTopNav: () -> Boolean = { false },
     onHasRowsChanged: (Boolean) -> Unit = {},
+    onScrolledPastHeroChanged: (Boolean) -> Unit = {},
     focusContentTrigger: Int = 0,
     suppressInitialFocus: Boolean = false,
     sharedTrailerPlayerHolder: TrailerPreviewPlayerHolder? = null,
@@ -76,6 +77,9 @@ fun HomeScreen(
     val hasRows = uiState.feed != null && uiState.rows.isNotEmpty()
     LaunchedEffect(hasRows) {
         onHasRowsChanged(hasRows)
+        if (!hasRows) {
+            onScrolledPastHeroChanged(false)
+        }
     }
     LaunchedEffect(hasRows, uiState.isFromCache) {
         if (hasRows) {
@@ -221,7 +225,8 @@ fun HomeScreen(
                     onRequestRemoveContinue = { item ->
                         val key = "${item.resolvedMediaType.rawValue}:${item.id}"
                         pendingRemoveContinue = uiState.progressByKey[key]
-                    }
+                    },
+                    onScrolledPastHeroChanged = onScrolledPastHeroChanged
                 )
             }
         }

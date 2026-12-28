@@ -14,7 +14,9 @@ import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,6 +38,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,11 +77,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -306,6 +312,7 @@ fun CineVaultTVRoot(
     var browseFocusTrigger by remember { mutableIntStateOf(0) }
     var settingsFocusTrigger by remember { mutableIntStateOf(0) }
     var hasHomeRows by remember { mutableStateOf(false) }
+    var isHomeScrolledPastHero by remember { mutableStateOf(false) }
     var isTopNavFocused by remember { mutableStateOf(false) }
     var pendingTopNavFocusTab by remember { mutableStateOf<TopTab?>(null) }
     var suppressHomeInitialFocus by remember { mutableStateOf(false) }
@@ -577,91 +584,124 @@ fun CineVaultTVRoot(
 
                             @Composable
                             fun ActiveTabContent() {
-                                val tabStateKey = "root_tab_${activeTab.name}"
-                                saveableStateHolder.SaveableStateProvider(tabStateKey) {
-                                    when (activeTab) {
-                                        TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES -> HomeScreen(
-                                            category = homeCategory,
-                                            onSelectCategory = ::selectHomeCategory,
-                                            onOpenDetail = {
-                                                suppressHomeInitialFocus = false
-                                                openDetail(it)
-                                            },
-                                            onOpenWatch = {
-                                                suppressHomeInitialFocus = false
-                                                navigate(TVRoute.Watch(it))
-                                            },
-                                            onOpenPlatform = { platform, initialType ->
-                                                suppressHomeInitialFocus = false
-                                                navigate(TVRoute.PlatformHub(platform, initialType))
-                                            },
-                                            onOpenSettings = {
-                                                suppressHomeInitialFocus = false
-                                                activeTab = TopTab.SETTINGS
-                                            },
-                                            onOpenSearch = {
-                                                suppressHomeInitialFocus = false
-                                                activeTab = TopTab.SEARCH
-                                            },
-                                            onOpenMyList = {
-                                                suppressHomeInitialFocus = false
-                                                activeTab = TopTab.LIBRARY
-                                            },
-                                            onMoveToTopNav = {
-                                                suppressTopNavDuringBackRestore = false
-                                                requestTopNavFocus(activeTab)
-                                            },
-                                            onHasRowsChanged = { hasHomeRows = it },
-                                            focusContentTrigger = homeFocusTrigger,
-                                            suppressInitialFocus = suppressHomeInitialFocus,
-                                            sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
-                                            isRouteActive = isRouteActive,
-                                            onFocusRestored = { suppressTopNavDuringBackRestore = false }
-                                        )
-                                        TopTab.SEARCH -> SearchScreen(
-                                            onOpenDetail = ::openDetail,
-                                            onOpenPerson = { navigate(TVRoute.Person(it)) },
-                                            isRouteActive = isRouteActive,
-                                            onFocusRestored = { suppressTopNavDuringBackRestore = false }
-                                        )
-                                        TopTab.CATEGORIES -> BrowseScreen(
-                                            onOpenDetail = ::openDetail,
-                                            onMoveToTopNav = {
-                                                suppressTopNavDuringBackRestore = false
-                                                requestTopNavFocus(TopTab.CATEGORIES)
-                                            },
-                                            focusContentTrigger = browseFocusTrigger,
-                                            isRouteActive = isRouteActive,
-                                            onFocusRestored = { suppressTopNavDuringBackRestore = false }
-                                        )
-                                        TopTab.LIBRARY -> LibraryScreen(
-                                            onOpenDetail = ::openDetail,
-                                            isRouteActive = isRouteActive,
-                                            onFocusRestored = { suppressTopNavDuringBackRestore = false }
-                                        )
-                                        TopTab.SETTINGS -> SettingsScreen(
-                                            isRouteActive = isRouteActive,
-                                            focusContentTrigger = settingsFocusTrigger,
-                                            onMoveToTopNav = {
-                                                suppressTopNavDuringBackRestore = false
-                                                requestTopNavFocus(TopTab.SETTINGS)
-                                            },
-                                            onFocusRestored = { suppressTopNavDuringBackRestore = false },
-                                            onSwitchProfile = {
-                                                sharedTrailerPlayerHolder.stopAndDetach()
-                                                onSwitchProfile()
+                                val tabSlot = when (activeTab) {
+                                    TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES -> "HOME_FEED"
+                                    else -> activeTab.name
+                                }
+                                AnimatedContent(
+                                    targetState = tabSlot,
+                                    contentKey = { it },
+                                    transitionSpec = {
+                                        fadeIn(tween(150, easing = NavCinemaEasing)) togetherWith
+                                            fadeOut(tween(110, easing = FastOutSlowInEasing))
+                                    },
+                                    label = "rootTabTransition",
+                                    modifier = Modifier.fillMaxSize()
+                                ) { slot ->
+                                    val slotTab = when (slot) {
+                                        "HOME_FEED" -> if (activeTab == TopTab.SHOWS || activeTab == TopTab.MOVIES) activeTab else TopTab.HOME
+                                        else -> TopTab.valueOf(slot)
+                                    }
+                                    val tabStateKey = "root_tab_${slotTab.name}"
+                                    val nonHomeTopInset = (if (viewportMetrics.isCompactHeight) 10.dp else 16.dp) +
+                                        viewportMetrics.topNavHeight +
+                                        viewportMetrics.topNavBottomSpacing
+                                    val slotContainerModifier = if (slot == "HOME_FEED") {
+                                        Modifier.fillMaxSize()
+                                    } else {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .statusBarsPadding()
+                                            .padding(top = nonHomeTopInset)
+                                    }
+                                    Box(modifier = slotContainerModifier) {
+                                        saveableStateHolder.SaveableStateProvider(tabStateKey) {
+                                            when (slot) {
+                                                "HOME_FEED" -> HomeScreen(
+                                                    category = homeCategory,
+                                                    onSelectCategory = ::selectHomeCategory,
+                                                    onOpenDetail = {
+                                                        suppressHomeInitialFocus = false
+                                                        openDetail(it)
+                                                    },
+                                                    onOpenWatch = {
+                                                        suppressHomeInitialFocus = false
+                                                        navigate(TVRoute.Watch(it))
+                                                    },
+                                                    onOpenPlatform = { platform, initialType ->
+                                                        suppressHomeInitialFocus = false
+                                                        navigate(TVRoute.PlatformHub(platform, initialType))
+                                                    },
+                                                    onOpenSettings = {
+                                                        suppressHomeInitialFocus = false
+                                                        activeTab = TopTab.SETTINGS
+                                                    },
+                                                    onOpenSearch = {
+                                                        suppressHomeInitialFocus = false
+                                                        activeTab = TopTab.SEARCH
+                                                    },
+                                                    onOpenMyList = {
+                                                        suppressHomeInitialFocus = false
+                                                        activeTab = TopTab.LIBRARY
+                                                    },
+                                                    onMoveToTopNav = {
+                                                        suppressTopNavDuringBackRestore = false
+                                                        requestTopNavFocus(activeTab)
+                                                    },
+                                                    onHasRowsChanged = { hasHomeRows = it },
+                                                    onScrolledPastHeroChanged = { isHomeScrolledPastHero = it },
+                                                    focusContentTrigger = homeFocusTrigger,
+                                                    suppressInitialFocus = suppressHomeInitialFocus,
+                                                    sharedTrailerPlayerHolder = sharedTrailerPlayerHolder,
+                                                    isRouteActive = isRouteActive && slot == tabSlot,
+                                                    onFocusRestored = { suppressTopNavDuringBackRestore = false }
+                                                )
+                                                TopTab.SEARCH.name -> SearchScreen(
+                                                    onOpenDetail = ::openDetail,
+                                                    onOpenPerson = { navigate(TVRoute.Person(it)) },
+                                                    isRouteActive = isRouteActive && slot == tabSlot,
+                                                    onFocusRestored = { suppressTopNavDuringBackRestore = false }
+                                                )
+                                                TopTab.CATEGORIES.name -> BrowseScreen(
+                                                    onOpenDetail = ::openDetail,
+                                                    onMoveToTopNav = {
+                                                        suppressTopNavDuringBackRestore = false
+                                                        requestTopNavFocus(TopTab.CATEGORIES)
+                                                    },
+                                                    focusContentTrigger = browseFocusTrigger,
+                                                    isRouteActive = isRouteActive && slot == tabSlot,
+                                                    onFocusRestored = { suppressTopNavDuringBackRestore = false }
+                                                )
+                                                TopTab.LIBRARY.name -> LibraryScreen(
+                                                    onOpenDetail = ::openDetail,
+                                                    isRouteActive = isRouteActive && slot == tabSlot,
+                                                    onFocusRestored = { suppressTopNavDuringBackRestore = false }
+                                                )
+                                                TopTab.SETTINGS.name -> SettingsScreen(
+                                                    isRouteActive = isRouteActive && slot == tabSlot,
+                                                    focusContentTrigger = settingsFocusTrigger,
+                                                    onMoveToTopNav = {
+                                                        suppressTopNavDuringBackRestore = false
+                                                        requestTopNavFocus(TopTab.SETTINGS)
+                                                    },
+                                                    onFocusRestored = { suppressTopNavDuringBackRestore = false },
+                                                    onSwitchProfile = {
+                                                        sharedTrailerPlayerHolder.stopAndDetach()
+                                                        onSwitchProfile()
+                                                    }
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
 
-                        if (isHomeTab) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 ActiveTabContent()
                                 CineTopNavBarTV(
                                     activeTab = activeTab,
-                                    overHeroBackdrop = true,
+                                    overHeroBackdrop = isHomeTab,
+                                    isScrolled = if (isHomeTab) isHomeScrolledPastHero else true,
                                     canFocus = isRouteActive && !suppressTopNavDuringBackRestore,
                                     tabFocusRequesters = navTabFocusRequesters,
                                     onTabAttachmentChanged = { tab, attached ->
@@ -682,34 +722,6 @@ fun CineVaultTVRoot(
                                     modifier = Modifier.align(Alignment.TopCenter)
                                 )
                             }
-                        } else {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                CineTopNavBarTV(
-                                    activeTab = activeTab,
-                                    overHeroBackdrop = false,
-                                    canFocus = isRouteActive && !suppressTopNavDuringBackRestore,
-                                    tabFocusRequesters = navTabFocusRequesters,
-                                    onTabAttachmentChanged = { tab, attached ->
-                                        if (attached) attachedNavTabs.add(tab) else attachedNavTabs.remove(tab)
-                                    },
-                                    onFocusChanged = { focused ->
-                                        if (focused || pendingTopNavFocusTab == null) {
-                                            isTopNavFocused = focused
-                                        }
-                                    },
-                                    onSelectTab = {
-                                        suppressHomeInitialFocus = false
-                                        suppressTopNavDuringBackRestore = false
-                                        pendingTopNavFocusTab = null
-                                        activeTab = it
-                                    },
-                                    onMoveDown = ::moveDownFromTopNav
-                                )
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                    ActiveTabContent()
-                                }
-                            }
-                        }
                     }
 
                     is TVRoute.Browse -> Column(modifier = Modifier.fillMaxSize()) {
@@ -803,26 +815,23 @@ fun CineVaultTVRoot(
             contentKey = ::routeStateKeyFor,
             transitionSpec = {
                 when {
-                    targetState is TVRoute.Watch -> {
-                        // Seamless cinema dissolve from Details straight into the player's matching launch curtain.
-                        fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(190, easing = FastOutSlowInEasing))
-                    }
-                    initialState is TVRoute.Watch -> {
-                        fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(170, easing = FastOutSlowInEasing))
+                    targetState is TVRoute.Watch || initialState is TVRoute.Watch -> {
+                        // Instant pure opacity dissolve for video surface transitions (zero scale jitter).
+                        fadeIn(tween(130, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(110, easing = FastOutSlowInEasing))
                     }
                     targetState is TVRoute.Root -> {
-                        // Returning back to Home/Root: gentle settle without relayout.
-                        fadeIn(tween(170, easing = FastOutSlowInEasing)) togetherWith
-                            (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
-                                scaleOut(targetScale = 0.97f, animationSpec = tween(160, easing = FastOutSlowInEasing)))
+                        // Returning back to Home/Root: fast 180ms settle with subtle depth recovery.
+                        (fadeIn(tween(180, easing = NavCinemaEasing)) +
+                            scaleIn(initialScale = 0.992f, animationSpec = tween(180, easing = NavCinemaEasing))) togetherWith
+                            (fadeOut(tween(135, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 0.985f, animationSpec = tween(150, easing = FastOutSlowInEasing)))
                     }
                     else -> {
-                        // Movie card -> Details (or Person/Browse/SeeAll): silky GPU depth bloom.
-                        (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
-                            scaleIn(initialScale = 0.965f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
-                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                        // Home/Row -> Detail (or Person/Studio/SeeAll/PlatformHub): crisp 180ms 0.985 -> 1.0 depth bloom.
+                        (fadeIn(tween(180, easing = NavCinemaEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(185, easing = NavCinemaEasing))) togetherWith
+                            fadeOut(tween(135, easing = FastOutSlowInEasing))
                     }
                 }
             },
@@ -877,6 +886,8 @@ private fun OfflineStatusBanner() {
     }
 }
 
+private val NavCinemaEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CineTopNavBarTV(
@@ -887,12 +898,18 @@ private fun CineTopNavBarTV(
     onSelectTab: (TopTab) -> Unit,
     onMoveDown: () -> Boolean,
     modifier: Modifier = Modifier,
+    isScrolled: Boolean = !overHeroBackdrop,
     canFocus: Boolean = true,
     onFocusChanged: (Boolean) -> Unit = {}
 ) {
     val allowFocus = canFocus
     val inactiveTint = Color.White.copy(alpha = 0.90f)
-    val selectedPillColor = if (overHeroBackdrop) CineSurfaceMuted.copy(alpha = 0.87f) else CineSurfaceMuted
+    val scrollDepthProgress by animateFloatAsState(
+        targetValue = if (!overHeroBackdrop || isScrolled) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "topNavScrollDepth"
+    )
+    val selectedPillColor = if (overHeroBackdrop && !isScrolled) CineSurfaceMuted.copy(alpha = 0.87f) else CineSurfaceMuted
     val avatarRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val centerTabs = remember {
@@ -914,10 +931,44 @@ private fun CineTopNavBarTV(
     val navTopPad = if (viewport.isCompactHeight) 10.dp else 16.dp
     val barBackgroundModifier = if (overHeroBackdrop) {
         Modifier
-            .background(scrimBrush)
             .height(navScrimHeight)
+            .drawBehind {
+                drawRect(brush = scrimBrush)
+                val depth = scrollDepthProgress
+                if (depth > 0.01f) {
+                    val solidBarH = (navTopPad + viewport.topNavHeight + 12.dp).toPx().coerceAtMost(size.height)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to CineObsidian.copy(alpha = 0.95f * depth),
+                                0.72f to CineObsidian.copy(alpha = 0.86f * depth),
+                                1.0f to Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = size.height
+                        )
+                    )
+                    val hairlineY = solidBarH
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.09f * depth),
+                        start = Offset(0f, hairlineY),
+                        end = Offset(size.width, hairlineY),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+            }
     } else {
-        Modifier.background(Color.Black)
+        Modifier
+            .background(CineObsidian)
+            .drawBehind {
+                val y = size.height - 0.5.dp.toPx()
+                drawLine(
+                    color = Color.White.copy(alpha = 0.08f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
     }
 
     Box(
@@ -1142,6 +1193,17 @@ private fun CineTopNavBarTV(
                                 fontWeight = if (selected || tabFocused) FontWeight.Bold else FontWeight.SemiBold,
                                 maxLines = 1
                             )
+                            if (selected && !tabFocused) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 4.dp)
+                                        .width(18.dp)
+                                        .height(2.dp)
+                                        .clip(CineShapes.Capsule)
+                                        .background(CineAccentRed)
+                                )
+                            }
                         }
                     }
                 }

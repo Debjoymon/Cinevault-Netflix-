@@ -155,6 +155,7 @@ internal fun TVShowcaseHomeContent(
     onRequestMoreRows: () -> Unit,
     onLoadMoreRow: (String) -> Unit = {},
     onRequestRemoveContinue: (MediaItem) -> Unit,
+    onScrolledPastHeroChanged: (Boolean) -> Unit = {},
     suppressInitialFocus: Boolean = false
 ) {
     val context = LocalContext.current
@@ -256,6 +257,10 @@ internal fun TVShowcaseHomeContent(
     }
 
     val safeActiveRow = if (rows.isEmpty()) 0 else (activeRowByCategory[category] ?: 0).coerceIn(0, rows.lastIndex)
+    val isScrolledPastHero = !isHeroActive && rows.isNotEmpty()
+    LaunchedEffect(isScrolledPastHero) {
+        onScrolledPastHeroChanged(isScrolledPastHero)
+    }
 
     fun advanceHeroSlide() {
         val count = heroItems.size

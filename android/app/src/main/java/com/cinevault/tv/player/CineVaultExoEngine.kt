@@ -314,6 +314,9 @@ class CineVaultExoEngine(
     private val _audioPlaybackError = MutableStateFlow<AudioPlaybackError?>(null)
     val audioPlaybackError: StateFlow<AudioPlaybackError?> = _audioPlaybackError.asStateFlow()
 
+    private val _playbackTechBadges = MutableStateFlow<List<String>>(emptyList())
+    val playbackTechBadges: StateFlow<List<String>> = _playbackTechBadges.asStateFlow()
+
     private var activeAudioDecoderName: String? = null
     private var didShowResumeBanner = !shouldShowResumeBanner
     private var introDismissed = false
@@ -1552,6 +1555,52 @@ class CineVaultExoEngine(
             }
         }
         _audioTracks.value = audioList
+
+        val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        var selectedVideoFormat: Format? = null
+        for (group in videoGroups) {
+            for (tIdx in 0 until group.length) {
+                if (group.isTrackSelected(tIdx)) {
+                    selectedVideoFormat = group.getTrackFormat(tIdx)
+                    break
+                }
+            }
+            if (selectedVideoFormat != null) break
+        }
+        if (selectedVideoFormat == null) {
+            selectedVideoFormat = videoGroups.firstOrNull()?.takeIf { it.length > 0 }?.getTrackFormat(0)
+        }
+
+        val techBadges = ArrayList<String>(4)
+        selectedVideoFormat?.let { vFmt ->
+            val w = vFmt.width
+            val h = vFmt.height
+            when {
+                w >= 3200 || h >= 1800 -> techBadges.add("4K")
+                w >= 1800 || h >= 1000 -> techBadges.add("1080p")
+                w >= 1200 || h >= 680 -> techBadges.add("720p")
+                h > 0 -> techBadges.add("${h}p")
+            }
+            val mime = vFmt.sampleMimeType.orEmpty().lowercase(Locale.US)
+            val codecs = vFmt.codecs.orEmpty().lowercase(Locale.US)
+            val transfer = vFmt.colorInfo?.colorTransfer
+            when {
+                mime == MimeTypes.VIDEO_DOLBY_VISION || codecs.startsWith("dvhe") || codecs.startsWith("dvh1") || codecs.startsWith("dav1") ->
+                    techBadges.add("Dolby Vision")
+                transfer == C.COLOR_TRANSFER_ST2084 ->
+                    techBadges.add("HDR10")
+                transfer == C.COLOR_TRANSFER_HLG ->
+                    techBadges.add("HLG")
+            }
+            when (mime) {
+                MimeTypes.VIDEO_AV1 -> techBadges.add("AV1")
+                MimeTypes.VIDEO_H265 -> if ("Dolby Vision" !in techBadges) techBadges.add("HEVC")
+            }
+        }
+        audioList.firstOrNull { it.isSelected }?.detailBadge?.takeIf { it.isNotBlank() }?.let { audBadge ->
+            techBadges.add(audBadge)
+        }
+        _playbackTechBadges.value = techBadges
 
         val subList = mutableListOf<ExoTrackOption>()
         var anyTextSelected = false

@@ -118,7 +118,9 @@ import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
 import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.ShowcaseRowTV
+import com.cinevault.tv.ui.components.cineShimmer
 import com.cinevault.tv.ui.components.prefetchPosterCards
+import com.cinevault.tv.ui.components.rememberCineShimmerPhase
 import com.cinevault.tv.ui.components.rememberHeroAutoRotate
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
@@ -790,6 +792,7 @@ fun StreamingPlatformScreen(
             }
         } else {
             // Filtered / Browse-All Infinite-Scroll Poster Grid
+            val platformShimmerPhase = if (isGridLoading) rememberCineShimmerPhase() else null
             ProvideTVStableScroll {
                 LazyVerticalGrid(
                     state = gridState,
@@ -847,7 +850,10 @@ fun StreamingPlatformScreen(
                                     .fillMaxWidth()
                                     .aspectRatio(2f / 3f)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(CineCard)
+                                    .cineShimmer(
+                                        phaseProvider = { platformShimmerPhase?.value ?: 0f },
+                                        baseColor = CineCard
+                                    )
                                     .border(1.dp, CineBorder.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                             )
                         }
