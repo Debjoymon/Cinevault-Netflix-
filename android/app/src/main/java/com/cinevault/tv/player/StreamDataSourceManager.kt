@@ -154,6 +154,7 @@ class StreamDataSourceManager(
         bypassParallelRam: Boolean = false,
         requestHeaders: Map<String, String> = emptyMap(),
         parallelRamSession: ParallelRamSession? = null,
+        primaryStreamUrl: String? = null,
         onContentLengthResolved: ((Long) -> Unit)? = null
     ): DataSource.Factory {
         val baseUpstreamFactory = buildUpstreamDataSourceFactory(requestHeaders)
@@ -184,7 +185,8 @@ class StreamDataSourceManager(
             }
             M2tsToTsDataSource(
                 delegate = trackedDataSource,
-                detectionState = m2tsDetectionState
+                detectionState = m2tsDetectionState,
+                primaryStreamUrl = primaryStreamUrl
             )
         }
     }

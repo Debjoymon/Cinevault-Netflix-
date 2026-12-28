@@ -550,6 +550,7 @@ class CineVaultExoEngine(
             bypassParallelRam = bypassParallelRam,
             requestHeaders = requestHeaders,
             parallelRamSession = if (bypassParallelRam) null else parallelRamSession,
+            primaryStreamUrl = currentStreamUrl,
             onContentLengthResolved = { bytes ->
                 if (!isReleased && bytes > resolvedContentLengthBytes) {
                     val wasEmpty = resolvedContentLengthBytes <= 0L

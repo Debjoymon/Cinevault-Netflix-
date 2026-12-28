@@ -154,6 +154,12 @@ class ParallelRamSession(
 
     fun currentResolvedUri(): String = resolvedUri
 
+    fun isPrimaryStreamUri(uri: Uri): Boolean {
+        val raw = uri.toString()
+        if (raw.isBlank()) return false
+        return raw == originalStreamUrl || raw == resolvedUri
+    }
+
     fun activeConnectionsCount(): Int {
         if (released) return 0
         return (activeWorkerConns.get() + activeUpstreamConns.get()).coerceAtLeast(0)
@@ -204,12 +210,12 @@ class ParallelRamSession(
         }
     }
 
-    internal fun hasCachedChunkForSeek(chunkIdx: Long, offsetInChunk: Int): Boolean {
+    internal fun hasReadyBytesForSeek(chunkIdx: Long, offsetInChunk: Int): Boolean {
         if (!isReady) return false
         synchronized(lock) {
             val slot = slots[chunkIdx] ?: return false
             if (slot.state == RamSlotState.FAILED || slot.state == RamSlotState.CANCELLED) return false
-            return slot.filledBytes > offsetInChunk || offsetInChunk <= FAST_RAM_SEEK_HEAD_THRESHOLD
+            return slot.filledBytes > offsetInChunk
         }
     }
 
@@ -591,7 +597,7 @@ class ParallelRamSession(
                                     attemptedFallbackOriginalUrl = true
                                     resolvedUri = originalStreamUrl
                                 } else {
-                                    handleWorkerFailure()
+                                    disable()
                                     abortSlot = true
                                 }
                             }
@@ -666,7 +672,10 @@ class ParallelRamSession(
             rateLimitUntilMs = SystemClock.elapsedRealtime() + backoffMs
             if (effectiveMaxWorkers > 1) {
                 effectiveMaxWorkers = (effectiveMaxWorkers / 2).coerceAtLeast(1)
-            } else if (consecutiveRateLimits >= 3) {
+                if (consecutiveRateLimits >= 3) {
+                    disabled = true
+                }
+            } else if (consecutiveRateLimits >= 2) {
                 disabled = true
             }
         }
@@ -675,7 +684,7 @@ class ParallelRamSession(
     private fun handleWorkerFailure() {
         synchronized(lock) {
             consecutiveWorkerFailures += 1
-            if (consecutiveWorkerFailures >= 8) {
+            if (consecutiveWorkerFailures >= 3) {
                 disabled = true
             }
         }
@@ -685,7 +694,6 @@ class ParallelRamSession(
         const val CHUNK_SIZE: Long = 2L * 1024L * 1024L
         const val CHUNK_SIZE_INT: Int = 2 * 1024 * 1024
         const val MIN_STREAM_SIZE_FOR_PARALLEL: Long = 8L * 1024L * 1024L
-        const val FAST_RAM_SEEK_HEAD_THRESHOLD: Int = 256 * 1024
         const val WORKER_READ_BUFFER_SIZE: Int = 64 * 1024
         const val MAX_RETAIN_BEHIND_CHUNKS: Long = 1L
     }
@@ -713,7 +721,6 @@ class ParallelRamRangeDataSource(
     private var activeDataSpec: DataSpec? = null
     private var currentPosition: Long = 0L
     private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
-    private var sequentialUpstreamBytes: Long = 0L
     private var readingFromRam: Boolean = false
     private var lastReportedChunk: Long = -1L
 
@@ -736,14 +743,14 @@ class ParallelRamRangeDataSource(
         activeDataSpec = dataSpec
         currentPosition = dataSpec.position.coerceAtLeast(0L)
         bytesRemaining = dataSpec.length
-        sequentialUpstreamBytes = 0L
         readingFromRam = false
         lastReportedChunk = -1L
 
         val uri = dataSpec.uri
         val scheme = uri.scheme.orEmpty().lowercase(Locale.US)
         val path = uri.path.orEmpty().lowercase(Locale.US)
-        val isAuxiliary = scheme != "http" && scheme != "https" ||
+        val isAuxiliary = !session.isPrimaryStreamUri(uri) ||
+            (scheme != "http" && scheme != "https") ||
             path.endsWith(".srt") ||
             path.endsWith(".vtt") ||
             path.endsWith(".ass") ||
@@ -761,7 +768,7 @@ class ParallelRamRangeDataSource(
 
         passthroughMode = false
 
-        if (session.isReady) {
+        if (session.isReady && session.hasPlaybackStarted) {
             val totalLen = session.currentTotalLength()
             if (currentPosition >= totalLen) {
                 bytesRemaining = 0L
@@ -783,33 +790,24 @@ class ParallelRamRangeDataSource(
             val seekChunk = currentPosition / ParallelRamSession.CHUNK_SIZE
             val offsetInChunk = (currentPosition % ParallelRamSession.CHUNK_SIZE).toInt()
 
-            if (session.hasCachedChunkForSeek(seekChunk, offsetInChunk)) {
-                // Instant 0 ms seek from RAM!
+            if (session.hasReadyBytesForSeek(seekChunk, offsetInChunk)) {
+                // Instant 0 ms seek from RAM when bytes are already downloaded!
                 session.updatePlayhead(seekChunk, kickWorkers = true)
                 lastReportedChunk = seekChunk
                 readingFromRam = true
                 return effectiveLen
             }
 
-            // New seek position outside RAM window: cancel obsolete workers immediately (< 0.1 ms)
+            // Uncached seek position: cancel obsolete workers immediately (< 0.1 ms), open upstream
+            // directly just like 1-connection ExoPlayer, and pre-fetch subsequent chunks in parallel.
             session.prepareForSeek(seekChunk)
-
-            if (offsetInChunk <= ParallelRamSession.FAST_RAM_SEEK_HEAD_THRESHOLD) {
-                // Near chunk start: launch parallel workers immediately starting at seekChunk
-                lastReportedChunk = seekChunk
-                session.updatePlayhead(seekChunk, kickWorkers = true)
-                readingFromRam = true
-                return effectiveLen
-            } else {
-                // Mid-chunk seek: read remainder of this chunk directly via 1-RTT upstream while
-                // parallel workers simultaneously pre-download seekChunk + 1, +2, +3 in RAM!
-                lastReportedChunk = seekChunk
-                session.updatePlayhead(seekChunk + 1L, kickWorkers = true)
-                return openUpstream(dataSpec, countActive = true, useResolvedUri = true)
-            }
+            lastReportedChunk = seekChunk
+            session.updatePlayhead(seekChunk + 1L, kickWorkers = true)
+            return openUpstream(dataSpec, countActive = true, useResolvedUri = true)
         }
 
-        // Initial open before stream size/Range capability is known: open upstream for fastest first frame
+        // Before playback starts (all initial probes, MKV Cues/moov reads, initial resume seek):
+        // behave 100% identically to single-connection ExoPlayer with zero competing workers.
         val openedLen = openUpstream(dataSpec, countActive = true, useResolvedUri = false)
         inspectUpstreamProbe(dataSpec, openedLen)
         return openedLen
@@ -838,18 +836,19 @@ class ParallelRamRangeDataSource(
             return readFromRam(buffer, offset, maxToRead)
         }
 
-        // Currently reading from upstream: check if we can seamlessly hand off to RAM parallel workers
+        // Currently reading from upstream: hand off to RAM parallel workers only after playback has
+        // started AND the target chunk already has downloaded bytes (proving Range requests succeed).
         var upstreamReadCap = maxToRead
-        if (session.isReady && (session.hasPlaybackStarted || sequentialUpstreamBytes >= SEQUENTIAL_TRIGGER_BYTES)) {
+        if (session.isReady && session.hasPlaybackStarted) {
             val currentChunk = currentPosition / ParallelRamSession.CHUNK_SIZE
             val offsetInChunk = (currentPosition % ParallelRamSession.CHUNK_SIZE).toInt()
             if (lastReportedChunk < 0L) {
                 lastReportedChunk = currentChunk
                 session.updatePlayhead(currentChunk + 1L, kickWorkers = true)
             } else if ((offsetInChunk == 0 || currentChunk != lastReportedChunk) &&
-                session.hasCachedChunkForSeek(currentChunk, offsetInChunk)
+                session.hasReadyBytesForSeek(currentChunk, offsetInChunk)
             ) {
-                // Reached a chunk already present/downloading in the parallel RAM window: hand off seamlessly!
+                // Reached a chunk with ready bytes in the parallel RAM window: hand off seamlessly!
                 closeUpstreamOnly()
                 readingFromRam = true
                 lastReportedChunk = currentChunk
@@ -865,11 +864,7 @@ class ParallelRamRangeDataSource(
             upstreamReadCap = minOf(maxToRead.toLong(), bytesToBoundary).toInt()
         }
 
-        val n = readFromUpstream(buffer, offset, upstreamReadCap)
-        if (n > 0) {
-            sequentialUpstreamBytes += n
-        }
-        return n
+        return readFromUpstream(buffer, offset, upstreamReadCap)
     }
 
     private fun readFromRam(buffer: ByteArray, offset: Int, maxToRead: Int): Int {
@@ -965,7 +960,7 @@ class ParallelRamRangeDataSource(
         val baseSpec = activeDataSpec ?: throw IOException("No active DataSpec for upstream fallback")
         val fallbackSpec = baseSpec.buildUpon()
             .setPosition(currentPosition)
-            .setLength(bytesRemaining)
+            .setLength(baseSpec.length)
             .build()
         openUpstream(fallbackSpec, countActive = true, useResolvedUri = true)
     }
@@ -1106,7 +1101,6 @@ class ParallelRamRangeDataSource(
 
     companion object {
         private const val SMALL_PROBE_MAX_BYTES = 1L * 1024L * 1024L
-        private const val SEQUENTIAL_TRIGGER_BYTES = 1L * 1024L * 1024L
         private const val SLOT_WAIT_TIMEOUT_MS = 15_000L
         private const val SLOT_WAIT_SLICE_MS = 200L
     }

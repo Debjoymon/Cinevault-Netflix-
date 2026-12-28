@@ -78,7 +78,8 @@ internal class M2tsDetectionState {
 @OptIn(UnstableApi::class)
 internal class M2tsToTsDataSource(
     private val delegate: DataSource,
-    private val detectionState: M2tsDetectionState
+    private val detectionState: M2tsDetectionState,
+    private val primaryStreamUrl: String? = null
 ) : DataSource {
 
     private var passthroughMode: Boolean = false
@@ -106,7 +107,9 @@ internal class M2tsToTsDataSource(
     override fun open(dataSpec: DataSpec): Long {
         resetBuffers()
 
-        if (isAuxiliaryOrNonVideoRequest(dataSpec.uri)) {
+        if (isAuxiliaryOrNonVideoRequest(dataSpec.uri) ||
+            (primaryStreamUrl != null && dataSpec.uri.toString() != primaryStreamUrl)
+        ) {
             passthroughMode = true
             m2tsActive = false
             return delegate.open(dataSpec)
