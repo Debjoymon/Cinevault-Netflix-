@@ -59,7 +59,9 @@ fun SeeAllScreen(
     val store = CineVaultApplication.instance.libraryStore
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()
-    val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
+    val progressByKey = remember(continueWatching) {
+        continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" }
+    }
     val viewport = LocalTVViewport.current
     val hPad = viewport.horizontalPadding
 
@@ -70,23 +72,27 @@ fun SeeAllScreen(
     var hasRestoredFocus by remember(title) { mutableStateOf(false) }
     val focusGuard = remember(title) { PendingFocusRestoreGuard(lastFocusedKey) }
 
-    val targetIndex = remember(items, lastFocusedKey) {
+    val uniqueItems = remember(items) {
+        items.distinctBy { "${it.mediaType ?: "m"}-${it.id}" }
+    }
+
+    val targetIndex = remember(uniqueItems, lastFocusedKey) {
         val key = lastFocusedKey
         if (key != null) {
-            items.indexOfFirst { "${it.mediaType ?: "m"}-${it.id}" == key }.takeIf { it >= 0 } ?: 0
+            uniqueItems.indexOfFirst { "${it.mediaType ?: "m"}-${it.id}" == key }.takeIf { it >= 0 } ?: 0
         } else {
             0
         }
     }
 
-    LaunchedEffect(isRouteActive, items.size) {
+    LaunchedEffect(isRouteActive, uniqueItems.size) {
         if (!isRouteActive) {
             hasRestoredFocus = false
             return@LaunchedEffect
         }
         if (hasRestoredFocus) return@LaunchedEffect
         focusGuard.arm(lastFocusedKey)
-        if (items.isNotEmpty()) {
+        if (uniqueItems.isNotEmpty()) {
             gridState.scrollIfNeededForFocus(targetIndex)
             val focused = requestFocusWithRetry(
                 focusRequester = targetCardFocus,
@@ -149,7 +155,7 @@ fun SeeAllScreen(
                 .focusRestorer()
         ) {
             itemsIndexed(
-                items = items,
+                items = uniqueItems,
                 key = { _, it -> "${it.mediaType ?: "m"}-${it.id}" },
                 contentType = { _, _ -> "poster_grid_item" }
             ) { index, item ->
@@ -165,7 +171,7 @@ fun SeeAllScreen(
                         }
                     },
                     libraryEntry = entries["$typeKey:${item.id}"],
-                    progressItem = progressById[item.id],
+                    progressItem = progressByKey["$typeKey:${item.id}"],
                     onClick = {
                         lastFocusedKey = itemKey
                         focusGuard.markRestored()

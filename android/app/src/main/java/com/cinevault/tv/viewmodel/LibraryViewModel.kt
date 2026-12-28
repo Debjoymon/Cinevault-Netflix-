@@ -48,16 +48,17 @@ class LibraryViewModel : ViewModel() {
         store.recentHistory,
         store.continueWatching
     ) { tab, sort, entries, recentHistory, continueWatching ->
-        val progressByTmdb = continueWatching.associateBy { it.tmdbId }
+        val progressByKey = continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" }
 
         val recentCards = if (tab == LibraryTabKind.RECENT) {
             recentHistory.map { recent ->
                 val media = recent.toMediaItem()
+                val mediaKey = store.keyFor(media)
                 LibraryCardUiModel(
                     id = recent.id,
                     mediaItem = media,
-                    libraryEntry = entries[store.keyFor(media)],
-                    progressItem = progressByTmdb[media.id],
+                    libraryEntry = entries[mediaKey],
+                    progressItem = progressByKey[mediaKey],
                     personalRating = null
                 )
             }
@@ -65,12 +66,12 @@ class LibraryViewModel : ViewModel() {
             emptyList()
         }
 
-        val filteredCards = if (tab != LibraryTabKind.RECENT && tab != LibraryTabKind.DOWNLOADS) {
+        val filteredCards = if (tab != LibraryTabKind.RECENT) {
             val base = when (tab) {
                 LibraryTabKind.WATCHLIST -> entries.values.filter { it.isWatchlist }
                 LibraryTabKind.FAVORITES -> entries.values.filter { it.isFavorite }
                 LibraryTabKind.WATCHED -> entries.values.filter { it.isWatched }
-                LibraryTabKind.RECENT, LibraryTabKind.DOWNLOADS -> emptyList()
+                LibraryTabKind.RECENT -> emptyList()
             }
             val sorted = when (sort) {
                 LibrarySortMode.RECENT -> base.sortedByDescending { it.updatedAtMillis }
@@ -83,7 +84,7 @@ class LibraryViewModel : ViewModel() {
                     id = entry.id,
                     mediaItem = media,
                     libraryEntry = entry,
-                    progressItem = progressByTmdb[media.id],
+                    progressItem = progressByKey[store.keyFor(media)],
                     personalRating = entry.personalRating
                 )
             }

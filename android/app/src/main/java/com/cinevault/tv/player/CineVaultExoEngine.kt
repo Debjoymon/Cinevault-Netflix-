@@ -162,7 +162,7 @@ private class ResilientLoadErrorHandlingPolicy(
 @OptIn(UnstableApi::class)
 class CineVaultExoEngine(
     context: Context,
-    private val downloadManager: OfflineDownloadManager,
+    private val streamDataSourceManager: StreamDataSourceManager,
     streamUrl: String,
     val title: String,
     val subtitle: String?,
@@ -182,6 +182,9 @@ class CineVaultExoEngine(
     private val initialPlayWhenReady: Boolean = true,
     initialPlaybackSpeed: Float = 1.0f,
     initialSelectedExternalSubtitle: SubtitleTrackItem? = null,
+    initialCachedExternalSubtitleId: String? = null,
+    initialCachedExternalSubtitleUri: String? = null,
+    initialCachedExternalSubtitleMime: String? = null,
     private val preferredSubtitleLanguages: List<String> = emptyList(),
     private val subtitlesOffByDefault: Boolean = false,
     initialShowControls: Boolean = true,
@@ -210,9 +213,9 @@ class CineVaultExoEngine(
 
     private var currentStreamUrl: String = streamUrl
     private var attachedExternalSubtitle: SubtitleTrackItem? = initialSelectedExternalSubtitle
-    private var cachedExternalSubtitleId: String? = null
-    private var cachedExternalSubtitleUri: String? = null
-    private var cachedExternalSubtitleMime: String? = null
+    private var cachedExternalSubtitleId: String? = initialCachedExternalSubtitleId
+    private var cachedExternalSubtitleUri: String? = initialCachedExternalSubtitleUri
+    private var cachedExternalSubtitleMime: String? = initialCachedExternalSubtitleMime
     private val requestedStartPositionMs: Long = when {
         initialStartPositionMs != null -> initialStartPositionMs.coerceAtLeast(0L)
         resumeTimeSeconds != null && resumeTimeSeconds > 1.0 -> (resumeTimeSeconds * 1000.0).toLong()
@@ -506,7 +509,7 @@ class CineVaultExoEngine(
             .setInitialBitrateEstimate(8_000_000L)
             .build()
 
-        val dataSourceFactory = downloadManager.buildPlaybackDataSourceFactory(
+        val dataSourceFactory = streamDataSourceManager.buildPlaybackDataSourceFactory(
             bypassStreamingCache = bypassStreamingCache,
             requestHeaders = requestHeaders
         )
@@ -811,7 +814,7 @@ class CineVaultExoEngine(
                     val probeHeaders = requestHeaders
                     scope.launch {
                         val probe = withContext(Dispatchers.IO) {
-                            downloadManager.probeStream(probeUrl, probeHeaders)
+                            streamDataSourceManager.probeStream(probeUrl, probeHeaders)
                         }
                         if (isReleased) return@launch
                         containerProbeInFlight = false
@@ -831,7 +834,7 @@ class CineVaultExoEngine(
                                 retryCb.invoke(nextUrl, detectedMime, false, "Detected $label stream · Retrying")
                                 return@launch
                             }
-                            if (probe.looksLikeVideoContainer && libassEnabled) {
+                            if ((probe.looksLikeVideoContainer || probe.isBinaryData) && libassEnabled) {
                                 retryCb.invoke(null, forcedMimeType, true, "Retrying with standard container reader")
                                 return@launch
                             }
@@ -905,24 +908,34 @@ class CineVaultExoEngine(
             )
 
         if (externalSub != null) {
-            val hasMatchingCache = cachedExternalSubtitleId == externalSub.id && cachedExternalSubtitleUri != null
-            val targetUri = if (hasMatchingCache) cachedExternalSubtitleUri!! else externalSub.url
-            val mimeType = if (hasMatchingCache && cachedExternalSubtitleMime != null) {
-                cachedExternalSubtitleMime!!
-            } else {
-                inferExternalSubtitleMime(externalSub)
+            val matchingCachedUri = cachedExternalSubtitleUri?.takeIf { cached ->
+                cachedExternalSubtitleId == externalSub.id &&
+                    (!cached.startsWith("file:") || runCatching {
+                        Uri.parse(cached).path?.let { File(it).exists() } == true
+                    }.getOrDefault(false))
             }
-            val normLang = SubtitleLanguageHelper.normalizeCode(externalSub.language)
-                ?: externalSub.language.lowercase(Locale.US)
-            val subLabel = "${SubtitleLanguageHelper.displayName(externalSub.language)} (${externalSub.addonName})"
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(targetUri))
-                .setId("$EXT_SUB_TRACK_ID_PREFIX${externalSub.id}")
-                .setMimeType(mimeType)
-                .setLanguage(normLang)
-                .setLabel(subLabel)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            builder.setSubtitleConfigurations(listOf(subConfig))
+            val hasMatchingCache = matchingCachedUri != null
+            val isRawZipUrl = !hasMatchingCache &&
+                externalSub.url.lowercase(Locale.US).substringBefore('?').endsWith(".zip")
+            if (!isRawZipUrl) {
+                val targetUri = matchingCachedUri ?: externalSub.url
+                val mimeType = if (hasMatchingCache && cachedExternalSubtitleMime != null) {
+                    cachedExternalSubtitleMime!!
+                } else {
+                    inferExternalSubtitleMime(externalSub)
+                }
+                val normLang = SubtitleLanguageHelper.normalizeCode(externalSub.language)
+                    ?: externalSub.language.lowercase(Locale.US)
+                val subLabel = "${SubtitleLanguageHelper.displayName(externalSub.language)} (${externalSub.addonName})"
+                val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(targetUri))
+                    .setId("$EXT_SUB_TRACK_ID_PREFIX${externalSub.id}")
+                    .setMimeType(mimeType)
+                    .setLanguage(normLang)
+                    .setLabel(subLabel)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build()
+                builder.setSubtitleConfigurations(listOf(subConfig))
+            }
         }
 
         if (startPositionMs > 0L) {
@@ -973,17 +986,19 @@ class CineVaultExoEngine(
         if (probe == null) return fallbackMsg
         return when {
             probe.statusCode >= 400 ->
-                "Source returned HTTP ${probe.statusCode}. Try another source."
+                "Source returned HTTP ${probe.statusCode}."
             probe.looksLikeHtml ->
-                "This source returned a web page instead of video (expired link, Cloudflare check, or missing auth). Try another source."
+                "This source returned a web page instead of video."
+            probe.isBinaryData ->
+                "Unsupported or unreadable binary stream format."
             probe.textSnippet != null ->
-                "This source returned text instead of video: \"${probe.textSnippet}\". Try another source."
+                "This source returned text instead of video: \"${probe.textSnippet}\"."
             probe.detectedMimeType != null ->
-                "Stream manifest (${probe.contentType ?: probe.detectedMimeType}) could not be parsed. Try another source."
+                "Stream manifest (${probe.contentType ?: probe.detectedMimeType}) could not be parsed."
             !probe.contentType.isNullOrBlank() ->
-                "Unsupported video format (${probe.contentType}). Try another source."
+                "Unsupported video format (${probe.contentType})."
             else ->
-                "Unsupported or unreadable stream format. Try another source."
+                "Unsupported or unreadable stream format."
         }
     }
 
@@ -1131,6 +1146,13 @@ class CineVaultExoEngine(
         if (isReleased || (_audioPlaybackError.value != null && !canDismissAudioError())) wasPlayingBeforeAudioError else exoPlayer.playWhenReady
 
     fun currentExternalSubtitle(): SubtitleTrackItem? = attachedExternalSubtitle
+
+    fun currentCachedExternalSubtitle(): Triple<String, String, String>? {
+        val id = cachedExternalSubtitleId ?: return null
+        val uri = cachedExternalSubtitleUri ?: return null
+        val mime = cachedExternalSubtitleMime ?: return null
+        return Triple(id, uri, mime)
+    }
 
     fun canDismissAudioError(): Boolean =
         !isReleased && exoPlayer.playbackState != Player.STATE_IDLE && exoPlayer.playerError == null

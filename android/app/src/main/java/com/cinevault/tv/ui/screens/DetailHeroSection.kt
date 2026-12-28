@@ -143,7 +143,6 @@ internal fun DetailHeroSection(
     hPad: Dp,
     vPad: Dp,
     topSafePad: Dp = vPad,
-    sharedPosterModifier: Modifier,
     previewBackdropRequest: ImageRequest? = null,
     backdropRequest: ImageRequest?,
     logoRequest: ImageRequest?,
@@ -210,9 +209,7 @@ internal fun DetailHeroSection(
     ) {
         // Backdrop with instant RAM-cached preview layer underneath the high-res 1280x720 hero
         Box(
-            modifier = Modifier
-                .matchParentSize()
-                .then(sharedPosterModifier)
+            modifier = Modifier.matchParentSize()
         ) {
             val heroPainter = backdropRequest?.let { rememberAsyncImagePainter(model = it) }
             val heroLoaded = heroPainter?.state is AsyncImagePainter.State.Success

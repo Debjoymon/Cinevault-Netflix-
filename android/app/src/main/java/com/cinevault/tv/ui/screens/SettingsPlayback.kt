@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -100,7 +102,8 @@ internal fun LazyListScope.settingsPlaybackSection(
     speedMeterSize: SpeedMeterSize,
     ffmpegAvailable: Boolean,
     libassAvailable: Boolean,
-    firstItemFocusRequester: FocusRequester? = null
+    firstItemFocusRequester: FocusRequester? = null,
+    sidebarFocusRequester: FocusRequester? = null
 ) {
         item(key = "playback_video_hdr_header") {
             SettingsGroupHeader(
@@ -124,6 +127,11 @@ internal fun LazyListScope.settingsPlaybackSection(
                 modifier = Modifier
                     .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
                     .focusRequester(rowFocus)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                        right = FocusRequester.Cancel
+                    }
             )
             if (showHdrDialog) {
                 SettingsChoiceDialog(
@@ -446,7 +454,10 @@ internal fun LazyListScope.settingsPlaybackSection(
         }
 
         item(key = "playback_sub_live_preview") {
-            SubtitleStyleLivePreview(styleConfig = subtitleStyleConfig)
+            SubtitleStyleLivePreview(
+                styleConfig = subtitleStyleConfig,
+                sidebarFocusRequester = sidebarFocusRequester
+            )
         }
 
         item(key = "playback_sub_text_size") {
@@ -779,7 +790,13 @@ internal fun LazyListScope.settingsPlaybackSection(
                 value = subtitleStyleConfig.fontOption.label,
                 onClick = { showFontDialog = true },
                 onFocusStateChange = { rowFocused = it },
-                modifier = Modifier.focusRequester(rowFocus)
+                modifier = Modifier
+                    .focusRequester(rowFocus)
+                    .focusProperties {
+                        if (subtitleStyleConfig.isDefault) down = FocusRequester.Cancel
+                        if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                        right = FocusRequester.Cancel
+                    }
             )
             if (showFontDialog) {
                 SettingsChoiceDialog(
@@ -817,6 +834,11 @@ internal fun LazyListScope.settingsPlaybackSection(
                     },
                     trailing = {
                         SettingsStatusChip(label = "Reset", tone = SettingsStatusTone.WARNING)
+                    },
+                    modifier = Modifier.focusProperties {
+                        down = FocusRequester.Cancel
+                        if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                        right = FocusRequester.Cancel
                     }
                 )
             }
@@ -824,7 +846,11 @@ internal fun LazyListScope.settingsPlaybackSection(
 }
 
 @Composable
-private fun SubtitleStyleLivePreview(styleConfig: SubtitleStyleConfig) {
+private fun SubtitleStyleLivePreview(
+    styleConfig: SubtitleStyleConfig,
+    sidebarFocusRequester: FocusRequester? = null
+) {
+    var previewFocused by remember { mutableStateOf(false) }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -860,7 +886,17 @@ private fun SubtitleStyleLivePreview(styleConfig: SubtitleStyleConfig) {
                         listOf(Color(0xFF0E131D), Color(0xFF1A2233), Color(0xFF0A0D14))
                     )
                 )
-                .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
+                .border(
+                    width = if (previewFocused) 2.dp else 1.dp,
+                    color = if (previewFocused) Color.White else CineBorder,
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .focusProperties {
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
+                }
+                .onFocusChanged { previewFocused = it.hasFocus }
+                .focusable()
                 .padding(horizontal = 16.dp)
         ) {
             SettingsStatusChip(
@@ -1085,6 +1121,10 @@ private fun SubtitleDialogChoiceRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
             .fillMaxWidth()
+            .focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
             .clip(shape)
             .background(
                 when {

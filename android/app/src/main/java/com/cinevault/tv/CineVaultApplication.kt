@@ -13,7 +13,7 @@ import com.cinevault.tv.data.WatchNextManager
 import com.cinevault.tv.network.NetworkMonitor
 import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.player.AudioSettingsStore
-import com.cinevault.tv.player.OfflineDownloadManager
+import com.cinevault.tv.player.StreamDataSourceManager
 import com.cinevault.tv.player.SourceFilterStore
 import com.cinevault.tv.player.SpeedMeterSettingsStore
 import com.cinevault.tv.player.SubtitleSettingsStore
@@ -76,7 +76,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val trailerRepository: TrailerRepository by lazy { TrailerRepository(tmdbService) }
     val watchNextManager: WatchNextManager by lazy { WatchNextManager(this) }
     val libraryStore: LibraryStore by lazy { LibraryStore(this) { watchNextManager } }
-    val downloadManager: OfflineDownloadManager by lazy { OfflineDownloadManager(this) { baseOkHttpClient } }
+    val streamDataSourceManager: StreamDataSourceManager by lazy { StreamDataSourceManager(this) { baseOkHttpClient } }
     val layoutModeStore: LayoutModeStore by lazy { LayoutModeStore(this) }
     val audioSettingsStore: AudioSettingsStore by lazy { AudioSettingsStore(this) }
     val videoSettingsStore: VideoSettingsStore by lazy { VideoSettingsStore(this) }

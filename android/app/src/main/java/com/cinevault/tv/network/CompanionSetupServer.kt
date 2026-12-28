@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -81,6 +82,9 @@ class CompanionSetupServer(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val lifecycleMutex = Mutex()
+    private val mutationMutex = Mutex()
+    private val connectionSemaphore = Semaphore(MAX_CONCURRENT_CONNECTIONS)
+    private val busyResponders = AtomicInteger(0)
     private val secureRandom = SecureRandom()
 
     @Volatile
@@ -263,7 +267,40 @@ class CompanionSetupServer(
                     }
                     break
                 }
-                launch { handleClient(client, generatedPin) }
+                if (!connectionSemaphore.tryAcquire()) {
+                    Log.w(TAG, "Max concurrent connections reached -> 503")
+                    if (busyResponders.incrementAndGet() <= MAX_BUSY_RESPONDERS) {
+                        launch {
+                            try {
+                                runCatching {
+                                    client.use { socket ->
+                                        socket.soTimeout = 1_500
+                                        writeHttpResponse(socket, 503, "text/plain; charset=utf-8", "Server busy. Try again shortly.")
+                                    }
+                                }
+                            } finally {
+                                busyResponders.decrementAndGet()
+                            }
+                        }
+                    } else {
+                        busyResponders.decrementAndGet()
+                        runCatching { client.close() }
+                    }
+                    continue
+                }
+                val started = runCatching {
+                    launch {
+                        try {
+                            handleClient(client, generatedPin)
+                        } finally {
+                            connectionSemaphore.release()
+                        }
+                    }
+                }
+                if (started.isFailure) {
+                    connectionSemaphore.release()
+                    runCatching { client.close() }
+                }
             }
         }
     }
@@ -415,26 +452,69 @@ class CompanionSetupServer(
                     }
                 }
 
-                val declaredLength = headers["content-length"]?.toIntOrNull() ?: 0
-                if (declaredLength < 0 || declaredLength > MAX_BODY_BYTES) {
-                    Log.w(TAG, "$method $path payload too large -> 413")
-                    writeJsonResponse(client, 413, ApiResponse(false, "Request body is too large."))
+                val transferEncoding = headers["transfer-encoding"]?.lowercase(Locale.US).orEmpty()
+                val isChunked = transferEncoding.split(',').any { it.trim() == "chunked" }
+                val hasContentLength = headers.containsKey("content-length")
+
+                if (transferEncoding.isNotEmpty() && !isChunked) {
+                    Log.w(TAG, "$method $path unsupported transfer-encoding -> 501")
+                    writeJsonResponse(client, 501, ApiResponse(false, "Unsupported Transfer-Encoding."))
+                    return
+                }
+                if (isChunked && hasContentLength) {
+                    Log.w(TAG, "$method $path both chunked and content-length -> 400")
+                    writeJsonResponse(client, 400, ApiResponse(false, "Invalid request headers."))
                     return
                 }
 
-                if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
-                    client.getOutputStream().write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
-                    client.getOutputStream().flush()
-                }
+                val bodyString = if (isChunked) {
+                    if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+                        client.getOutputStream().write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                        client.getOutputStream().flush()
+                    }
+                    when (val result = readChunkedBody(input, MAX_BODY_BYTES)) {
+                        is BodyReadResult.Ok -> String(result.bytes, StandardCharsets.UTF_8)
+                        is BodyReadResult.TooLarge -> {
+                            Log.w(TAG, "$method $path chunked payload too large -> 413")
+                            writeJsonResponse(client, 413, ApiResponse(false, "Request body is too large."))
+                            return
+                        }
+                        is BodyReadResult.Malformed -> {
+                            Log.w(TAG, "$method $path malformed chunked body -> 400")
+                            writeJsonResponse(client, 400, ApiResponse(false, "Malformed chunked request body."))
+                            return
+                        }
+                    }
+                } else {
+                    val rawLength = headers["content-length"]
+                    val declaredLength = if (rawLength == null) {
+                        0
+                    } else {
+                        rawLength.trim().toIntOrNull() ?: run {
+                            writeJsonResponse(client, 400, ApiResponse(false, "Invalid Content-Length header."))
+                            return
+                        }
+                    }
+                    if (declaredLength < 0 || declaredLength > MAX_BODY_BYTES) {
+                        Log.w(TAG, "$method $path payload too large -> 413")
+                        writeJsonResponse(client, 413, ApiResponse(false, "Request body is too large."))
+                        return
+                    }
 
-                val bodyBytes = ByteArray(declaredLength)
-                var totalRead = 0
-                while (totalRead < declaredLength) {
-                    val read = input.read(bodyBytes, totalRead, declaredLength - totalRead)
-                    if (read <= 0) break
-                    totalRead += read
+                    if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+                        client.getOutputStream().write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                        client.getOutputStream().flush()
+                    }
+
+                    val bodyBytes = ByteArray(declaredLength)
+                    var totalRead = 0
+                    while (totalRead < declaredLength) {
+                        val read = input.read(bodyBytes, totalRead, declaredLength - totalRead)
+                        if (read <= 0) break
+                        totalRead += read
+                    }
+                    String(bodyBytes, 0, totalRead, StandardCharsets.UTF_8)
                 }
-                val bodyString = String(bodyBytes, 0, totalRead, StandardCharsets.UTF_8)
 
                 val statusCode: Int = when {
                     (method == "GET" || method == "HEAD") && (path == "/" || path == "/index.html") -> {
@@ -483,7 +563,9 @@ class CompanionSetupServer(
                                         writeJsonResponse(client, 400, ApiResponse(false, "Enter a TMDB API key."))
                                         400
                                     } else {
-                                        onSetTmdbKey(key)
+                                        mutationMutex.withLock {
+                                            onSetTmdbKey(key)
+                                        }
                                         _state.update { it.copy(lastEventMessage = "TMDB API key saved from phone.") }
                                         writeJsonResponse(
                                             client,
@@ -541,7 +623,9 @@ class CompanionSetupServer(
                                         400
                                     } else {
                                         try {
-                                            val msg = onInstallAddon(addonUrl)
+                                            val msg = mutationMutex.withLock {
+                                                onInstallAddon(addonUrl)
+                                            }
                                             _state.update { it.copy(lastEventMessage = msg) }
                                             writeJsonResponse(
                                                 client,
@@ -575,7 +659,9 @@ class CompanionSetupServer(
                                         writeJsonResponse(client, 400, ApiResponse(false, "Missing addon identifier."))
                                         400
                                     } else {
-                                        val removed = onRemoveAddon(key)
+                                        val removed = mutationMutex.withLock {
+                                            onRemoveAddon(key)
+                                        }
                                         if (removed) {
                                             _state.update { it.copy(lastEventMessage = "Addon removed from phone.") }
                                             writeJsonResponse(
@@ -672,6 +758,8 @@ class CompanionSetupServer(
             413 -> "Payload Too Large"
             429 -> "Too Many Requests"
             431 -> "Request Header Fields Too Large"
+            501 -> "Not Implemented"
+            503 -> "Service Unavailable"
             else -> "Error"
         }
         val headers = buildString {
@@ -691,6 +779,60 @@ class CompanionSetupServer(
             out.write(bytes)
         }
         out.flush()
+    }
+
+    private sealed interface BodyReadResult {
+        data class Ok(val bytes: ByteArray) : BodyReadResult
+        data object TooLarge : BodyReadResult
+        data object Malformed : BodyReadResult
+    }
+
+    private fun readLineAscii(input: BufferedInputStream, maxBytes: Int): String? {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b == -1) return if (out.size() == 0) null else String(out.toByteArray(), StandardCharsets.US_ASCII)
+            if (b == '\n'.code) {
+                val raw = out.toByteArray()
+                val len = if (raw.isNotEmpty() && raw[raw.size - 1] == '\r'.code.toByte()) raw.size - 1 else raw.size
+                return String(raw, 0, len, StandardCharsets.US_ASCII)
+            }
+            if (out.size() >= maxBytes) return null
+            out.write(b)
+        }
+    }
+
+    private fun readChunkedBody(input: BufferedInputStream, maxBytes: Int): BodyReadResult {
+        val body = ByteArrayOutputStream()
+        while (true) {
+            val sizeLine = readLineAscii(input, 128)?.trim() ?: return BodyReadResult.Malformed
+            val sizeToken = sizeLine.substringBefore(';').trim()
+            val chunkSize = sizeToken.toIntOrNull(16) ?: return BodyReadResult.Malformed
+            if (chunkSize < 0) return BodyReadResult.Malformed
+            if (chunkSize == 0) {
+                while (true) {
+                    val trailer = readLineAscii(input, MAX_HEADER_BYTES) ?: return BodyReadResult.Malformed
+                    if (trailer.isEmpty()) break
+                }
+                return BodyReadResult.Ok(body.toByteArray())
+            }
+            if (body.size() + chunkSize > maxBytes) {
+                return BodyReadResult.TooLarge
+            }
+            val chunk = ByteArray(chunkSize)
+            var readTotal = 0
+            while (readTotal < chunkSize) {
+                val n = input.read(chunk, readTotal, chunkSize - readTotal)
+                if (n <= 0) return BodyReadResult.Malformed
+                readTotal += n
+            }
+            body.write(chunk, 0, chunkSize)
+            val cr = input.read()
+            val lf = input.read()
+            if (cr != '\r'.code || lf != '\n'.code) {
+                return BodyReadResult.Malformed
+            }
+        }
     }
 
     private fun findLocalIpv4Addresses(): List<String> {
@@ -813,7 +955,7 @@ button:active{opacity:.85}
   <label for="pin">SECURITY PIN</label>
   <div class="row">
     <input id="pin" class="pin-input" type="text" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="0000" />
-    <button type="button" class="secondary small" onclick="verifyPin()">Verify</button>
+    <button type="button" id="verifyBtn" class="secondary small" onclick="verifyPin()">Verify</button>
   </div>
   <div id="pinMsg" class="msg info"></div>
 </div>
@@ -825,7 +967,7 @@ button:active{opacity:.85}
     <input id="tmdb" type="password" placeholder="Paste TMDB API Key or Bearer Token" autocomplete="off" autocapitalize="off" spellcheck="false" />
     <button type="button" id="toggleKeyBtn" class="secondary small" onclick="toggleKey()">Show</button>
   </div>
-  <button type="button" onclick="saveKey()">Save TMDB Key</button>
+  <button type="button" id="saveKeyBtn" onclick="saveKey()">Save TMDB Key</button>
   <div id="tmdbMsg" class="msg"></div>
 </div>
 
@@ -834,8 +976,8 @@ button:active{opacity:.85}
   <p>Paste a manifest URL to validate it or add it to your TV.</p>
   <input id="addon" type="url" placeholder="https://addon.example.com/manifest.json" autocomplete="off" autocapitalize="off" spellcheck="false" />
   <div class="row">
-    <button type="button" class="secondary" onclick="validateAddon()">Validate</button>
-    <button type="button" onclick="addAddon()">Add Addon</button>
+    <button type="button" id="validateAddonBtn" class="secondary" onclick="validateAddon()">Validate</button>
+    <button type="button" id="addAddonBtn" onclick="addAddon()">Add Addon</button>
   </div>
   <div id="addonMsg" class="msg"></div>
   <div id="addonList" class="addon-list"></div>
@@ -849,6 +991,17 @@ button:active{opacity:.85}
 </div>
 
 <script>
+var requestInFlight = false;
+var setupFinished = false;
+var actionButtonIds = ['verifyBtn', 'saveKeyBtn', 'validateAddonBtn', 'addAddonBtn', 'finishBtn'];
+function setActionButtonsDisabled(disabled){
+  actionButtonIds.forEach(function(id){
+    var btn = document.getElementById(id);
+    if(btn){ btn.disabled = setupFinished ? true : disabled; }
+  });
+  var rmBtns = document.querySelectorAll('#addonList button');
+  rmBtns.forEach(function(btn){ btn.disabled = setupFinished ? true : disabled; });
+}
 function setMsg(el, text, cls){
   el.textContent = text || '';
   el.className = 'msg ' + (cls || 'info');
@@ -894,6 +1047,7 @@ function renderAddons(addons){
     rm.type = 'button';
     rm.className = 'danger small';
     rm.textContent = 'Remove';
+    rm.disabled = requestInFlight || setupFinished;
     rm.addEventListener('click', function(){ removeAddon(item.installKey); });
     row.appendChild(meta);
     row.appendChild(rm);
@@ -901,9 +1055,12 @@ function renderAddons(addons){
   });
 }
 async function postJson(url, body, el, pendingText){
+  if(requestInFlight || setupFinished) return null;
   var pin = getPin(el);
   if(!pin) return null;
   body.pin = pin;
+  requestInFlight = true;
+  setActionButtonsDisabled(true);
   setMsg(el, pendingText || 'Sending...', 'info');
   try{
     var r = await fetch(url, {
@@ -921,6 +1078,9 @@ async function postJson(url, body, el, pendingText){
   }catch(e){
     setMsg(el, 'Connection failed. Make sure your phone and TV are on the same Wi-Fi and the server is still running.', 'err');
     return null;
+  }finally{
+    requestInFlight = false;
+    setActionButtonsDisabled(false);
   }
 }
 function verifyPin(){
@@ -944,9 +1104,11 @@ function removeAddon(installKey){
   postJson('/api/addon/remove', {installKey: installKey}, document.getElementById('addonMsg'), 'Removing addon...');
 }
 async function finishSetup(){
-  var btn = document.getElementById('finishBtn');
   var res = await postJson('/api/finish', {}, document.getElementById('finishMsg'), 'Stopping server...');
-  if(res && res.ok){ btn.disabled = true; }
+  if(res && res.ok){
+    setupFinished = true;
+    setActionButtonsDisabled(true);
+  }
 }
 </script>
 </body>
@@ -956,6 +1118,8 @@ async function finishSetup(){
         private const val TAG = "SetupServer"
         private const val MAX_HEADER_BYTES = 32_768
         private const val MAX_BODY_BYTES = 65_536
+        private const val MAX_CONCURRENT_CONNECTIONS = 16
+        private const val MAX_BUSY_RESPONDERS = 4
         private const val MAX_PIN_ATTEMPTS = 10
         private const val PIN_LOCKOUT_MS = 30_000L
     }

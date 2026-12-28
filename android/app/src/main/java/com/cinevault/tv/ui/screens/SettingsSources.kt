@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -31,11 +31,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -63,31 +63,14 @@ internal fun LazyListScope.settingsSourcesSection(
     sourceFilterStore: SourceFilterStore,
     sourceFilterConfig: SourceFilterConfig,
     installedStreamAddons: List<String> = emptyList(),
-    firstItemFocusRequester: FocusRequester? = null
+    firstItemFocusRequester: FocusRequester? = null,
+    sidebarFocusRequester: FocusRequester? = null,
+    onResetFocusToTop: (() -> Unit)? = null
 ) {
     item(key = "sources_playback_header") {
         SettingsGroupHeader(
-            title = "Playback & Preloading",
-            subtitle = "Choose whether cine-sources start immediately or open the picker, and whether Details preloads streams."
-        )
-    }
-
-    item(key = "sources_autoplay_first") {
-        SettingsSwitchRow(
-            title = "Auto-play first matching source",
-            description = if (sourceFilterConfig.autoPlayFirstSource) {
-                "Starts playback with the top filtered source (switch anytime from Sources inside the player)"
-            } else {
-                "Opens the source selection list before playback"
-            },
-            checked = sourceFilterConfig.autoPlayFirstSource,
-            onCheckedChange = { enabled -> sourceFilterStore.setAutoPlayFirstSource(enabled) },
-            icon = Icons.Default.FilterList,
-            modifier = if (firstItemFocusRequester != null) {
-                Modifier.focusRequester(firstItemFocusRequester)
-            } else {
-                Modifier
-            }
+            title = "Preloading",
+            subtitle = "Movies and episodes always start playback automatically with next-link failover. Switch sources anytime inside the player."
         )
     }
 
@@ -100,7 +83,14 @@ internal fun LazyListScope.settingsSourcesSection(
                 "Fetches sources only after you press Play"
             },
             checked = sourceFilterConfig.preloadSourcesOnDetail,
-            onCheckedChange = { enabled -> sourceFilterStore.setPreloadSourcesOnDetail(enabled) }
+            onCheckedChange = { enabled -> sourceFilterStore.setPreloadSourcesOnDetail(enabled) },
+            modifier = Modifier
+                .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
+                }
         )
     }
 
@@ -278,7 +268,14 @@ internal fun LazyListScope.settingsSourcesSection(
         SettingsGroupHeader(title = "Summary")
     }
 
+    val hasCustomFilters = sourceFilterConfig.excludedTags.isNotEmpty() ||
+        sourceFilterConfig.excludedSources.isNotEmpty() ||
+        sourceFilterConfig.preferredLanguages.isNotEmpty() ||
+        sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
+        !sourceFilterConfig.preloadSourcesOnDetail
+
     item(key = "sources_live_summary") {
+        var summaryFocused by remember { mutableStateOf(false) }
         val summaryLang = if (sourceFilterConfig.preferredLanguages.isEmpty()) {
             "Any language"
         } else {
@@ -302,8 +299,19 @@ internal fun LazyListScope.settingsSourcesSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(CineCard)
-                .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
+                .background(if (summaryFocused) Color(0xFF252525) else CineCard)
+                .border(
+                    width = if (summaryFocused) 2.dp else 1.dp,
+                    color = if (summaryFocused) Color.White else CineBorder,
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .focusProperties {
+                    if (!hasCustomFilters) down = FocusRequester.Cancel
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
+                }
+                .onFocusChanged { summaryFocused = it.hasFocus }
+                .focusable()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Text(
@@ -313,7 +321,7 @@ internal fun LazyListScope.settingsSourcesSection(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "$summaryLang · ${sourceFilterConfig.sortPriority.label} · $summaryExcl · Auto-play ${if (sourceFilterConfig.autoPlayFirstSource) "ON" else "OFF"} · Preload ${if (sourceFilterConfig.preloadSourcesOnDetail) "ON" else "OFF"}",
+                text = "$summaryLang · ${sourceFilterConfig.sortPriority.label} · $summaryExcl · Preload ${if (sourceFilterConfig.preloadSourcesOnDetail) "ON" else "OFF"}",
                 color = CineTextSecondary,
                 fontSize = 12.sp,
                 lineHeight = 16.sp
@@ -321,27 +329,28 @@ internal fun LazyListScope.settingsSourcesSection(
         }
     }
 
-    val hasCustomFilters = sourceFilterConfig.excludedTags.isNotEmpty() ||
-        sourceFilterConfig.excludedSources.isNotEmpty() ||
-        sourceFilterConfig.preferredLanguages.isNotEmpty() ||
-        sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
-        !sourceFilterConfig.autoPlayFirstSource ||
-        !sourceFilterConfig.preloadSourcesOnDetail
     if (hasCustomFilters) {
         item(key = "sources_reset_all") {
             SettingsRow(
                 title = "Reset source filters",
-                description = "Restore default sort order, clear exclusions, and re-enable auto-play & preload",
+                description = "Restore default sort order, clear exclusions, and re-enable preload",
                 icon = Icons.Default.Refresh,
                 showChevron = false,
                 onClick = {
-                    if (firstItemFocusRequester != null) {
+                    sourceFilterStore.resetAll()
+                    if (onResetFocusToTop != null) {
+                        onResetFocusToTop()
+                    } else if (firstItemFocusRequester != null) {
                         runCatching { firstItemFocusRequester.requestFocus() }
                     }
-                    sourceFilterStore.resetAll()
                 },
                 trailing = {
                     SettingsStatusChip(label = "Reset", tone = SettingsStatusTone.WARNING)
+                },
+                modifier = Modifier.focusProperties {
+                    down = FocusRequester.Cancel
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
                 }
             )
         }
@@ -423,8 +432,11 @@ private fun SourceExcludedTagsDialog(
                                 onClear()
                                 scope.launch {
                                     listState.scrollToItem(0)
-                                    withFrameNanos { }
-                                    runCatching { initialRequester.requestFocus() }
+                                    requestFocusUntilFocused(
+                                        focusRequester = initialRequester,
+                                        isFocused = { initialFocused },
+                                        maxAttempts = 12
+                                    )
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
@@ -432,6 +444,7 @@ private fun SourceExcludedTagsDialog(
                 }
             }
 
+            val firstTag = remember(tagGroups) { tagGroups.firstOrNull()?.second?.firstOrNull() }
             LazyColumn(
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -439,7 +452,6 @@ private fun SourceExcludedTagsDialog(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
             ) {
-                var isFirstTag = true
                 tagGroups.forEach { (groupName, tags) ->
                     item(key = "src_excl_group_$groupName") {
                         Text(
@@ -456,8 +468,7 @@ private fun SourceExcludedTagsDialog(
                         key = { "src_excl_${it.prefKey}" }
                     ) { tag ->
                         val isExcluded = tag in excludedTags
-                        val requesterMod = if (isFirstTag) {
-                            isFirstTag = false
+                        val requesterMod = if (tag == firstTag) {
                             Modifier
                                 .focusRequester(initialRequester)
                                 .onFocusChanged { initialFocused = it.hasFocus }
@@ -488,6 +499,7 @@ private fun SourcePreferredLanguagesDialog(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val anyRequester = remember { FocusRequester() }
+    var anyFocused by remember { mutableStateOf(false) }
     val initialRequester = remember { FocusRequester() }
     var initialFocused by remember { mutableStateOf(false) }
     val initialFocusLang = remember {
@@ -555,8 +567,11 @@ private fun SourcePreferredLanguagesDialog(
                                 onClear()
                                 scope.launch {
                                     listState.scrollToItem(0)
-                                    withFrameNanos { }
-                                    runCatching { anyRequester.requestFocus() }
+                                    requestFocusUntilFocused(
+                                        focusRequester = anyRequester,
+                                        isFocused = { anyFocused },
+                                        maxAttempts = 12
+                                    )
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
@@ -578,6 +593,7 @@ private fun SourcePreferredLanguagesDialog(
                         onClick = onClear,
                         modifier = Modifier
                             .focusRequester(anyRequester)
+                            .onFocusChanged { anyFocused = it.hasFocus }
                             .then(
                                 if (initialFocusLang == null) {
                                     Modifier
@@ -684,8 +700,11 @@ private fun SourceExcludedProvidersDialog(
                                 onClear()
                                 scope.launch {
                                     listState.scrollToItem(0)
-                                    withFrameNanos { }
-                                    runCatching { initialRequester.requestFocus() }
+                                    requestFocusUntilFocused(
+                                        focusRequester = initialRequester,
+                                        isFocused = { initialFocused },
+                                        maxAttempts = 12
+                                    )
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
@@ -738,6 +757,10 @@ private fun SourceDialogChoiceRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .fillMaxWidth()
+            .focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
             .clip(shape)
             .background(
                 when {

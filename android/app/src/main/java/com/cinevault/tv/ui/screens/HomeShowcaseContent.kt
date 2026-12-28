@@ -73,7 +73,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -84,10 +83,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
-import coil.imageLoader
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.MediaItem
@@ -161,7 +156,6 @@ internal fun TVShowcaseHomeContent(
     onRequestRemoveContinue: (MediaItem) -> Unit,
     suppressInitialFocus: Boolean = false
 ) {
-    val context = LocalContext.current
     val app = CineVaultApplication.instance
     val scope = rememberCoroutineScope()
     val stageFocusRequester = remember { FocusRequester() }
@@ -285,22 +279,6 @@ internal fun TVShowcaseHomeContent(
         onElapsed = { advanceHeroSlide() }
     )
 
-    LaunchedEffect(safeHeroIndex, heroItems) {
-        if (heroItems.size <= 1) return@LaunchedEffect
-        val nextItem = heroItems[(safeHeroIndex + 1) % heroItems.size]
-        val nextUrl = nextItem.backdropURL?.replace("/t/p/w780/", "/t/p/w1280/") ?: nextItem.posterURL
-        if (!nextUrl.isNullOrBlank()) {
-            val req = ImageRequest.Builder(context)
-                .data(nextUrl)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .size(1280, 720)
-                .scale(Scale.FILL)
-                .build()
-            context.imageLoader.enqueue(req)
-        }
-    }
-
     LaunchedEffect(safeActiveRow) {
         if (safeActiveRow >= 1) {
             onRequestMoreRows()
@@ -311,47 +289,10 @@ internal fun TVShowcaseHomeContent(
     val vPosAnim = remember { Animatable(initialFallbackRow.toFloat()) }
     var lastAppliedSnap by remember { mutableIntStateOf(0) }
 
-    // Continuously persist showcase position per category so Back navigation and tab switches
-    // restore the exact hero button or row/card without ever jumping to the top.
-    LaunchedEffect(
-        category,
-        isCategorySynced,
-        isHeroActive,
-        safeHeroIndex,
-        heroButtonIndex,
-        safeActiveRow,
-        selectedColByRowId.toMap(),
-        rows
-    ) {
+    // Restore saved showcase state for the newly selected category BEFORE persisting,
+    // and only once rows match that category (isCategorySynced).
+    LaunchedEffect(safeActiveRow, category, isCategorySynced, snapToken, rows.isEmpty()) {
         if (!isCategorySynced || rows.isEmpty()) return@LaunchedEffect
-        val activeRow = rows.getOrNull(safeActiveRow)
-        val col = activeRow?.let { (selectedColByRowId[it.id] ?: 0).coerceIn(0, (it.itemCount - 1).coerceAtLeast(0)) } ?: 0
-        val activeKey = if (!isHeroActive && activeRow != null && activeRow.itemCount > 0) {
-            if (activeRow.isPlatformRow) {
-                activeRow.platforms.getOrNull(col)?.let { "${activeRow.id}_platform_${it.id}" }
-            } else {
-                activeRow.items.getOrNull(col)?.let { showcaseCardKeyFor(activeRow.id, it) }
-            }
-        } else {
-            null
-        }
-        onSaveShowcaseState(
-            category,
-            HomeShowcaseState(
-                isHeroActive = isHeroActive,
-                heroIndex = safeHeroIndex,
-                heroButtonIndex = heroButtonIndex,
-                activeRowIndex = safeActiveRow,
-                activeRowId = activeRow?.id,
-                selectedColByRowId = selectedColByRowId.toMap(),
-                lastSelectedCardKey = activeKey,
-                wasHeroSelected = isHeroActive
-            )
-        )
-    }
-
-    LaunchedEffect(safeActiveRow, category, snapToken, rows.isEmpty()) {
-        if (rows.isEmpty()) return@LaunchedEffect
         var target = safeActiveRow.toFloat()
         if (lastCategory != category || lastAppliedSnap != snapToken) {
             if (lastCategory != category) {
@@ -382,6 +323,46 @@ internal fun TVShowcaseHomeContent(
         } else if (abs(vPosAnim.value - target) > 0.0005f) {
             vPosAnim.animateTo(targetValue = target, animationSpec = SHOWCASE_SPRING)
         }
+    }
+
+    // Continuously persist showcase position per category so Back navigation and tab switches
+    // restore the exact hero button or row/card without ever jumping to the top.
+    LaunchedEffect(
+        category,
+        lastCategory,
+        isCategorySynced,
+        isHeroActive,
+        safeHeroIndex,
+        heroButtonIndex,
+        safeActiveRow,
+        selectedColByRowId.toMap(),
+        rows
+    ) {
+        if (!isCategorySynced || lastCategory != category || rows.isEmpty()) return@LaunchedEffect
+        val activeRow = rows.getOrNull(safeActiveRow)
+        val col = activeRow?.let { (selectedColByRowId[it.id] ?: 0).coerceIn(0, (it.itemCount - 1).coerceAtLeast(0)) } ?: 0
+        val activeKey = if (!isHeroActive && activeRow != null && activeRow.itemCount > 0) {
+            if (activeRow.isPlatformRow) {
+                activeRow.platforms.getOrNull(col)?.let { "${activeRow.id}_platform_${it.id}" }
+            } else {
+                activeRow.items.getOrNull(col)?.let { showcaseCardKeyFor(activeRow.id, it) }
+            }
+        } else {
+            null
+        }
+        onSaveShowcaseState(
+            category,
+            HomeShowcaseState(
+                isHeroActive = isHeroActive,
+                heroIndex = safeHeroIndex,
+                heroButtonIndex = heroButtonIndex,
+                activeRowIndex = safeActiveRow,
+                activeRowId = activeRow?.id,
+                selectedColByRowId = selectedColByRowId.toMap(),
+                lastSelectedCardKey = activeKey,
+                wasHeroSelected = isHeroActive
+            )
+        )
     }
 
     val autoplayAllowed = remember(autoplayPreviews, isRouteActive, networkConnected) {

@@ -6,13 +6,21 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 
 internal fun LazyListScope.settingsAboutSection(
+    firstItemFocusRequester: FocusRequester? = null,
+    sidebarFocusRequester: FocusRequester? = null,
     licencesFocusRequester: FocusRequester,
     onLicencesFocusChanged: (Boolean) -> Unit = {},
     onShowLicences: () -> Unit
 ) {
+    val sideFocusMod = Modifier.focusProperties {
+        if (sidebarFocusRequester != null) left = sidebarFocusRequester
+        right = FocusRequester.Cancel
+    }
+
     item(key = "about_engine_header") {
         SettingsGroupHeader(
             title = "Native Video Engine",
@@ -25,7 +33,14 @@ internal fun LazyListScope.settingsAboutSection(
             title = "Player Engine",
             description = "AndroidX Media3 ExoPlayer (HLS / DASH / MKV / MP4 / WebM)",
             icon = Icons.Default.Tv,
-            onClick = null
+            onClick = null,
+            modifier = Modifier
+                .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
+                }
         )
     }
 
@@ -33,7 +48,8 @@ internal fun LazyListScope.settingsAboutSection(
         SettingsRow(
             title = "Controls",
             description = "D-Pad ±10s Seek · 0.75x–2x Speed",
-            onClick = null
+            onClick = null,
+            modifier = sideFocusMod
         )
     }
 
@@ -41,7 +57,8 @@ internal fun LazyListScope.settingsAboutSection(
         SettingsRow(
             title = "Home Integration",
             description = "Android TV Watch Next Row (Continue Watching)",
-            onClick = null
+            onClick = null,
+            modifier = sideFocusMod
         )
     }
 
@@ -49,7 +66,8 @@ internal fun LazyListScope.settingsAboutSection(
         SettingsRow(
             title = "Tracks & Subtitles",
             description = "Embedded Audio/Subs + Stremio Addon SRT/VTT/ASS",
-            onClick = null
+            onClick = null,
+            modifier = sideFocusMod
         )
     }
 
@@ -57,15 +75,8 @@ internal fun LazyListScope.settingsAboutSection(
         SettingsRow(
             title = "Media Session",
             description = "AndroidX Media3 MediaSession + Keep-Screen-On",
-            onClick = null
-        )
-    }
-
-    item(key = "about_spec_cache") {
-        SettingsRow(
-            title = "Offline Cache",
-            description = "Media3 DownloadManager + SimpleCache",
-            onClick = null
+            onClick = null,
+            modifier = sideFocusMod
         )
     }
 
@@ -84,7 +95,13 @@ internal fun LazyListScope.settingsAboutSection(
             icon = Icons.Default.Info,
             onClick = onShowLicences,
             onFocusStateChange = onLicencesFocusChanged,
-            modifier = Modifier.focusRequester(licencesFocusRequester)
+            modifier = Modifier
+                .focusRequester(licencesFocusRequester)
+                .focusProperties {
+                    down = FocusRequester.Cancel
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
+                }
         )
     }
 }

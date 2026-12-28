@@ -64,12 +64,14 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -160,10 +162,11 @@ fun ExoPlayerScreen(
     recapEndSeconds: Double? = null,
     requestHeaders: Map<String, String> = emptyMap(),
     isRouteActive: Boolean = true,
-    showInitialCurtain: Boolean = true
+    showInitialCurtain: Boolean = true,
+    onPlaybackFailedAt: ((Double) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val downloadManager = remember { CineVaultApplication.instance.downloadManager }
+    val streamDataSourceManager = remember { CineVaultApplication.instance.streamDataSourceManager }
     val audioSettings = remember { CineVaultApplication.instance.audioSettingsStore }
     val videoSettings = remember { CineVaultApplication.instance.videoSettingsStore }
     val subtitleSettings = remember { CineVaultApplication.instance.subtitleSettingsStore }
@@ -229,6 +232,9 @@ fun ExoPlayerScreen(
     var pendingPlayWhenReady by remember(streamUrl) { mutableStateOf(true) }
     var pendingPlaybackSpeed by remember(streamUrl) { mutableFloatStateOf(1.0f) }
     var pendingExternalSub by remember(streamUrl) { mutableStateOf<SubtitleTrackItem?>(null) }
+    var pendingCachedExternalSubId by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var pendingCachedExternalSubUri by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var pendingCachedExternalSubMime by remember(streamUrl) { mutableStateOf<String?>(null) }
 
     val previousEngineRef = remember { arrayOfNulls<CineVaultExoEngine>(1) }
     val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
@@ -293,6 +299,10 @@ fun ExoPlayerScreen(
         pendingPlayWhenReady = sourceEngine.shouldResumePlaying()
         pendingPlaybackSpeed = sourceEngine.playbackSpeed.value
         pendingExternalSub = sourceEngine.currentExternalSubtitle()
+        val cachedSub = sourceEngine.currentCachedExternalSubtitle()
+        pendingCachedExternalSubId = cachedSub?.first
+        pendingCachedExternalSubUri = cachedSub?.second
+        pendingCachedExternalSubMime = cachedSub?.third
         pendingRecoveryBanner = banner
         pendingReloadSeed = reloadSeed + 1
     }
@@ -314,6 +324,21 @@ fun ExoPlayerScreen(
         ExoBufferConfig.forDevice(context, preferStabilityAfterStall = preferStability)
     }
 
+    val latestOnPlaybackFailedAt by rememberUpdatedState(onPlaybackFailedAt)
+    val latestResumeTimeSeconds by rememberUpdatedState(resumeTimeSeconds)
+
+    fun reportErrorWithPosition(errMsg: String) {
+        val current = previousEngineRef[0]
+        if (current != null) {
+            val posSec = current.currentPositionMs() / 1000.0
+            val baselineSec = latestResumeTimeSeconds ?: 0.0
+            if (posSec > 0.0 && (current.hasRenderedFirstFrame.value || posSec > baselineSec)) {
+                latestOnPlaybackFailedAt?.invoke(posSec)
+            }
+        }
+        onCloseWithError(errMsg)
+    }
+
     val engine = remember(streamUrl, reloadSeed) {
         previousEngineRef[0]?.let { prev ->
             prev.release()
@@ -322,7 +347,7 @@ fun ExoPlayerScreen(
         }
         CineVaultExoEngine(
             context = context,
-            downloadManager = downloadManager,
+            streamDataSourceManager = streamDataSourceManager,
             streamUrl = sessionStreamUrlOverride ?: streamUrl,
             title = title,
             subtitle = subtitle,
@@ -331,7 +356,7 @@ fun ExoPlayerScreen(
             initialExternalSubtitles = externalSubtitles,
             onSaveProgress = onSaveProgress,
             onPlayNextEpisode = onPlayNextEpisode,
-            onError = { errMsg -> onCloseWithError(errMsg) },
+            onError = { errMsg -> reportErrorWithPosition(errMsg) },
             audioDecoderMode = effectiveDecoderMode,
             audioPassthroughEnabled = effectivePassthrough,
             hdrToSdrMode = effectiveHdrToSdrMode,
@@ -342,6 +367,9 @@ fun ExoPlayerScreen(
             initialPlayWhenReady = pendingPlayWhenReady,
             initialPlaybackSpeed = pendingPlaybackSpeed,
             initialSelectedExternalSubtitle = pendingExternalSub,
+            initialCachedExternalSubtitleId = pendingCachedExternalSubId,
+            initialCachedExternalSubtitleUri = pendingCachedExternalSubUri,
+            initialCachedExternalSubtitleMime = pendingCachedExternalSubMime,
             preferredSubtitleLanguages = subtitleSettings.preferredLanguages.value,
             subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value,
             initialShowControls = initialShowControls,
@@ -360,7 +388,7 @@ fun ExoPlayerScreen(
                         banner = "Retrying stream connection"
                     )
                 } else {
-                    onCloseWithError(errMsg)
+                    reportErrorWithPosition(errMsg)
                 }
             },
             onPlaybackStalled = {
@@ -397,8 +425,7 @@ fun ExoPlayerScreen(
                             )
                         }
                         else -> {
-                            current.showControlsTemporarily(keepVisibleIfPaused = true)
-                            current.showStatusBanner("Playback stalled at 0:00 · Try another source")
+                            reportErrorWithPosition("Playback stalled at 0:00")
                         }
                     }
                 }
@@ -436,11 +463,11 @@ fun ExoPlayerScreen(
                             )
                         }
                         else -> {
-                            onCloseWithError(errMsg)
+                            reportErrorWithPosition(errMsg)
                         }
                     }
                 } else {
-                    onCloseWithError(errMsg)
+                    reportErrorWithPosition(errMsg)
                 }
             },
             onRecoverableAudioError = { isAudioTrackError, codecLabel ->
@@ -522,7 +549,7 @@ fun ExoPlayerScreen(
                         banner = banner
                     )
                 } else {
-                    onCloseWithError("Unsupported or unreadable stream format. Try another source.")
+                    reportErrorWithPosition("Unsupported or unreadable stream format. Try another source.")
                 }
             }
         ).also { created ->
@@ -639,6 +666,10 @@ fun ExoPlayerScreen(
         !showTrackPicker &&
         !showSourcePicker &&
         audioPlaybackError == null
+    val isEpisodePickerOpen = showEpisodePicker && canOpenEpisodePicker
+    val isSourcePickerOpen = showSourcePicker && canOpenSourcePicker
+    val hasModalOverlayOpen = showTrackPicker || isEpisodePickerOpen || isSourcePickerOpen || audioPlaybackError != null
+    val allowRootFocus = !hasModalOverlayOpen && !(showUpNextCard && !showControls)
 
     LaunchedEffect(engine) {
         val recovery = pendingRecoveryBanner
@@ -683,8 +714,15 @@ fun ExoPlayerScreen(
         engine.showControlsTemporarily()
     }
 
-    LaunchedEffect(showControls, showTrackPicker, showEpisodePicker, showSourcePicker, audioPlaybackError != null) {
-        if (audioPlaybackError != null || showTrackPicker || showEpisodePicker || showSourcePicker) return@LaunchedEffect
+    LaunchedEffect(
+        showControls,
+        showTrackPicker,
+        isEpisodePickerOpen,
+        isSourcePickerOpen,
+        audioPlaybackError != null,
+        showUpNextCard
+    ) {
+        if (hasModalOverlayOpen) return@LaunchedEffect
         if (showControls) {
             val target = pendingControlsReturnFocus ?: playPauseFocusRequester
             pendingControlsReturnFocus = null
@@ -698,7 +736,10 @@ fun ExoPlayerScreen(
             }
         } else {
             pendingControlsReturnFocus = null
-            runCatching { rootFocusRequester.requestFocus() }
+            if (allowRootFocus) {
+                withFrameNanos { }
+                runCatching { rootFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -738,35 +779,14 @@ fun ExoPlayerScreen(
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
                 engine.notifyUserInput()
-                if (showPauseInfo && keyCode != AndroidKeyEvent.KEYCODE_BACK) {
+                val isBackLikeKey = keyCode == AndroidKeyEvent.KEYCODE_BACK ||
+                    keyCode == AndroidKeyEvent.KEYCODE_ESCAPE ||
+                    keyCode == AndroidKeyEvent.KEYCODE_BUTTON_B
+                if (showPauseInfo && !isBackLikeKey) {
                     engine.dismissPauseInfo()
                 }
 
-                if (showSourcePicker) {
-                    if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
-                        dismissSourcePickerAndRestoreFocus()
-                        return@onPreviewKeyEvent true
-                    }
-                    return@onPreviewKeyEvent false
-                }
-
-                if (showEpisodePicker) {
-                    if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
-                        dismissEpisodePickerAndRestoreFocus()
-                        return@onPreviewKeyEvent true
-                    }
-                    return@onPreviewKeyEvent false
-                }
-
-                if (showTrackPicker) {
-                    if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
-                        dismissTrackPickerAndRestoreFocus()
-                        return@onPreviewKeyEvent true
-                    }
-                    return@onPreviewKeyEvent false
-                }
-
-                if (audioPlaybackError != null) {
+                if (showSourcePicker || showEpisodePicker || showTrackPicker || audioPlaybackError != null) {
                     return@onPreviewKeyEvent false
                 }
 
@@ -845,9 +865,6 @@ fun ExoPlayerScreen(
                     else -> false
                 }
             }
-            .onFocusChanged { isRootFocused = it.isFocused }
-            .focusRequester(rootFocusRequester)
-            .focusable()
     ) {
         // Native Media3 ExoPlayer Surface
         AndroidView(
@@ -986,6 +1003,17 @@ fun ExoPlayerScreen(
                 }
             },
             modifier = Modifier.fillMaxSize()
+        )
+
+        // Focus sink for remote D-pad control when no overlay or Up Next card is active.
+        // Kept as a sibling leaf so blocking focus does not disable descendant drawers/overlays.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onFocusChanged { isRootFocused = it.isFocused }
+                .focusRequester(rootFocusRequester)
+                .focusProperties { canFocus = allowRootFocus }
+                .focusable(enabled = allowRootFocus)
         )
 
         // Interactive gesture & mouse surface:
@@ -1292,7 +1320,9 @@ fun ExoPlayerScreen(
             visible = showControls && !showPauseInfo && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null,
             enter = fadeIn(tween(220)),
             exit = fadeOut(tween(220)),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = !hasModalOverlayOpen }
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -1583,6 +1613,7 @@ fun ExoPlayerScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .focusProperties { canFocus = !hasModalOverlayOpen }
                 .padding(
                     end = 48.dp,
                     bottom = if (showControls) 168.dp else 32.dp
@@ -1630,9 +1661,6 @@ fun ExoPlayerScreen(
                     onPlayNow = { engine.triggerNextEpisodeNow() },
                     onCancel = {
                         engine.cancelNextEpisodeAutoPlay()
-                        if (!showControls) {
-                            runCatching { rootFocusRequester.requestFocus() }
-                        }
                     }
                 )
             }

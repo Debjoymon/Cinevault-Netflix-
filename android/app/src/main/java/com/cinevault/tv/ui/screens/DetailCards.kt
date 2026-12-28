@@ -2,9 +2,7 @@
 
 package com.cinevault.tv.ui.screens
 
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -59,9 +57,6 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
-import com.cinevault.tv.LocalActiveSharedCardKey
-import com.cinevault.tv.LocalAnimatedVisibilityScope
-import com.cinevault.tv.LocalSharedTransitionScope
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.PosterFallbackBox
@@ -71,7 +66,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun MoreLikeThisCardTV(
     item: MediaItem,
@@ -144,23 +138,6 @@ internal fun MoreLikeThisCardTV(
         }
     }
 
-    val sharedTransitionScope = LocalSharedTransitionScope.current
-    val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
-    val activeSharedCardKey = LocalActiveSharedCardKey.current
-    val isSharedActive = activeSharedCardKey?.value == cardKey
-
-    val sharedArtModifier = if (isSharedActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
-        with(sharedTransitionScope) {
-            Modifier.sharedElement(
-                rememberSharedContentState(key = "poster-${item.id}"),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
-            )
-        }
-    } else {
-        Modifier
-    }
-
     val cardSurfaceColor = Color(0xFF2F2F2F)
     val matchGreen = Color(0xFF46D369)
     val synopsisText = item.overview?.takeIf { it.isNotBlank() } ?: enrichment?.overview.orEmpty()
@@ -205,7 +182,6 @@ internal fun MoreLikeThisCardTV(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .then(sharedArtModifier)
                 .then(if (artFocusRequester != null) Modifier.focusRequester(artFocusRequester) else Modifier)
                 .focusProperties {
                     if (isFirstRow) up = FocusRequester.Cancel

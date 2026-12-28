@@ -25,8 +25,7 @@ enum class LibraryTabKind(val label: String) {
     WATCHLIST("Watchlist"),
     FAVORITES("Favorites"),
     WATCHED("Watched"),
-    RECENT("Recent"),
-    DOWNLOADS("Downloads")
+    RECENT("Recent")
 }
 
 enum class LibrarySortMode(val label: String) {
@@ -60,18 +59,60 @@ class LibraryStore(
     }
 
     private val stateLock = Any()
-    @Volatile private var suffix = profileSuffix(ProfileStore(appContext).activeId)
+    private val initialProfileId = ProfileStore(appContext).activeId
+    @Volatile private var suffix = profileSuffix(initialProfileId)
+    private var switchGeneration = 0L
 
-    fun switchProfile(id: String) = synchronized(stateLock) {
-        suffix = profileSuffix(id)
-        _entries.value = loadEntries()
-        _recentHistory.value = loadRecent()
-        _continueWatching.value = loadContinueWatching()
-        _recentSearches.value = loadSearches()
-        _dismissedIds.value = loadDismissed()
-        _watchedEpisodes.value = loadWatchedEpisodes()
-        entriesDirty = true; recentDirty = true; continueDirty = true
-        searchesDirty = true; dismissedDirty = true; watchedEpisodesDirty = true
+    private val _activeProfileId = MutableStateFlow(initialProfileId)
+    val activeProfileId: StateFlow<String> = _activeProfileId.asStateFlow()
+
+    fun switchProfile(id: String) {
+        val newSuffix = profileSuffix(id)
+        val gen = synchronized(stateLock) {
+            switchGeneration++
+            suffix = newSuffix
+            _activeProfileId.value = id
+            _entries.value = emptyMap()
+            _recentHistory.value = emptyList()
+            _continueWatching.value = emptyList()
+            _recentSearches.value = emptyList()
+            _dismissedIds.value = emptySet()
+            _watchedEpisodes.value = emptySet()
+            entriesDirty = false
+            recentDirty = false
+            continueDirty = false
+            searchesDirty = false
+            dismissedDirty = false
+            watchedEpisodesDirty = false
+            _isHydrated.value = false
+            switchGeneration
+        }
+        // Queued on the single-threaded ioScope so pending writes for the previous profile finish first.
+        ioScope.launch {
+            val loadedEntries = loadEntries(newSuffix)
+            val loadedRecent = loadRecent(newSuffix)
+            val loadedContinue = loadContinueWatching(newSuffix)
+            val loadedSearches = loadSearches(newSuffix)
+            val loadedDismissed = loadDismissed(newSuffix)
+            val loadedWatchedEpisodes = loadWatchedEpisodes(newSuffix)
+            val watchNextSnapshot: List<PlaybackProgressItem>? = synchronized(stateLock) {
+                if (switchGeneration != gen) {
+                    null
+                } else {
+                    if (!entriesDirty) _entries.value = loadedEntries
+                    if (!recentDirty) _recentHistory.value = loadedRecent
+                    if (!continueDirty) _continueWatching.value = loadedContinue
+                    if (!searchesDirty) _recentSearches.value = loadedSearches
+                    if (!dismissedDirty) _dismissedIds.value = loadedDismissed
+                    if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
+                    _isHydrated.value = true
+                    _continueWatching.value
+                }
+            }
+            if (watchNextSnapshot != null) {
+                watchNextManager?.replaceAllWatchNext(watchNextSnapshot)
+            }
+        }
     }
 
     fun deleteProfileData(id: String) {
@@ -123,53 +164,62 @@ class LibraryStore(
     val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
 
     init {
+        val (initGen, initSuffix) = synchronized(stateLock) { switchGeneration to suffix }
         ioScope.launch {
-            val loadedEntries = loadEntries()
-            val loadedRecent = loadRecent()
-            val loadedContinue = loadContinueWatching()
-            val loadedSearches = loadSearches()
+            val loadedEntries = loadEntries(initSuffix)
+            val loadedRecent = loadRecent(initSuffix)
+            val loadedContinue = loadContinueWatching(initSuffix)
+            val loadedSearches = loadSearches(initSuffix)
             val loadedAddons = loadAddons()
-            val loadedDismissed = loadDismissed()
-            val loadedWatchedEpisodes = loadWatchedEpisodes()
+            val loadedDismissed = loadDismissed(initSuffix)
+            val loadedWatchedEpisodes = loadWatchedEpisodes(initSuffix)
             synchronized(stateLock) {
-                if (!entriesDirty) _entries.value = loadedEntries
-                if (!recentDirty) _recentHistory.value = loadedRecent
-                if (!continueDirty) _continueWatching.value = loadedContinue
-                if (!searchesDirty) _recentSearches.value = loadedSearches
                 if (!addonsDirty) _addons.value = loadedAddons
-                if (!dismissedDirty) _dismissedIds.value = loadedDismissed
-                if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
-                _isHydrated.value = true
+                if (switchGeneration == initGen) {
+                    if (!entriesDirty) _entries.value = loadedEntries
+                    if (!recentDirty) _recentHistory.value = loadedRecent
+                    if (!continueDirty) _continueWatching.value = loadedContinue
+                    if (!searchesDirty) _recentSearches.value = loadedSearches
+                    if (!dismissedDirty) _dismissedIds.value = loadedDismissed
+                    if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
+                    _isHydrated.value = true
+                }
             }
         }
     }
 
-    private fun loadEntries(): Map<String, LibraryEntry> = runCatching {
-        prefs.getString(entriesKey, null)?.let { json.decodeFromString<Map<String, LibraryEntry>>(it) }
+    private fun loadEntries(targetSuffix: String = suffix): Map<String, LibraryEntry> = runCatching {
+        prefs.getString("cinevault.tv.library.entries.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<Map<String, LibraryEntry>>(it) }
     }.getOrNull() ?: emptyMap()
 
-    private fun loadRecent(): List<RecentHistoryItem> = runCatching {
-        prefs.getString(recentKey, null)?.let { json.decodeFromString<List<RecentHistoryItem>>(it) }
+    private fun loadRecent(targetSuffix: String = suffix): List<RecentHistoryItem> = runCatching {
+        prefs.getString("cinevault.tv.library.recent.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<List<RecentHistoryItem>>(it) }
     }.getOrNull() ?: emptyList()
 
-    private fun loadContinueWatching(): List<PlaybackProgressItem> = runCatching {
-        prefs.getString(continueWatchingKey, null)?.let { json.decodeFromString<List<PlaybackProgressItem>>(it) }
+    private fun loadContinueWatching(targetSuffix: String = suffix): List<PlaybackProgressItem> = runCatching {
+        prefs.getString("cinevault.tv.library.continueWatching.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<List<PlaybackProgressItem>>(it) }
     }.getOrNull() ?: emptyList()
 
-    private fun loadSearches(): List<String> = runCatching {
-        prefs.getString(searchesKey, null)?.let { json.decodeFromString<List<String>>(it) }
+    private fun loadSearches(targetSuffix: String = suffix): List<String> = runCatching {
+        prefs.getString("cinevault.tv.searches.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<List<String>>(it) }
     }.getOrNull() ?: emptyList()
 
     private fun loadAddons(): List<InstalledAddon> = runCatching {
         prefs.getString(addonsKey, null)?.let { json.decodeFromString<List<InstalledAddon>>(it) }
     }.getOrNull() ?: emptyList()
 
-    private fun loadDismissed(): Set<String> = runCatching {
-        prefs.getString(dismissedKey, null)?.let { json.decodeFromString<Set<String>>(it) }
+    private fun loadDismissed(targetSuffix: String = suffix): Set<String> = runCatching {
+        prefs.getString("cinevault.tv.dismissed.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<Set<String>>(it) }
     }.getOrNull() ?: emptySet()
 
-    private fun loadWatchedEpisodes(): Set<String> = runCatching {
-        prefs.getString(watchedEpisodesKey, null)?.let { json.decodeFromString<Set<String>>(it) }
+    private fun loadWatchedEpisodes(targetSuffix: String = suffix): Set<String> = runCatching {
+        prefs.getString("cinevault.tv.library.watchedEpisodes.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<Set<String>>(it) }
     }.getOrNull() ?: emptySet()
 
     private fun persistEntries(map: Map<String, LibraryEntry>) {
@@ -394,7 +444,7 @@ class LibraryStore(
             LibraryTabKind.WATCHLIST -> _entries.value.values.filter { it.isWatchlist }
             LibraryTabKind.FAVORITES -> _entries.value.values.filter { it.isFavorite }
             LibraryTabKind.WATCHED -> _entries.value.values.filter { it.isWatched }
-            LibraryTabKind.RECENT, LibraryTabKind.DOWNLOADS -> return emptyList()
+            LibraryTabKind.RECENT -> return emptyList()
         }
         return when (sort) {
             LibrarySortMode.RECENT -> base.sortedByDescending { it.updatedAtMillis }
@@ -409,7 +459,6 @@ class LibraryStore(
                 _recentHistory.value = emptyList()
                 persistRecent(emptyList())
             }
-            LibraryTabKind.DOWNLOADS -> Unit
             LibraryTabKind.WATCHLIST, LibraryTabKind.FAVORITES, LibraryTabKind.WATCHED -> {
                 val next = _entries.value.toMutableMap()
                 var changed = false

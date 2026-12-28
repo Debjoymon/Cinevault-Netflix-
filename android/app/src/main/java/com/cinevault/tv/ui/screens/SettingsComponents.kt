@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -117,7 +119,7 @@ internal enum class SettingsCategory(
     SOURCES(
         railTitle = "Sources",
         title = "Sources & Filtering",
-        description = "Filter link providers, exclude formats, prioritize languages, and toggle auto-play.",
+        description = "Filter link providers, exclude formats, prioritize languages, and configure preloading.",
         icon = Icons.Default.FilterList
     ),
     ADDONS_API(
@@ -394,6 +396,7 @@ internal fun SettingsRow(
     value: String? = null,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    focusableWhenReadOnly: Boolean = true,
     onClick: (() -> Unit)? = null,
     showChevron: Boolean = onClick != null && value != null,
     trailing: (@Composable () -> Unit)? = null,
@@ -401,26 +404,41 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val localFocusRequester = remember { FocusRequester() }
     val shape = RoundedCornerShape(12.dp)
     val bgColor: Color by animateColorAsState(
         targetValue = if (isFocused) Color(0xFF252525) else CineCard,
         animationSpec = tween(durationMillis = 120),
         label = "settingsRowBg"
     )
-    val interactionMod = if (onClick != null && enabled) {
-        Modifier
-            .onFocusChanged {
-                isFocused = it.hasFocus
-                onFocusStateChange?.invoke(it.hasFocus)
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            )
-    } else {
-        Modifier
+    val interactionMod = when {
+        onClick != null && enabled -> {
+            Modifier
+                .focusRequester(localFocusRequester)
+                .onFocusChanged {
+                    isFocused = it.hasFocus
+                    onFocusStateChange?.invoke(it.hasFocus)
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        runCatching { localFocusRequester.requestFocus() }
+                        onClick()
+                    }
+                )
+        }
+        focusableWhenReadOnly -> {
+            Modifier
+                .focusRequester(localFocusRequester)
+                .onFocusChanged {
+                    isFocused = it.hasFocus
+                    onFocusStateChange?.invoke(it.hasFocus)
+                }
+                .focusable()
+        }
+        else -> Modifier
     }
 
     Row(
@@ -603,6 +621,12 @@ internal fun <T> SettingsChoiceDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (index == selectedIndex) Modifier.focusRequester(initialRequester) else Modifier)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                                if (index == 0) up = FocusRequester.Cancel
+                                if (index == options.lastIndex) down = FocusRequester.Cancel
+                            }
                             .clip(itemShape)
                             .background(
                                 when {

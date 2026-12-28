@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,7 +22,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -33,19 +29,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cinevault.tv.CineVaultApplication
-import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
+import com.cinevault.tv.ui.components.CineTVButtonRole
+import com.cinevault.tv.ui.components.CineTVDialog
+import com.cinevault.tv.ui.components.CineTVDialogButton
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
-import com.cinevault.tv.ui.components.tvDialogButtonFocusHighlight
-import com.cinevault.tv.ui.theme.CineAccentRed
-import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineTextPrimary
-import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.util.PerfLogger
 import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
@@ -109,7 +102,6 @@ fun HomeScreen(
     }
     val trailerPlayerHolder = sharedTrailerPlayerHolder ?: localTrailerPlayerHolder!!
     val isSharedHolder = sharedTrailerPlayerHolder != null
-    val activeSharedCardKey = LocalActiveSharedCardKey.current
 
     fun stopHomePreviews() {
         trailerPlayerHolder.stopAndDetachIf { !it.startsWith("detail_") }
@@ -117,14 +109,12 @@ fun HomeScreen(
 
     fun openDetailFromHome(item: MediaItem, cardKey: String) {
         stopHomePreviews()
-        activeSharedCardKey?.value = cardKey
         homeViewModel.recordCardSelection(cardKey)
         onOpenDetail(item)
     }
 
     fun openDetailFromHero(item: MediaItem, heroIdx: Int, buttonIdx: Int) {
         stopHomePreviews()
-        activeSharedCardKey?.value = null
         homeViewModel.recordHeroSelection(uiState.category, heroIdx, buttonIdx)
         onOpenDetail(item)
     }
@@ -243,40 +233,33 @@ fun HomeScreen(
             withFrameNanos { }
             runCatching { cancelFocus.requestFocus() }
         }
-        AlertDialog(
+        CineTVDialog(
+            title = "Remove from Continue Watching?",
+            subtitle = "Remove ${item.title} from your Continue Watching row?",
+            destructiveAccent = true,
             onDismissRequest = {
                 pendingRemoveContinue = null
                 dialogRestoreFocusTrigger++
             },
-            containerColor = CineCard,
-            titleContentColor = CineTextPrimary,
-            textContentColor = CineTextSecondary,
-            title = { Text("Remove from Continue Watching?") },
-            text = { Text("Remove ${item.title} from your Continue Watching row?") },
-            confirmButton = {
-                TextButton(
+            actions = {
+                CineTVDialogButton(
+                    text = "Cancel",
+                    role = CineTVButtonRole.SECONDARY,
+                    onClick = {
+                        pendingRemoveContinue = null
+                        dialogRestoreFocusTrigger++
+                    },
+                    modifier = Modifier.focusRequester(cancelFocus)
+                )
+                CineTVDialogButton(
+                    text = "Remove",
+                    role = CineTVButtonRole.DESTRUCTIVE,
                     onClick = {
                         store.removeContinueWatching(item.id)
                         pendingRemoveContinue = null
                         dialogRestoreFocusTrigger++
-                    },
-                    modifier = Modifier.tvDialogButtonFocusHighlight()
-                ) {
-                    Text("Remove", color = CineAccentRed)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        pendingRemoveContinue = null
-                        dialogRestoreFocusTrigger++
-                    },
-                    modifier = Modifier
-                        .focusRequester(cancelFocus)
-                        .tvDialogButtonFocusHighlight()
-                ) {
-                    Text("Cancel", color = Color.White)
-                }
+                    }
+                )
             }
         )
     }

@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -39,6 +40,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.OkHttpClient
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -98,6 +101,7 @@ class TrailerPreviewPlayerHolder(
     private var currentSource: TrailerSource? = null
     private var isPaused = false
     private var isReleased = false
+    private val configuredViews = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
     private val _isVideoReady = MutableStateFlow(false)
     val isVideoReady: StateFlow<Boolean> = _isVideoReady.asStateFlow()
@@ -161,7 +165,7 @@ class TrailerPreviewPlayerHolder(
             setShutterBackgroundColor(AndroidColor.TRANSPARENT)
             setKeepContentOnPlayerReset(false)
             this.player = player
-            disableFocusRecursively(this)
+            installFocusGuard(this)
         }.also { exoPlayerView = it }
         (view.parent as? ViewGroup)?.removeView(view)
         view.player = player
@@ -179,7 +183,7 @@ class TrailerPreviewPlayerHolder(
         val created = YouTubePlayerView(context).apply {
             enableAutomaticInitialization = false
             setBackgroundColor(AndroidColor.TRANSPARENT)
-            disableFocusRecursively(this)
+            installFocusGuard(this)
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
                     v.post { flushPendingYouTubeOnAttach(v) }
@@ -215,37 +219,89 @@ class TrailerPreviewPlayerHolder(
         }
     }
 
+    private fun installFocusGuard(root: View) {
+        disableFocusRecursively(root)
+        val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+            if (!isReleased && root.isAttachedToWindow) {
+                disableFocusRecursively(root)
+            }
+        }
+        var attachedObserver: ViewTreeObserver? = null
+        fun register(v: View) {
+            val prev = attachedObserver
+            if (prev != null && prev.isAlive) {
+                prev.removeOnGlobalLayoutListener(layoutListener)
+            }
+            val current = v.viewTreeObserver
+            if (current.isAlive) {
+                current.addOnGlobalLayoutListener(layoutListener)
+                attachedObserver = current
+            } else {
+                attachedObserver = null
+            }
+        }
+        fun unregister(v: View) {
+            val prev = attachedObserver
+            if (prev != null && prev.isAlive) {
+                prev.removeOnGlobalLayoutListener(layoutListener)
+            } else {
+                val current = v.viewTreeObserver
+                if (current.isAlive) {
+                    current.removeOnGlobalLayoutListener(layoutListener)
+                }
+            }
+            attachedObserver = null
+        }
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                if (!isReleased) {
+                    disableFocusRecursively(v)
+                    register(v)
+                }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                unregister(v)
+            }
+        })
+        if (root.isAttachedToWindow && !isReleased) {
+            register(root)
+        }
+    }
+
     /**
      * Prevents embedded ExoPlayer / YouTube WebView descendants from ever taking Android TV
-     * focus or consuming KEYCODE_BACK, including child WebViews attached asynchronously.
+     * focus or consuming KEYCODE_BACK, including child WebViews attached asynchronously,
+     * without overwriting internal ViewGroup.OnHierarchyChangeListener hooks.
      */
     private fun disableFocusRecursively(view: View) {
-        view.isFocusable = false
-        view.isFocusableInTouchMode = false
-        view.isClickable = false
-        view.isLongClickable = false
-        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        view.setOnKeyListener { _, _, _ -> false }
+        if (view.isFocusable) view.isFocusable = false
+        if (view.isFocusableInTouchMode) view.isFocusableInTouchMode = false
+        if (view.isClickable) view.isClickable = false
+        if (view.isLongClickable) view.isLongClickable = false
+        if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        if (configuredViews.add(view)) {
+            view.setOnKeyListener { _, _, _ -> false }
+        }
         if (view is WebView) {
             runCatching {
-                view.settings.mediaPlaybackRequiresUserGesture = false
+                if (view.settings.mediaPlaybackRequiresUserGesture) {
+                    view.settings.mediaPlaybackRequiresUserGesture = false
+                }
             }
         }
         if (view.hasFocus()) {
             view.clearFocus()
         }
         if (view is ViewGroup) {
-            view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            if (view.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
+                view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
             for (i in 0 until view.childCount) {
                 disableFocusRecursively(view.getChildAt(i))
             }
-            view.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
-                override fun onChildViewAdded(parent: View?, child: View?) {
-                    if (child != null) disableFocusRecursively(child)
-                }
-
-                override fun onChildViewRemoved(parent: View?, child: View?) = Unit
-            })
         }
     }
 
@@ -643,6 +699,7 @@ class TrailerPreviewPlayerHolder(
         activeYouTubePlayer = null
         runCatching { youTubePlayerView?.release() }
         youTubePlayerView = null
+        configuredViews.clear()
         abandonAudioFocus()
     }
 }

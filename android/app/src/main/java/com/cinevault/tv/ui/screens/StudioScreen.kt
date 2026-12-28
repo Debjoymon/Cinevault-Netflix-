@@ -131,7 +131,9 @@ fun StudioScreen(
 
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()
-    val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
+    val progressByKey = remember(continueWatching) {
+        continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" }
+    }
 
     var selectedType by rememberSaveable(company.id, isNetwork) {
         mutableStateOf(if (isNetwork) "tv" else "all")
@@ -178,7 +180,7 @@ fun StudioScreen(
             null
         }
         if (cached != null) {
-            results = cached.items
+            results = cached.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
             currentPage = cached.page
             canLoadMore = cached.canLoadMore
             errorMessage = null
@@ -200,14 +202,15 @@ fun StudioScreen(
                 companyId = if (isNetwork) null else company.id,
                 networkId = if (isNetwork) company.id else null
             )
-            results = paged.items
+            val uniqueItems = paged.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
+            results = uniqueItems
             currentPage = paged.page
             canLoadMore = paged.hasMore
             ScreenSessionCache.putPagedMedia(
                 cacheKey,
                 PagedMediaSnapshot(
                     filterKey = filterKey,
-                    items = paged.items,
+                    items = uniqueItems,
                     page = paged.page,
                     canLoadMore = paged.hasMore
                 )
@@ -612,7 +615,7 @@ fun StudioScreen(
                                 }
                             },
                             libraryEntry = entries["$typeKey:${media.id}"],
-                            progressItem = progressById[media.id],
+                            progressItem = progressByKey["$typeKey:${media.id}"],
                             onClick = {
                                 lastFocusedMediaKey = mediaKey
                                 focusGuard.markRestored()

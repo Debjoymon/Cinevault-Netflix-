@@ -71,6 +71,7 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
 private enum class PersonCreditTab(val label: String) {
@@ -116,7 +117,9 @@ fun PersonScreen(
     val store = app.libraryStore
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()
-    val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
+    val progressByKey = remember(continueWatching) {
+        continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" }
+    }
 
     val initialCache = remember(personId) { ScreenSessionCache.getPerson(personId) }
     var person by remember(personId) { mutableStateOf<PersonDetail?>(initialCache?.person) }
@@ -138,8 +141,15 @@ fun PersonScreen(
 
     val gridState = rememberLazyGridState()
     val targetGridFocusRequester = remember(personId) { FocusRequester() }
+    val retryFocusRequester = remember(personId) { FocusRequester() }
     val tabFocusRequesters = remember(personId) {
         PersonCreditTab.entries.associateWith { FocusRequester() }
+    }
+
+    LaunchedEffect(errorMessage, isRouteActive) {
+        if (errorMessage != null && isRouteActive) {
+            requestFocusWithRetry(focusRequester = retryFocusRequester, maxAttempts = 12)
+        }
     }
 
     LaunchedEffect(personId, reloadNonce) {
@@ -192,6 +202,8 @@ fun PersonScreen(
                 }.name
                 hasInitializedTab = true
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorMessage = e.localizedMessage ?: "Failed to load filmography."
         }
@@ -372,7 +384,12 @@ fun PersonScreen(
                         modifier = Modifier.padding(top = 6.dp)
                     ) {
                         CineTVButton(text = "Back", onClick = onBack)
-                        CineTVButton(text = "Retry", isPrimary = true, onClick = { reloadNonce++ })
+                        CineTVButton(
+                            text = "Retry",
+                            isPrimary = true,
+                            onClick = { reloadNonce++ },
+                            modifier = Modifier.focusRequester(retryFocusRequester)
+                        )
                     }
                 }
             }
@@ -636,7 +653,7 @@ fun PersonScreen(
                                             if (isFirstRow) up = FocusRequester.Cancel
                                         },
                                     libraryEntry = entries["$typeKey:${credit.id}"],
-                                    progressItem = progressById[credit.id],
+                                    progressItem = progressByKey["$typeKey:${credit.id}"],
                                     onClick = {
                                         lastFocusedCreditKey = creditKey
                                         focusGuard.markRestored()

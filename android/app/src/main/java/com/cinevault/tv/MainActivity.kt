@@ -14,9 +14,6 @@ import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -64,9 +61,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +105,7 @@ import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.CineInteractiveSurface
+import com.cinevault.tv.ui.components.CineProfileAvatar
 import com.cinevault.tv.ui.screens.BrowseScreen
 import com.cinevault.tv.ui.screens.DetailScreen
 import com.cinevault.tv.ui.screens.HomeScreen
@@ -153,7 +151,6 @@ sealed interface TVRoute {
     data object Browse : TVRoute
     data class Detail(
         val item: MediaItem,
-        val sourceCardKey: String? = null,
         val navId: Long = 0L
     ) : TVRoute
     data class Watch(val target: WatchTarget) : TVRoute
@@ -169,45 +166,27 @@ sealed interface TVRoute {
     ) : TVRoute
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
-val LocalSharedTransitionScope = androidx.compose.runtime.staticCompositionLocalOf<SharedTransitionScope?> { null }
-val LocalAnimatedVisibilityScope = androidx.compose.runtime.staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
-val LocalActiveSharedCardKey = androidx.compose.runtime.staticCompositionLocalOf<MutableState<String?>?> { null }
-
 class MainActivity : ComponentActivity() {
     private val deepLinkWatchId = mutableStateOf<String?>(null)
-    private var consumedBackKeyCode: Int = 0
-
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
+        if (super.dispatchKeyEvent(event)) {
+            return true
+        }
         val code = event.keyCode
-        val isBackKey = code == AndroidKeyEvent.KEYCODE_BACK ||
-            code == AndroidKeyEvent.KEYCODE_ESCAPE ||
+        val isAlternateBackKey = code == AndroidKeyEvent.KEYCODE_ESCAPE ||
             code == AndroidKeyEvent.KEYCODE_BUTTON_B
-        if (isBackKey) {
+        if (isAlternateBackKey &&
+            event.action == AndroidKeyEvent.ACTION_UP &&
+            !event.isCanceled
+        ) {
             val imeVisible = ViewCompat.getRootWindowInsets(window.decorView)
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true
             if (!imeVisible) {
-                when (event.action) {
-                    AndroidKeyEvent.ACTION_DOWN -> {
-                        if (event.repeatCount == 0) {
-                            consumedBackKeyCode = code
-                            onBackPressedDispatcher.onBackPressed()
-                        }
-                        return true
-                    }
-                    AndroidKeyEvent.ACTION_UP -> {
-                        if (consumedBackKeyCode == code) {
-                            consumedBackKeyCode = 0
-                        }
-                        return true
-                    }
-                }
-            } else if (event.action == AndroidKeyEvent.ACTION_UP && consumedBackKeyCode == code) {
-                consumedBackKeyCode = 0
+                onBackPressedDispatcher.onBackPressed()
                 return true
             }
         }
-        return super.dispatchKeyEvent(event)
+        return false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -255,15 +234,18 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .onPreviewKeyEvent { showIntro } // ignore remote keys during the intro
                 ) {
+                    val activeProfileId by CineVaultApplication.instance.libraryStore.activeProfileId.collectAsState()
                     if (profileChosen) {
-                        CineVaultTVRoot(
-                            pendingWatchId = pendingId,
-                            onConsumePendingWatch = { deepLinkWatchId.value = null },
-                            onSwitchProfile = {
-                                returningFromHome = true
-                                profileChosen = false
-                            }
-                        )
+                        key(activeProfileId) {
+                            CineVaultTVRoot(
+                                pendingWatchId = pendingId,
+                                onConsumePendingWatch = { deepLinkWatchId.value = null },
+                                onSwitchProfile = {
+                                    returningFromHome = true
+                                    profileChosen = false
+                                }
+                            )
+                        }
                     } else if (!showIntro) {
                         ProfileScreen(
                             onSelected = {
@@ -305,7 +287,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun CineVaultTVRoot(
     pendingWatchId: String? = null,
@@ -351,7 +333,6 @@ fun CineVaultTVRoot(
     val sharedTrailerPlayerHolder = remember(context.applicationContext) {
         TrailerPreviewPlayerHolder(context.applicationContext) { app.baseOkHttpClient }
     }
-    val activeSharedCardKey = remember { mutableStateOf<String?>(null) }
     val saveableStateHolder = rememberSaveableStateHolder()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -430,7 +411,6 @@ fun CineVaultTVRoot(
     fun openDetail(item: MediaItem) {
         val targetRoute = TVRoute.Detail(
             item = item,
-            sourceCardKey = activeSharedCardKey.value,
             navId = detailNavCounter.incrementAndGet()
         )
         val top = backStack.lastOrNull()
@@ -451,15 +431,8 @@ fun CineVaultTVRoot(
             val popped = backStack.removeAt(backStack.lastIndex)
             if (popped is TVRoute.Detail) {
                 sharedTrailerPlayerHolder.stopAndDetach()
-                activeSharedCardKey.value = popped.sourceCardKey
-            } else {
-                if (popped is TVRoute.Watch) {
-                    sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
-                }
-                val top = backStack.lastOrNull()
-                if (top is TVRoute.Detail) {
-                    activeSharedCardKey.value = top.sourceCardKey
-                }
+            } else if (popped is TVRoute.Watch) {
+                sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
             }
             if (backStack.lastOrNull() is TVRoute.Root) {
                 pendingTopNavFocusTab = null
@@ -841,8 +814,6 @@ fun CineVaultTVRoot(
         ) { route ->
             val routeIsActive = route == currentRoute
             CompositionLocalProvider(
-                LocalAnimatedVisibilityScope provides this@AnimatedContent,
-                LocalActiveSharedCardKey provides activeSharedCardKey,
                 LocalTrailerPreviewPlayerHolder provides sharedTrailerPlayerHolder,
                 LocalIsRouteActive provides routeIsActive
             ) {
@@ -997,35 +968,48 @@ private fun CineTopNavBarTV(
                         }
                 ) {
                     val context = LocalContext.current
-                    val profileColorHex = remember(context) {
-                        val ps = ProfileStore(context)
-                        val active = ps.load().firstOrNull { it.id == ps.activeId }
-                        val palette = listOf(
-                            Color(0xFF1F80E0), Color(0xFFE5A00D), Color(0xFF2FA56B), Color(0xFFD93A3A), Color(0xFF8A55D7)
-                        )
-                        active?.let { palette[it.color.mod(palette.size)] }
+                    val activeProfileId by CineVaultApplication.instance.libraryStore.activeProfileId.collectAsState()
+                    val activeProfile = remember(context, activeProfileId) {
+                        ProfileStore(context).load().firstOrNull { it.id == activeProfileId }
                     }
                     val avatarDefaultBrush = remember {
-                        Brush.linearGradient(listOf(Color(0xFF7B2FF7), Color(0xFF3A7BD5)))
+                        Brush.linearGradient(listOf(Color(0xFF282832), Color(0xFF14141A)))
                     }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(
-                                when {
-                                    settingsSelected -> Modifier.background(Color.White)
-                                    profileColorHex != null -> Modifier.background(profileColorHex)
-                                    else -> Modifier.background(avatarDefaultBrush)
-                                }
+                    when {
+                        settingsSelected -> Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = TopTab.SETTINGS.label,
+                                tint = CineObsidian,
+                                modifier = Modifier.size(20.dp)
                             )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = TopTab.SETTINGS.label,
-                            tint = if (settingsSelected) CineObsidian else Color.White,
-                            modifier = Modifier.size(20.dp)
+                        }
+                        activeProfile != null -> CineProfileAvatar(
+                            name = activeProfile.name,
+                            colorIndex = activeProfile.color,
+                            monogramSize = 14.sp,
+                            cornerRadius = 6.dp,
+                            maxChars = 1,
+                            modifier = Modifier.fillMaxSize()
                         )
+                        else -> Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(avatarDefaultBrush)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = TopTab.SETTINGS.label,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
                 Icon(

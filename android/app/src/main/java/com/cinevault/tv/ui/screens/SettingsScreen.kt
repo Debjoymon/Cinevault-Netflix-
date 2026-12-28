@@ -43,10 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +67,7 @@ import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -93,10 +92,10 @@ fun SettingsScreen(
     val speedMeterStore = app.speedMeterSettingsStore
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val clipboard = LocalClipboardManager.current
-    val activeProfileName = remember(context) {
+    val activeProfileId by store.activeProfileId.collectAsState()
+    val activeProfileName = remember(context, activeProfileId) {
         val ps = ProfileStore(context)
-        ps.load().firstOrNull { it.id == ps.activeId }?.name ?: "User"
+        ps.load().firstOrNull { it.id == activeProfileId }?.name ?: "User"
     }
 
     val viewport = LocalTVViewport.current
@@ -121,22 +120,9 @@ fun SettingsScreen(
     val addons by store.addons.collectAsState()
     var showLicencesDialog by remember { mutableStateOf(false) }
 
-    val keyInputState = remember { mutableStateOf(savedApiKey) }
-    var keyInput by keyInputState
-    val showKeyState = remember { mutableStateOf(false) }
     val statusMessageState = remember { mutableStateOf<String?>(null) }
     val isSuccessState = remember { mutableStateOf(false) }
     val isTestingState = remember { mutableStateOf(false) }
-
-    val addonUrlInputState = remember { mutableStateOf("") }
-    val isInstallingAddonState = remember { mutableStateOf(false) }
-    val addonFeedbackState = remember { mutableStateOf<String?>(null) }
-    val addonFeedbackOkState = remember { mutableStateOf(true) }
-
-    val subAddonUrlInputState = remember { mutableStateOf("") }
-    val isInstallingSubAddonState = remember { mutableStateOf(false) }
-    val subAddonFeedbackState = remember { mutableStateOf<String?>(null) }
-    val subAddonFeedbackOkState = remember { mutableStateOf(true) }
 
     val companionServer = remember {
         CompanionSetupServer(
@@ -192,12 +178,6 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(savedApiKey) {
-        if (savedApiKey.isNotEmpty()) {
-            keyInput = savedApiKey
-        }
-    }
-
     var selectedCategoryName by rememberSaveable { mutableStateOf(SettingsCategory.APPEARANCE.name) }
     val selectedCategory = remember(selectedCategoryName) {
         SettingsCategory.entries.firstOrNull { it.name == selectedCategoryName } ?: SettingsCategory.APPEARANCE
@@ -232,9 +212,8 @@ fun SettingsScreen(
                 "$videoPart${audioDecoderMode.shortLabel} · $subLangPart"
             }
             SettingsCategory.SOURCES -> {
-                val ap = if (sourceFilterConfig.autoPlayFirstSource) "Auto-play" else "Picker"
                 val exclTotal = sourceFilterConfig.excludedTags.size + sourceFilterConfig.excludedSources.size
-                if (exclTotal > 0) "$ap · $exclTotal hidden" else ap
+                if (exclTotal > 0) "$exclTotal hidden" else "Filter & sort"
             }
             SettingsCategory.ADDONS_API -> {
                 val enabledCount = addons.count { it.enabled }
@@ -251,43 +230,53 @@ fun SettingsScreen(
     var isSidebarFocused by remember { mutableStateOf(false) }
     var isDetailFocused by remember { mutableStateOf(false) }
     var licencesRowFocused by remember { mutableStateOf(false) }
+    var focusTransitionJob by remember { mutableStateOf<Job?>(null) }
 
     fun focusSidebar(targetCategory: SettingsCategory = activeCategory) {
-        scope.launch {
+        focusTransitionJob?.cancel()
+        val requester = categoryRequesters.getValue(targetCategory)
+        val immediate = runCatching {
+            requester.requestFocus()
+            true
+        }.getOrDefault(false)
+        if (immediate && focusedSidebarCategory == targetCategory) return
+        focusTransitionJob = scope.launch {
             requestFocusUntilFocused(
-                focusRequester = categoryRequesters.getValue(targetCategory),
+                focusRequester = requester,
                 isFocused = { focusedSidebarCategory == targetCategory },
                 maxAttempts = 16,
+                delayMs = 20L,
                 isStillValid = { isRouteActive && !showLicencesDialog }
             )
         }
     }
 
-    fun focusRightPane(targetCategory: SettingsCategory) {
-        scope.launch {
-            if (selectedCategoryName != targetCategory.name) {
-                selectedCategoryName = targetCategory.name
-            }
-            lastScrolledCategoryName = targetCategory.name
+    fun focusRightPane(targetCategory: SettingsCategory, forceScrollTop: Boolean = false) {
+        focusTransitionJob?.cancel()
+        val categoryChanged = selectedCategoryName != targetCategory.name
+        if (categoryChanged) {
+            selectedCategoryName = targetCategory.name
+        }
+        lastScrolledCategoryName = targetCategory.name
+
+        if (!categoryChanged && !forceScrollTop && detailListState.firstVisibleItemIndex == 0) {
+            val immediate = runCatching {
+                detailFirstItemFocus.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (immediate && isDetailFocused) return
+        }
+
+        focusTransitionJob = scope.launch {
             withFrameNanos { }
-            if (targetCategory == SettingsCategory.ABOUT) {
-                val lastIdx = (detailListState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                detailListState.scrollToItem(lastIdx)
-                requestFocusUntilFocused(
-                    focusRequester = licencesRowFocus,
-                    isFocused = { isDetailFocused || licencesRowFocused },
-                    maxAttempts = 14,
-                    isStillValid = { isRouteActive && selectedCategoryName == SettingsCategory.ABOUT.name }
-                )
-                return@launch
-            }
-            if (detailListState.firstVisibleItemIndex > 0) {
+            if (forceScrollTop || categoryChanged || detailListState.firstVisibleItemIndex > 0) {
                 detailListState.scrollToItem(0)
+                withFrameNanos { }
             }
             val focused = requestFocusUntilFocused(
                 focusRequester = detailFirstItemFocus,
                 isFocused = { isDetailFocused },
-                maxAttempts = 12,
+                maxAttempts = 16,
                 delayMs = 20L,
                 isStillValid = { isRouteActive && selectedCategoryName == targetCategory.name }
             )
@@ -300,6 +289,7 @@ fun SettingsScreen(
     LaunchedEffect(isRouteActive, focusContentTrigger) {
         if (!isRouteActive || showLicencesDialog) return@LaunchedEffect
         if (focusContentTrigger > 0 || (!isDetailFocused && !isSidebarFocused)) {
+            focusTransitionJob?.cancel()
             requestFocusUntilFocused(
                 focusRequester = categoryRequesters.getValue(activeCategory),
                 isFocused = { focusedSidebarCategory == activeCategory },
@@ -427,6 +417,17 @@ fun SettingsScreen(
                     .onFocusChanged { isDetailFocused = it.hasFocus }
                     .focusGroup()
                     .onPreviewKeyEvent { event ->
+                        if (event.key == Key.Escape) {
+                            if (event.type == KeyEventType.KeyUp &&
+                                !event.nativeKeyEvent.isCanceled &&
+                                isDetailFocused &&
+                                !showLicencesDialog
+                            ) {
+                                focusSidebar(activeCategory)
+                                return@onPreviewKeyEvent true
+                            }
+                            return@onPreviewKeyEvent false
+                        }
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.DirectionLeft -> {
@@ -440,20 +441,6 @@ fun SettingsScreen(
                             Key.DirectionRight -> {
                                 // Single-column panes have no items to the right; keep focus stable.
                                 activeCategory != SettingsCategory.ADDONS_API
-                            }
-                            else -> false
-                        }
-                    }
-                    .onKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                        when (event.key) {
-                            Key.Back, Key.Escape -> {
-                                if (isDetailFocused && !showLicencesDialog) {
-                                    focusSidebar(activeCategory)
-                                    true
-                                } else {
-                                    false
-                                }
                             }
                             else -> false
                         }
@@ -497,14 +484,21 @@ fun SettingsScreen(
                         value = activeProfileName,
                         icon = Icons.Default.Person,
                         onClick = onSwitchProfile,
-                        modifier = Modifier.focusRequester(detailFirstItemFocus)
+                        modifier = Modifier
+                            .focusRequester(detailFirstItemFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                left = categoryRequesters.getValue(SettingsCategory.APPEARANCE)
+                                right = FocusRequester.Cancel
+                            }
                     )
                 }
             }
             settingsGeneralSection(
                 layoutStore = layoutStore,
                 autoplayPreviews = autoplayPreviews,
-                firstItemFocusRequester = if (onSwitchProfile == null) detailFirstItemFocus else null
+                firstItemFocusRequester = if (onSwitchProfile == null) detailFirstItemFocus else null,
+                sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.APPEARANCE)
             )
         }
 
@@ -527,7 +521,8 @@ fun SettingsScreen(
                 speedMeterSize = speedMeterSize,
                 ffmpegAvailable = ffmpegAvailable,
                 libassAvailable = libassAvailable,
-                firstItemFocusRequester = detailFirstItemFocus
+                firstItemFocusRequester = detailFirstItemFocus,
+                sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.PLAYBACK)
             )
         }
 
@@ -536,7 +531,9 @@ fun SettingsScreen(
                 sourceFilterStore = sourceFilterStore,
                 sourceFilterConfig = sourceFilterConfig,
                 installedStreamAddons = installedStreamAddons,
-                firstItemFocusRequester = detailFirstItemFocus
+                firstItemFocusRequester = detailFirstItemFocus,
+                sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.SOURCES),
+                onResetFocusToTop = { focusRightPane(SettingsCategory.SOURCES, forceScrollTop = true) }
             )
         }
 
@@ -546,37 +543,23 @@ fun SettingsScreen(
                 store = store,
                 scope = scope,
                 focusManager = focusManager,
-                clipboard = clipboard,
                 savedApiKey = savedApiKey,
                 addons = addons,
-                keyInputState = keyInputState,
-                showKeyState = showKeyState,
                 statusMessageState = statusMessageState,
                 isSuccessState = isSuccessState,
                 isTestingState = isTestingState,
-                addonUrlInputState = addonUrlInputState,
-                isInstallingAddonState = isInstallingAddonState,
-                addonFeedbackState = addonFeedbackState,
-                addonFeedbackOkState = addonFeedbackOkState,
-                subAddonUrlInputState = subAddonUrlInputState,
-                isInstallingSubAddonState = isInstallingSubAddonState,
-                subAddonFeedbackState = subAddonFeedbackState,
-                subAddonFeedbackOkState = subAddonFeedbackOkState,
                 companionServer = companionServer,
                 companionState = companionState,
                 qrSize = qrSize,
                 firstItemFocusRequester = detailFirstItemFocus,
-                onMoveLeftToSidebar = {
-                    runCatching {
-                        categoryRequesters.getValue(SettingsCategory.ADDONS_API).requestFocus()
-                        true
-                    }.getOrDefault(false)
-                }
+                sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.ADDONS_API)
             )
         }
 
         if (activeCategory == SettingsCategory.ABOUT) {
             settingsAboutSection(
+                firstItemFocusRequester = detailFirstItemFocus,
+                sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.ABOUT),
                 licencesFocusRequester = licencesRowFocus,
                 onLicencesFocusChanged = { licencesRowFocused = it },
                 onShowLicences = { showLicencesDialog = true }

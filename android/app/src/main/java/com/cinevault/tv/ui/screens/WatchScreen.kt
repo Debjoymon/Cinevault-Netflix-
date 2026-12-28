@@ -15,15 +15,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,23 +26,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,17 +43,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -77,7 +57,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,82 +69,38 @@ import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.MediaType
-import com.cinevault.tv.model.OfflineDownloadState
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.StreamItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.player.FilteredSourcesResult
 import com.cinevault.tv.player.SourceFilterEngine
-import com.cinevault.tv.ui.components.CineChip
-import com.cinevault.tv.ui.components.CineSeasonDropdown
 import com.cinevault.tv.ui.components.CineTVButton
-import com.cinevault.tv.ui.components.CineTVIconButton
-import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.requestFocusWithRetry
-import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.player.ExoPlayerScreen
 import com.cinevault.tv.ui.theme.CineAccentRed
-import com.cinevault.tv.ui.theme.CineBorder
-import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineSurface
-import com.cinevault.tv.ui.theme.CineTextPrimary
-import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
-private data class WatchSourceIndex(
-    val filterResult: FilteredSourcesResult = FilteredSourcesResult(emptyList(), 0),
-    val availableResolutions: List<String> = emptyList(),
-    val availableLanguages: List<String> = emptyList(),
-    val availableSources: List<String> = emptyList()
-)
-
-private fun buildWatchSourceIndex(filterResult: FilteredSourcesResult): WatchSourceIndex {
-    val matched = filterResult.matched
-    if (matched.isEmpty()) return WatchSourceIndex(filterResult = filterResult)
-    val presentRes = HashSet<String>(8)
-    val presentLangs = HashSet<String>(16)
-    val presentSources = LinkedHashSet<String>(8)
-    for (i in 0 until matched.size) {
-        val s = matched[i]
-        s.resolution?.let { presentRes.add(it) }
-        val tags = s.audioTags
-        for (j in 0 until tags.size) {
-            presentLangs.add(tags[j])
-        }
-        presentSources.add(SourceFilterEngine.extractSourceName(s))
-    }
-    val resList = listOf("4K", "1080p", "720p", "480p").filter { it in presentRes }
-    val langList = presentLangs.sorted()
-    return WatchSourceIndex(
-        filterResult = filterResult,
-        availableResolutions = resList,
-        availableLanguages = langList,
-        availableSources = presentSources.toList()
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun WatchScreen(
     target: WatchTarget,
     onBack: () -> Unit,
     isRouteActive: Boolean = true
 ) {
-    val context = LocalContext.current
     val app = CineVaultApplication.instance
     val tmdb = app.tmdbService
     val store = app.libraryStore
-    val downloadManager = app.downloadManager
     val sourceFilterStore = app.sourceFilterStore
     val scope = rememberCoroutineScope()
 
     val addons by store.addons.collectAsState()
-    val downloads by downloadManager.downloads.collectAsState()
     val sourceFilterConfig by sourceFilterStore.config.collectAsState()
 
     var imdbId by remember(target.id) { mutableStateOf(target.imdbId) }
@@ -184,7 +119,6 @@ fun WatchScreen(
     val initialCachedResult = remember(target.id) {
         val resolvedImdb = target.imdbId?.takeIf { it.isNotBlank() }
         if (target.initialStreamURL.isNullOrBlank() &&
-            sourceFilterConfig.autoPlayFirstSource &&
             initialHasStreamAddon &&
             resolvedImdb != null
         ) {
@@ -216,7 +150,7 @@ fun WatchScreen(
                 providerName = target.initialStreamTitle ?: "Continue Watching",
                 url = url,
                 quality = "Resume",
-                isHLS = url.lowercase().contains(".m3u8")
+                isHLS = url.lowercase(Locale.ROOT).contains(".m3u8")
             )
         }
     }
@@ -250,10 +184,6 @@ fun WatchScreen(
     var addonErrors by remember(target.id) { mutableStateOf(initialCachedResult?.errors.orEmpty()) }
     var isLoadingStreams by remember(target.id) { mutableStateOf(false) }
     var isRefreshingSubtitles by remember(target.id) { mutableStateOf(false) }
-
-    var selectedResolution by remember { mutableStateOf("All") }
-    var selectedLanguage by remember { mutableStateOf("All") }
-    var selectedSource by remember { mutableStateOf("All") }
     var bypassSourceFilters by remember(target.id) { mutableStateOf(false) }
 
     var activeStream by remember(target.id) { mutableStateOf(initialAutoStream) }
@@ -267,32 +197,41 @@ fun WatchScreen(
     var isAutoSelectingFirstSource by remember(target.id) {
         mutableStateOf(
             initialAutoStream == null &&
-                sourceFilterConfig.autoPlayFirstSource &&
                 target.initialStreamURL.isNullOrBlank() &&
                 initialHasStreamAddon
         )
     }
-    var autoLaunchedSession by remember(target.id) { mutableStateOf(initialAutoStream != null) }
+    var autoLaunchedSession by remember(target.id) {
+        mutableStateOf(initialAutoStream != null || (target.initialStreamURL.isNullOrBlank() && initialHasStreamAddon))
+    }
     var didCompleteInitialReveal by remember(target.id) { mutableStateOf(false) }
+
     var drawerSeason by remember(target.id) { mutableIntStateOf(selectedSeason) }
     var drawerEpisodes by remember(target.id) { mutableStateOf<List<EpisodeItem>>(emptyList()) }
     var isLoadingDrawerEpisodes by remember(target.id) { mutableStateOf(false) }
     var switchingEpisodeLabel by remember(target.id) { mutableStateOf<String?>(null) }
-    var drawerLoadJob by remember(target.id) { mutableStateOf<Job?>(null) }
-    val sourceListState = rememberLazyListState()
-    var lastFocusedStreamId by rememberSaveable(target.id) { mutableStateOf<String?>(null) }
-    val targetStreamFocus = remember(target.id) { FocusRequester() }
-    val emptyActionFocus = remember(target.id) { FocusRequester() }
-    val backButtonFocus = remember(target.id) { FocusRequester() }
-    val streamFocusGuard = remember(target.id) { PendingFocusRestoreGuard(lastFocusedStreamId) }
-    var wasPlayerMounted by remember(target.id) { mutableStateOf(false) }
-    var hasFocusedStreamList by remember(target.id) { mutableStateOf(false) }
-
-    val initialSourceIndex = remember(target.id) {
-        initialCachedFilterResult?.let { buildWatchSourceIndex(it) } ?: WatchSourceIndex()
+    var failedStreamUrls by remember(target.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var failoverQueue by remember(target.id) {
+        mutableStateOf(initialCachedFilterResult?.matched.orEmpty())
     }
-    val sourceIndex by produceState(
-        initialValue = initialSourceIndex,
+    var failoverJob by remember(target.id) { mutableStateOf<Job?>(null) }
+    var drawerLoadJob by remember(target.id) { mutableStateOf<Job?>(null) }
+    var awaitingBackupSource by remember(target.id) { mutableStateOf(false) }
+    var pendingFailoverError by remember(target.id) { mutableStateOf<String?>(null) }
+    var isInitialStreamFetchInFlight by remember(target.id) {
+        mutableStateOf(initialHasStreamAddon)
+    }
+    var isEpisodeSwitchInFlight by remember(target.id) { mutableStateOf(false) }
+
+    val primaryActionFocus = remember(target.id) { FocusRequester() }
+    val secondaryActionFocus = remember(target.id) { FocusRequester() }
+    val backActionFocus = remember(target.id) { FocusRequester() }
+
+    val initialFilterResult = remember(target.id) {
+        initialCachedFilterResult ?: FilteredSourcesResult(emptyList(), 0)
+    }
+    val filterResult by produceState(
+        initialValue = initialFilterResult,
         key1 = streams,
         key2 = sourceFilterConfig,
         key3 = bypassSourceFilters
@@ -302,16 +241,16 @@ fun WatchScreen(
             initialCachedFilterResult != null &&
             sourceFilterConfig == initialFilterConfig
         ) {
-            value = initialSourceIndex
+            value = initialCachedFilterResult
             return@produceState
         }
         if (streams.isEmpty()) {
-            value = WatchSourceIndex()
+            value = FilteredSourcesResult(emptyList(), 0)
             return@produceState
         }
         value = withContext(Dispatchers.Default) {
             val direct = streams.filter { it.isDirectInAppPlayable }
-            val result = if (bypassSourceFilters) {
+            if (bypassSourceFilters) {
                 SourceFilterEngine.filterAndSort(
                     direct,
                     sourceFilterConfig.copy(
@@ -322,45 +261,24 @@ fun WatchScreen(
             } else {
                 SourceFilterEngine.filterAndSort(direct, sourceFilterConfig)
             }
-            buildWatchSourceIndex(result)
         }
     }
-    val playableStreams = sourceIndex.filterResult.matched
-    val excludedSourceCount = sourceIndex.filterResult.excludedCount
+    val playableStreams = filterResult.matched
+    val excludedSourceCount = filterResult.excludedCount
     val directPlayableCount = playableStreams.size + excludedSourceCount
-    val availableResolutions = sourceIndex.availableResolutions
-    val availableLanguages = sourceIndex.availableLanguages
-    val availableSources = sourceIndex.availableSources
-    LaunchedEffect(availableSources) {
-        if (selectedSource != "All" && selectedSource !in availableSources) {
-            selectedSource = "All"
-        }
-    }
-    val filteredStreams = remember(playableStreams, selectedResolution, selectedLanguage, selectedSource) {
-        if (selectedResolution == "All" && selectedLanguage == "All" && selectedSource == "All") {
-            playableStreams
-        } else {
-            playableStreams.filter { s ->
-                (selectedResolution == "All" || s.resolution == selectedResolution) &&
-                    (selectedLanguage == "All" || selectedLanguage in s.audioTags) &&
-                    (selectedSource == "All" || SourceFilterEngine.extractSourceName(s) == selectedSource)
-            }
-        }
-    }
-    val resOptions = remember(availableResolutions) { listOf("All") + availableResolutions }
-    val langOptions = remember(availableLanguages) { listOf("All") + availableLanguages }
-    val sourceOptions = remember(availableSources) { listOf("All") + availableSources }
-    val downloadsById = remember(downloads) { downloads.associateBy { it.id } }
 
     val currentEpisodeName = episodes.firstOrNull { it.episodeNumber == selectedEpisode }?.name
         ?: if (selectedEpisode == target.episode) target.episodeTitle else null
 
     val playerSubtitleLabel = if (target.mediaType == MediaType.TV) {
-        val epPart = "S%02dE%02d".format(selectedSeason, selectedEpisode)
+        val epPart = "S%02dE%02d".format(Locale.US, selectedSeason, selectedEpisode)
         if (!currentEpisodeName.isNullOrBlank()) "$epPart · $currentEpisodeName" else epPart
     } else {
         target.year.takeIf { it.isNotEmpty() }
     }
+
+    val resolvedBackdropUrl = target.backdropURL
+        ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" }
 
     val nextEpisodeItem: EpisodeItem? = remember(target, episodes, selectedEpisode) {
         if (target.mediaType != MediaType.TV || episodes.isEmpty()) null
@@ -370,15 +288,63 @@ fun WatchScreen(
         }
     }
 
-    val nextEpisodeCandidate: Triple<Int, Int, String>? = remember(target, loadedSeasons, episodes, nextEpisodeItem, selectedSeason, selectedEpisode) {
+    val nextEpisodeCandidate: Triple<Int, Int, String>? = remember(
+        target,
+        loadedSeasons,
+        episodes,
+        nextEpisodeItem,
+        selectedSeason,
+        selectedEpisode
+    ) {
         if (target.mediaType != MediaType.TV) null
         else if (nextEpisodeItem != null) {
-            Triple(selectedSeason, nextEpisodeItem.episodeNumber, "S%02dE%02d · %s".format(java.util.Locale.US, selectedSeason, nextEpisodeItem.episodeNumber, nextEpisodeItem.name))
+            Triple(
+                selectedSeason,
+                nextEpisodeItem.episodeNumber,
+                "S%02dE%02d · %s".format(Locale.US, selectedSeason, nextEpisodeItem.episodeNumber, nextEpisodeItem.name)
+            )
         } else if (episodes.isNotEmpty()) {
             val nextSeason = loadedSeasons.map { it.seasonNumber }.filter { it > selectedSeason }.sorted().firstOrNull()
-            nextSeason?.let { Triple(it, 1, "S%02dE01".format(java.util.Locale.US, it)) }
+            nextSeason?.let { Triple(it, 1, "S%02dE01".format(Locale.US, it)) }
         } else {
-            Triple(selectedSeason, selectedEpisode + 1, "S%02dE%02d".format(java.util.Locale.US, selectedSeason, selectedEpisode + 1))
+            Triple(selectedSeason, selectedEpisode + 1, "S%02dE%02d".format(Locale.US, selectedSeason, selectedEpisode + 1))
+        }
+    }
+
+    suspend fun filterPlayable(
+        rawStreams: List<ParsedStream>,
+        bypassFilters: Boolean = bypassSourceFilters
+    ): FilteredSourcesResult = withContext(Dispatchers.Default) {
+        val direct = rawStreams.filter { it.isDirectInAppPlayable }
+        if (bypassFilters) {
+            SourceFilterEngine.filterAndSort(
+                direct,
+                sourceFilterConfig.copy(
+                    excludedTags = emptySet(),
+                    excludedSources = emptySet()
+                )
+            )
+        } else {
+            SourceFilterEngine.filterAndSort(direct, sourceFilterConfig)
+        }
+    }
+
+    fun orderedFailoverCandidates(
+        primary: List<ParsedStream>,
+        secondary: List<ParsedStream>
+    ): List<ParsedStream> = buildList {
+        val seenUrls = HashSet<String>()
+        primary.forEach { candidate ->
+            val cUrl = candidate.url
+            if (!cUrl.isNullOrBlank() && seenUrls.add(cUrl)) {
+                add(candidate)
+            }
+        }
+        secondary.forEach { candidate ->
+            val cUrl = candidate.url
+            if (!cUrl.isNullOrBlank() && seenUrls.add(cUrl)) {
+                add(candidate)
+            }
         }
     }
 
@@ -386,9 +352,10 @@ fun WatchScreen(
         resolvedImdb: String?,
         seasonOverride: Int? = if (target.mediaType == MediaType.TV) selectedSeason else null,
         episodeOverride: Int? = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        bypassFilters: Boolean = bypassSourceFilters
     ): List<ParsedStream> {
-        if (addons.none { it.enabled }) return emptyList()
+        if (addons.none { it.enabled && it.supportsStreams }) return emptyList()
         isLoadingStreams = true
         return try {
             var idToUse = resolvedImdb?.takeIf { it.isNotBlank() }
@@ -399,7 +366,7 @@ fun WatchScreen(
                 }
             }
             if (idToUse.isNullOrBlank()) {
-                addonErrors = listOf("Unable to resolve IMDb ID for this title")
+                addonErrors = listOf("Unable to resolve IMDb ID for this title.")
                 return emptyList()
             }
             val res = AddonService.fetchStreamsCached(
@@ -414,13 +381,57 @@ fun WatchScreen(
             streams = res.streams
             subtitles = res.subtitles
             addonErrors = res.errors
-            withContext(Dispatchers.Default) {
-                val direct = res.streams.filter { it.isDirectInAppPlayable }
-                SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
-            }
+            filterPlayable(res.streams, bypassFilters = bypassFilters).matched
         } finally {
             isLoadingStreams = false
         }
+    }
+
+    fun launchParsedStream(
+        stream: ParsedStream,
+        queue: List<ParsedStream>,
+        season: Int = selectedSeason,
+        episode: Int = selectedEpisode,
+        episodeTitle: String? = currentEpisodeName,
+        resetResume: Boolean = false,
+        preserveFailedUrls: Boolean = false,
+        resumeOverrideSeconds: Double? = null
+    ) {
+        val url = stream.url ?: return
+        failoverJob?.cancel()
+        switchingEpisodeLabel = null
+        playbackError = null
+        if (!preserveFailedUrls) {
+            failedStreamUrls = emptySet()
+        }
+        failoverQueue = queue
+        resumeSecondsForPlayer = if (resetResume) {
+            null
+        } else {
+            resumeOverrideSeconds ?: store.savedProgress(
+                tmdbId = target.tmdbId,
+                mediaType = target.mediaType,
+                season = if (target.mediaType == MediaType.TV) season else null,
+                episode = if (target.mediaType == MediaType.TV) episode else null
+            )?.positionSeconds
+        }
+        activeStreamSeason = season
+        activeStreamEpisode = episode
+        activeStreamEpisodeTitle = episodeTitle
+        activeStream = StreamItem(
+            title = target.title,
+            providerName = stream.addonName,
+            url = url,
+            quality = stream.resolution ?: "Auto",
+            isHLS = stream.isHLS,
+            requestHeaders = stream.requestHeaders
+        )
+        autoLaunchedSession = true
+        isAutoSelectingFirstSource = false
+        awaitingBackupSource = false
+        pendingFailoverError = null
+        didCompleteInitialReveal = false
+        showPlayer = true
     }
 
     LaunchedEffect(target.id) {
@@ -435,6 +446,8 @@ fun WatchScreen(
     }
 
     LaunchedEffect(target.id) {
+        val enabledStreamAddons = addons.any { it.enabled && it.supportsStreams }
+
         if (!didAutoLaunchInitial && !target.initialStreamURL.isNullOrBlank()) {
             didAutoLaunchInitial = true
             autoLaunchedSession = true
@@ -448,61 +461,118 @@ fun WatchScreen(
                 providerName = target.initialStreamTitle ?: "Continue Watching",
                 url = target.initialStreamURL,
                 quality = "Resume",
-                isHLS = target.initialStreamURL.lowercase().contains(".m3u8")
+                isHLS = target.initialStreamURL.lowercase(Locale.ROOT).contains(".m3u8")
             )
             showPlayer = true
         }
 
-        var currentImdb = imdbId
-        if (currentImdb.isNullOrBlank() && target.tmdbId > 0) {
-            currentImdb = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
-            imdbId = currentImdb
-        }
-
-        val sortedMatches = if (didAutoLaunchInitial && streams.isNotEmpty()) {
-            val direct = streams.filter { it.isDirectInAppPlayable }
-            SourceFilterEngine.filterAndSort(direct, sourceFilterConfig).matched
-        } else {
-            fetchAddonStreams(currentImdb)
-        }
-
-        if (!didAutoLaunchInitial && sourceFilterConfig.autoPlayFirstSource && target.initialStreamURL.isNullOrBlank()) {
-            didAutoLaunchInitial = true
-            val firstBest = sortedMatches.firstOrNull()
-            if (firstBest?.url != null) {
-                val saved = store.savedProgress(
-                    tmdbId = target.tmdbId,
-                    mediaType = target.mediaType,
-                    season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                    episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
-                )
-                autoLaunchedSession = true
-                resumeSecondsForPlayer = saved?.positionSeconds
-                activeStreamSeason = selectedSeason
-                activeStreamEpisode = selectedEpisode
-                activeStreamEpisodeTitle = currentEpisodeName
-                activeStream = StreamItem(
-                    title = target.title,
-                    providerName = firstBest.addonName,
-                    url = firstBest.url,
-                    quality = firstBest.resolution ?: "Auto",
-                    isHLS = firstBest.isHLS,
-                    requestHeaders = firstBest.requestHeaders
-                )
-                isAutoSelectingFirstSource = false
-                showPlayer = true
-            } else {
-                isAutoSelectingFirstSource = false
+        if (!enabledStreamAddons) {
+            isInitialStreamFetchInFlight = false
+            isAutoSelectingFirstSource = false
+            awaitingBackupSource = false
+            if (!showPlayer) {
+                autoLaunchedSession = false
                 didCompleteInitialReveal = true
-                if (streams.any { it.isDirectInAppPlayable }) {
-                    playbackError = "All available sources were excluded by your Source Filtering settings. Tap \"Show All\" below to view them."
+            }
+            return@LaunchedEffect
+        }
+
+        isInitialStreamFetchInFlight = true
+        try {
+            var currentImdb = imdbId
+            if (currentImdb.isNullOrBlank() && target.tmdbId > 0) {
+                currentImdb = runCatching { tmdb.resolveImdbId(target.tmdbId, target.mediaType) }.getOrNull()
+                if (!currentImdb.isNullOrBlank()) {
+                    imdbId = currentImdb
                 }
             }
+
+            val sortedMatches = if (didAutoLaunchInitial && streams.isNotEmpty()) {
+                filterPlayable(streams).matched
+            } else {
+                fetchAddonStreams(currentImdb)
+            }
+
+            if (sortedMatches.isNotEmpty()) {
+                failoverQueue = orderedFailoverCandidates(failoverQueue, sortedMatches)
+            }
+
+            if (!didAutoLaunchInitial || awaitingBackupSource) {
+                didAutoLaunchInitial = true
+                awaitingBackupSource = false
+                val candidates = orderedFailoverCandidates(failoverQueue, sortedMatches)
+                val firstBest = candidates.firstOrNull { it.url != null && it.url !in failedStreamUrls }
+                if (firstBest?.url != null) {
+                    launchParsedStream(
+                        firstBest,
+                        queue = candidates,
+                        preserveFailedUrls = true,
+                        resumeOverrideSeconds = resumeSecondsForPlayer
+                    )
+                } else {
+                    isAutoSelectingFirstSource = false
+                    autoLaunchedSession = false
+                    switchingEpisodeLabel = null
+                    didCompleteInitialReveal = true
+                    playbackError = pendingFailoverError?.let { err ->
+                        if (failedStreamUrls.size > 1) {
+                            "All ${failedStreamUrls.size} available source(s) failed to play. Try again or adjust your source filters in Settings."
+                        } else {
+                            err
+                        }
+                    }
+                    pendingFailoverError = null
+                    showPlayer = false
+                }
+            } else {
+                isAutoSelectingFirstSource = false
+                if (!showPlayer) {
+                    autoLaunchedSession = false
+                    didCompleteInitialReveal = true
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            isAutoSelectingFirstSource = false
+            awaitingBackupSource = false
+            if (!showPlayer) {
+                autoLaunchedSession = false
+                didCompleteInitialReveal = true
+                playbackError = pendingFailoverError ?: e.message ?: "Unable to load streams for this title."
+                pendingFailoverError = null
+            }
+        } finally {
+            isInitialStreamFetchInFlight = false
+        }
+    }
+
+    LaunchedEffect(awaitingBackupSource, isLoadingStreams, isInitialStreamFetchInFlight, isEpisodeSwitchInFlight) {
+        if (!awaitingBackupSource || isLoadingStreams || isInitialStreamFetchInFlight || isEpisodeSwitchInFlight) {
+            return@LaunchedEffect
+        }
+        val candidates = orderedFailoverCandidates(failoverQueue, playableStreams)
+        val nextBest = candidates.firstOrNull { !it.url.isNullOrBlank() && it.url !in failedStreamUrls }
+        awaitingBackupSource = false
+        if (nextBest?.url != null) {
+            launchParsedStream(
+                nextBest,
+                queue = candidates,
+                preserveFailedUrls = true,
+                resumeOverrideSeconds = resumeSecondsForPlayer
+            )
         } else {
             isAutoSelectingFirstSource = false
-            if (!showPlayer) {
-                didCompleteInitialReveal = true
+            autoLaunchedSession = false
+            switchingEpisodeLabel = null
+            didCompleteInitialReveal = true
+            playbackError = if (failedStreamUrls.size > 1) {
+                "All ${failedStreamUrls.size} available source(s) failed to play. Try again or adjust your source filters in Settings."
+            } else {
+                pendingFailoverError ?: playbackError ?: "No playable backup sources found."
             }
+            pendingFailoverError = null
+            showPlayer = false
         }
     }
 
@@ -510,73 +580,26 @@ fun WatchScreen(
     val showNetflixLaunchCurtain = !didCompleteInitialReveal &&
         playbackError == null &&
         (isAutoSelectingFirstSource || (autoLaunchedSession && isPlayerMounted))
-    val bgPrimary = CineObsidian
 
-    val targetStreamIndex = remember(filteredStreams, lastFocusedStreamId) {
-        if (filteredStreams.isEmpty()) -1
-        else lastFocusedStreamId?.let { id -> filteredStreams.indexOfFirst { it.id == id } }
-            ?.takeIf { it >= 0 } ?: 0
-    }
+    val enabledAddons = addons.filter { it.enabled && it.supportsStreams }
+    val canShowAllAndPlay = directPlayableCount > 0 && !bypassSourceFilters &&
+        (playableStreams.isEmpty() || excludedSourceCount > 0)
 
-    LaunchedEffect(
-        isPlayerMounted,
-        showNetflixLaunchCurtain,
-        isRouteActive,
-        isLoadingStreams,
-        filteredStreams.size,
-        playableStreams.size
-    ) {
-        if (isPlayerMounted || showNetflixLaunchCurtain) {
-            if (isPlayerMounted) {
-                wasPlayerMounted = true
-            }
-            return@LaunchedEffect
-        }
-        if (isLoadingStreams) {
-            hasFocusedStreamList = false
-            return@LaunchedEffect
-        }
-        if (!isRouteActive) return@LaunchedEffect
-
-        if (filteredStreams.isNotEmpty()) {
-            if (!hasFocusedStreamList || wasPlayerMounted) {
-                val returningFromPlayer = wasPlayerMounted
-                wasPlayerMounted = false
-                hasFocusedStreamList = true
-                val safeIdx = targetStreamIndex.coerceIn(0, filteredStreams.lastIndex)
-                val targetStream = filteredStreams[safeIdx]
-                var headerCount = 0
-                if (playbackError != null) headerCount++
-                if (target.mediaType == MediaType.TV) headerCount++
-                if (excludedSourceCount > 0 || bypassSourceFilters) headerCount++
-                if (availableResolutions.isNotEmpty()) headerCount++
-                if (availableLanguages.isNotEmpty()) headerCount++
-                if (availableSources.isNotEmpty()) headerCount++
-                streamFocusGuard.arm(targetStream.id)
-                if (returningFromPlayer || safeIdx > 0) {
-                    sourceListState.scrollIfNeededForFocus(headerCount + safeIdx)
-                }
-                requestFocusWithRetry(
-                    focusRequester = targetStreamFocus,
-                    maxAttempts = 14,
-                    isStillValid = { isRouteActive && !isPlayerMounted && !showNetflixLaunchCurtain }
-                )
-                streamFocusGuard.markRestored()
-            }
-        } else if (playableStreams.isEmpty()) {
-            val ok = requestFocusWithRetry(
-                focusRequester = emptyActionFocus,
-                maxAttempts = 8,
-                isStillValid = { isRouteActive && !isPlayerMounted && !showNetflixLaunchCurtain && playableStreams.isEmpty() }
-            )
-            if (!ok) {
-                runCatching { backButtonFocus.requestFocus() }
-            }
+    LaunchedEffect(isPlayerMounted, showNetflixLaunchCurtain, isRouteActive, canShowAllAndPlay, enabledAddons.size) {
+        if (isPlayerMounted || showNetflixLaunchCurtain || !isRouteActive) return@LaunchedEffect
+        val targetRequester = if (enabledAddons.isEmpty()) backActionFocus else primaryActionFocus
+        val focused = requestFocusWithRetry(
+            focusRequester = targetRequester,
+            maxAttempts = 12,
+            isStillValid = { isRouteActive && !isPlayerMounted && !showNetflixLaunchCurtain }
+        )
+        if (!focused) {
+            runCatching { backActionFocus.requestFocus() }
         }
     }
 
-    BackHandler(enabled = isRouteActive && showNetflixLaunchCurtain) {
-        didAutoLaunchInitial = true
+    BackHandler(enabled = isRouteActive) {
+        failoverJob?.cancel()
         onBack()
     }
 
@@ -593,7 +616,7 @@ fun WatchScreen(
                         .ifEmpty { (1..maxOf(1, selectedSeason)).toList() }
                 }
                 val activePlayerSubtitle = if (target.mediaType == MediaType.TV) {
-                    val epPart = "S%02dE%02d".format(activeStreamSeason, activeStreamEpisode)
+                    val epPart = "S%02dE%02d".format(Locale.US, activeStreamSeason, activeStreamEpisode)
                     if (!activeStreamEpisodeTitle.isNullOrBlank()) "$epPart · $activeStreamEpisodeTitle" else epPart
                 } else {
                     target.year.takeIf { it.isNotEmpty() }
@@ -605,6 +628,7 @@ fun WatchScreen(
                 } else {
                     target.overview?.takeIf { it.isNotBlank() }
                 }
+
                 ExoPlayerScreen(
                     streamUrl = stream.url,
                     isRouteActive = isRouteActive,
@@ -615,8 +639,7 @@ fun WatchScreen(
                     nextEpisodeStillUrl = nextEpisodeItem?.stillURL,
                     nextEpisodeOverview = nextEpisodeItem?.overview?.takeIf { it.isNotBlank() },
                     externalSubtitles = subtitles,
-                    backdropUrl = target.backdropURL
-                        ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                    backdropUrl = resolvedBackdropUrl,
                     logoUrl = target.logoURL,
                     synopsis = activeEpisodeSynopsis,
                     requestHeaders = stream.requestHeaders,
@@ -639,7 +662,7 @@ fun WatchScreen(
                             drawerLoadJob = scope.launch {
                                 val fetched = try {
                                     tmdb.fetchSeasonEpisodes(target.tmdbId, s)
-                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
                                     emptyList()
@@ -652,60 +675,69 @@ fun WatchScreen(
                         }
                     },
                     onSelectEpisode = { ep ->
-                        val epLabel = "S%02dE%02d".format(java.util.Locale.US, ep.seasonNumber, ep.episodeNumber)
+                        val epLabel = "S%02dE%02d".format(Locale.US, ep.seasonNumber, ep.episodeNumber)
                         switchingEpisodeLabel = "Loading $epLabel..."
+                        isEpisodeSwitchInFlight = true
                         scope.launch {
-                            val seasonChanged = ep.seasonNumber != activeStreamSeason
-                            val cachedDrawerEps = if (drawerSeason == ep.seasonNumber && drawerEpisodes.isNotEmpty()) {
-                                drawerEpisodes
-                            } else {
-                                null
-                            }
-                            val fetchedSeasonEps = if (seasonChanged) {
-                                cachedDrawerEps ?: runCatching {
-                                    tmdb.fetchSeasonEpisodes(target.tmdbId, ep.seasonNumber)
-                                }.getOrDefault(emptyList())
-                            } else {
-                                episodes
-                            }
-                            val freshPlayable = fetchAddonStreams(
-                                resolvedImdb = imdbId,
-                                seasonOverride = ep.seasonNumber,
-                                episodeOverride = ep.episodeNumber
-                            )
-                            val nextParsed = freshPlayable.firstOrNull()
-                            switchingEpisodeLabel = null
-                            selectedSeason = ep.seasonNumber
-                            selectedEpisode = ep.episodeNumber
-                            selectedResolution = "All"
-                            selectedLanguage = "All"
-                            if (seasonChanged) {
-                                episodes = fetchedSeasonEps
-                            }
-                            if (nextParsed?.url != null) {
-                                val saved = store.savedProgress(
-                                    tmdbId = target.tmdbId,
-                                    mediaType = target.mediaType,
-                                    season = ep.seasonNumber,
-                                    episode = ep.episodeNumber
+                            try {
+                                val seasonChanged = ep.seasonNumber != activeStreamSeason
+                                val cachedDrawerEps = if (drawerSeason == ep.seasonNumber && drawerEpisodes.isNotEmpty()) {
+                                    drawerEpisodes
+                                } else {
+                                    null
+                                }
+                                val fetchedSeasonEps = if (seasonChanged) {
+                                    cachedDrawerEps ?: runCatching {
+                                        tmdb.fetchSeasonEpisodes(target.tmdbId, ep.seasonNumber)
+                                    }.getOrDefault(emptyList())
+                                } else {
+                                    episodes
+                                }
+                                val freshPlayable = fetchAddonStreams(
+                                    resolvedImdb = imdbId,
+                                    seasonOverride = ep.seasonNumber,
+                                    episodeOverride = ep.episodeNumber
                                 )
-                                resumeSecondsForPlayer = saved?.positionSeconds
-                                activeStreamSeason = ep.seasonNumber
-                                activeStreamEpisode = ep.episodeNumber
-                                activeStreamEpisodeTitle = ep.name
-                                activeStream = StreamItem(
-                                    title = target.title,
-                                    providerName = nextParsed.addonName,
-                                    url = nextParsed.url,
-                                    quality = nextParsed.resolution ?: "Auto",
-                                    isHLS = nextParsed.isHLS,
-                                    requestHeaders = nextParsed.requestHeaders
-                                )
-                                showPlayer = true
-                            } else {
-                                playbackError = "No direct stream returned for $epLabel · ${ep.name}. Select a stream below."
+                                val nextParsed = freshPlayable.firstOrNull()
+                                switchingEpisodeLabel = null
+                                failedStreamUrls = emptySet()
+                                failoverQueue = freshPlayable
+                                failoverJob?.cancel()
+                                selectedSeason = ep.seasonNumber
+                                selectedEpisode = ep.episodeNumber
+                                if (seasonChanged) {
+                                    episodes = fetchedSeasonEps
+                                }
+                                if (nextParsed?.url != null) {
+                                    launchParsedStream(
+                                        stream = nextParsed,
+                                        queue = freshPlayable,
+                                        season = ep.seasonNumber,
+                                        episode = ep.episodeNumber,
+                                        episodeTitle = ep.name
+                                    )
+                                } else {
+                                    playbackError = "No direct stream returned for $epLabel · ${ep.name}."
+                                    isAutoSelectingFirstSource = false
+                                    autoLaunchedSession = false
+                                    awaitingBackupSource = false
+                                    pendingFailoverError = null
+                                    didCompleteInitialReveal = true
+                                    showPlayer = false
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                switchingEpisodeLabel = null
+                                playbackError = e.message ?: "Unable to load $epLabel · ${ep.name}."
+                                isAutoSelectingFirstSource = false
+                                autoLaunchedSession = false
+                                awaitingBackupSource = false
+                                pendingFailoverError = null
                                 didCompleteInitialReveal = true
                                 showPlayer = false
+                            } finally {
+                                isEpisodeSwitchInFlight = false
                             }
                         }
                     },
@@ -726,65 +758,142 @@ fun WatchScreen(
                     },
                     onPlayNextEpisode = nextEpisodeCandidate?.let { next ->
                         {
-                            switchingEpisodeLabel = "Loading S%02dE%02d...".format(java.util.Locale.US, next.first, next.second)
+                            switchingEpisodeLabel = "Loading S%02dE%02d...".format(Locale.US, next.first, next.second)
+                            isEpisodeSwitchInFlight = true
                             scope.launch {
-                                val seasonChanged = next.first != activeStreamSeason
-                                val fetchedSeasonEps = if (seasonChanged && target.tmdbId > 0) {
-                                    runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, next.first) }.getOrDefault(emptyList())
-                                } else {
-                                    episodes
-                                }
-                                val freshPlayable = fetchAddonStreams(
-                                    resolvedImdb = imdbId,
-                                    seasonOverride = next.first,
-                                    episodeOverride = next.second
-                                )
-                                val nextParsed = freshPlayable.firstOrNull()
-                                switchingEpisodeLabel = null
-                                selectedSeason = next.first
-                                selectedEpisode = next.second
-                                selectedResolution = "All"
-                                selectedLanguage = "All"
-                                if (seasonChanged) {
-                                    episodes = fetchedSeasonEps
-                                }
-                                resumeSecondsForPlayer = null
-                                if (nextParsed?.url != null) {
-                                    val nextTitle = fetchedSeasonEps.firstOrNull { it.episodeNumber == next.second }?.name
-                                    activeStreamSeason = next.first
-                                    activeStreamEpisode = next.second
-                                    activeStreamEpisodeTitle = nextTitle
-                                    activeStream = StreamItem(
-                                        title = target.title,
-                                        providerName = nextParsed.addonName,
-                                        url = nextParsed.url,
-                                        quality = nextParsed.resolution ?: "Auto",
-                                        isHLS = nextParsed.isHLS,
-                                        requestHeaders = nextParsed.requestHeaders
+                                try {
+                                    val seasonChanged = next.first != activeStreamSeason
+                                    val fetchedSeasonEps = if (seasonChanged && target.tmdbId > 0) {
+                                        runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, next.first) }.getOrDefault(emptyList())
+                                    } else {
+                                        episodes
+                                    }
+                                    val freshPlayable = fetchAddonStreams(
+                                        resolvedImdb = imdbId,
+                                        seasonOverride = next.first,
+                                        episodeOverride = next.second
                                     )
-                                    showPlayer = true
-                                } else {
-                                    playbackError = "No direct stream returned for ${next.third}. Select a stream below."
+                                    val nextParsed = freshPlayable.firstOrNull()
+                                    switchingEpisodeLabel = null
+                                    failedStreamUrls = emptySet()
+                                    failoverQueue = freshPlayable
+                                    failoverJob?.cancel()
+                                    selectedSeason = next.first
+                                    selectedEpisode = next.second
+                                    if (seasonChanged) {
+                                        episodes = fetchedSeasonEps
+                                    }
+                                    if (nextParsed?.url != null) {
+                                        val nextTitle = fetchedSeasonEps.firstOrNull { it.episodeNumber == next.second }?.name
+                                        launchParsedStream(
+                                            stream = nextParsed,
+                                            queue = freshPlayable,
+                                            season = next.first,
+                                            episode = next.second,
+                                            episodeTitle = nextTitle,
+                                            resetResume = true
+                                        )
+                                    } else {
+                                        playbackError = "No direct stream returned for ${next.third}."
+                                        isAutoSelectingFirstSource = false
+                                        autoLaunchedSession = false
+                                        awaitingBackupSource = false
+                                        pendingFailoverError = null
+                                        didCompleteInitialReveal = true
+                                        showPlayer = false
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    switchingEpisodeLabel = null
+                                    playbackError = e.message ?: "Unable to load ${next.third}."
+                                    isAutoSelectingFirstSource = false
+                                    autoLaunchedSession = false
+                                    awaitingBackupSource = false
+                                    pendingFailoverError = null
                                     didCompleteInitialReveal = true
                                     showPlayer = false
+                                } finally {
+                                    isEpisodeSwitchInFlight = false
                                 }
                             }
                         }
                     },
+                    onPlaybackFailedAt = { posSec ->
+                        if (posSec > 0.0) {
+                            resumeSecondsForPlayer = posSec
+                        }
+                    },
                     onCloseWithError = { err ->
+                        failoverJob?.cancel()
                         if (!err.isNullOrBlank()) {
-                            didCompleteInitialReveal = true
-                            playbackError = err
-                            autoLaunchedSession = false
-                            switchingEpisodeLabel = null
-                            showPlayer = false
-                        } else if (autoLaunchedSession) {
+                            val failedUrl = activeStream?.url
+                            val updatedFailed = if (!failedUrl.isNullOrBlank()) {
+                                failedStreamUrls + failedUrl
+                            } else {
+                                failedStreamUrls
+                            }
+                            failedStreamUrls = updatedFailed
+
+                            val orderedCandidates = orderedFailoverCandidates(failoverQueue, playableStreams)
+                            val uniqueCandidateCount = orderedCandidates.size
+                            val nextStream = orderedCandidates.firstOrNull { candidate ->
+                                val cUrl = candidate.url
+                                !cUrl.isNullOrBlank() && cUrl !in updatedFailed
+                            }
+
+                            if (isEpisodeSwitchInFlight) {
+                                playbackError = null
+                                didCompleteInitialReveal = false
+                                isAutoSelectingFirstSource = true
+                                autoLaunchedSession = true
+                                showPlayer = false
+                            } else if (nextStream?.url != null) {
+                                val nextUrl = nextStream.url
+                                val attemptNumber = (updatedFailed.size + 1).coerceAtMost(maxOf(1, uniqueCandidateCount))
+                                val nextQuality = nextStream.resolution?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                switchingEpisodeLabel = "Link unavailable · Trying source $attemptNumber/$uniqueCandidateCount (${nextStream.addonName}$nextQuality)"
+                                playbackError = null
+                                awaitingBackupSource = false
+                                pendingFailoverError = null
+                                failoverJob = scope.launch {
+                                    delay(250L)
+                                    if (!showPlayer) return@launch
+                                    activeStream = StreamItem(
+                                        title = target.title,
+                                        providerName = nextStream.addonName,
+                                        url = nextUrl,
+                                        quality = nextStream.resolution ?: "Auto",
+                                        isHLS = nextStream.isHLS,
+                                        requestHeaders = nextStream.requestHeaders
+                                    )
+                                }
+                            } else if (isLoadingStreams || isInitialStreamFetchInFlight) {
+                                switchingEpisodeLabel = "Finding backup sources..."
+                                pendingFailoverError = err
+                                playbackError = null
+                                didCompleteInitialReveal = false
+                                isAutoSelectingFirstSource = true
+                                autoLaunchedSession = true
+                                awaitingBackupSource = true
+                                showPlayer = false
+                            } else {
+                                awaitingBackupSource = false
+                                pendingFailoverError = null
+                                didCompleteInitialReveal = true
+                                isAutoSelectingFirstSource = false
+                                playbackError = if (updatedFailed.size > 1) {
+                                    "All ${updatedFailed.size} available source(s) failed to play. Try again or adjust your source filters in Settings."
+                                } else {
+                                    err
+                                }
+                                autoLaunchedSession = false
+                                switchingEpisodeLabel = null
+                                showPlayer = false
+                            }
+                        } else {
                             switchingEpisodeLabel = null
                             onBack()
-                        } else {
-                            didCompleteInitialReveal = true
-                            switchingEpisodeLabel = null
-                            showPlayer = false
                         }
                     },
                     availableSources = playableStreams,
@@ -792,7 +901,10 @@ fun WatchScreen(
                     onSelectSource = { selected, currentPosSec ->
                         val newUrl = selected.url ?: return@ExoPlayerScreen
                         if (newUrl != stream.url) {
+                            failoverJob?.cancel()
+                            switchingEpisodeLabel = null
                             playbackError = null
+                            failedStreamUrls = failedStreamUrls - newUrl
                             resumeSecondsForPlayer = currentPosSec.takeIf { it > 0.0 } ?: resumeSecondsForPlayer
                             activeStream = StreamItem(
                                 title = target.title,
@@ -833,6 +945,7 @@ fun WatchScreen(
                     initialShowControls = !autoLaunchedSession,
                     showInitialCurtain = !showNetflixLaunchCurtain,
                     onFirstFrameRendered = {
+                        switchingEpisodeLabel = null
                         didCompleteInitialReveal = true
                     }
                 )
@@ -848,8 +961,8 @@ fun WatchScreen(
                 NetflixLaunchOverlay(
                     title = target.title,
                     subtitle = playerSubtitleLabel,
-                    backdropUrl = target.backdropURL
-                        ?: target.posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" },
+                    statusText = switchingEpisodeLabel,
+                    backdropUrl = resolvedBackdropUrl,
                     logoUrl = target.logoURL,
                     accentColor = CineAccentRed
                 )
@@ -858,587 +971,344 @@ fun WatchScreen(
         return
     }
 
-    val hPad = 42.dp
-    val vPad = 28.dp
+    val excludedLabels = remember(sourceFilterConfig.excludedTags, sourceFilterConfig.excludedSources) {
+        buildList {
+            addAll(sourceFilterConfig.excludedTags.map { it.label })
+            addAll(sourceFilterConfig.excludedSources)
+        }
+    }
+    val terminalHeadline: String
+    val terminalMessage: String
+    val isFilterBlocked = enabledAddons.isNotEmpty() && directPlayableCount > 0 && playableStreams.isEmpty() && !bypassSourceFilters
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+    when {
+        enabledAddons.isEmpty() -> {
+            terminalHeadline = "No stream addons installed"
+            terminalMessage = "Install a Stremio stream addon manifest URL in Settings to play movies and episodes directly."
+        }
+        playbackError != null -> {
+            terminalHeadline = "Unable to play this title"
+            terminalMessage = playbackError!!
+        }
+        isFilterBlocked -> {
+            terminalHeadline = "All $directPlayableCount source(s) hidden by filters"
+            terminalMessage = if (excludedLabels.isNotEmpty()) {
+                "Excluded in Settings: ${excludedLabels.joinToString(", ")}"
+            } else {
+                "Adjust your source filter rules in Settings or show all available sources to play."
+            }
+        }
+        else -> {
+            terminalHeadline = "No direct streams found"
+            terminalMessage = addonErrors.firstOrNull()?.takeIf { it.isNotBlank() }
+                ?: "None of your enabled addons returned a playable link right now."
+        }
+    }
+
+    fun triggerShowAllAndPlay() {
+        bypassSourceFilters = true
+        failedStreamUrls = emptySet()
+        playbackError = null
+        isAutoSelectingFirstSource = true
+        autoLaunchedSession = true
+        didCompleteInitialReveal = false
+        scope.launch {
+            val allStreams = filterPlayable(streams, bypassFilters = true).matched
+            val firstBest = allStreams.firstOrNull()
+            if (firstBest?.url != null) {
+                launchParsedStream(firstBest, queue = allStreams)
+            } else {
+                isAutoSelectingFirstSource = false
+                autoLaunchedSession = false
+                didCompleteInitialReveal = true
+                playbackError = "No playable sources found even with filters bypassed."
+            }
+        }
+    }
+
+    fun triggerRetry() {
+        failedStreamUrls = emptySet()
+        playbackError = null
+        isAutoSelectingFirstSource = true
+        autoLaunchedSession = true
+        didCompleteInitialReveal = false
+        scope.launch {
+            val refreshed = fetchAddonStreams(
+                resolvedImdb = imdbId,
+                forceRefresh = true,
+                bypassFilters = bypassSourceFilters
+            )
+            val firstBest = refreshed.firstOrNull()
+            if (firstBest?.url != null) {
+                launchParsedStream(firstBest, queue = refreshed)
+            } else {
+                isAutoSelectingFirstSource = false
+                autoLaunchedSession = false
+                didCompleteInitialReveal = true
+            }
+        }
+    }
+
+    WatchTerminalStateOverlay(
+        title = target.title,
+        subtitle = playerSubtitleLabel,
+        backdropUrl = resolvedBackdropUrl,
+        logoUrl = target.logoURL,
+        headline = terminalHeadline,
+        message = terminalMessage,
+        primaryLabel = when {
+            enabledAddons.isEmpty() -> null
+            isFilterBlocked -> "Show All & Play"
+            else -> "Retry"
+        },
+        primaryIcon = if (isFilterBlocked) Icons.Default.PlayArrow else Icons.Default.Refresh,
+        onPrimaryClick = if (isFilterBlocked) ::triggerShowAllAndPlay else ::triggerRetry,
+        secondaryLabel = if (enabledAddons.isNotEmpty() && !isFilterBlocked && canShowAllAndPlay) {
+            "Show All & Play"
+        } else {
+            null
+        },
+        secondaryIcon = Icons.Default.PlayArrow,
+        onSecondaryClick = ::triggerShowAllAndPlay,
+        onBack = onBack,
+        primaryFocus = primaryActionFocus,
+        secondaryFocus = secondaryActionFocus,
+        backFocus = backActionFocus
+    )
+}
+
+@Composable
+private fun WatchTerminalStateOverlay(
+    title: String,
+    subtitle: String?,
+    backdropUrl: String?,
+    logoUrl: String?,
+    headline: String,
+    message: String,
+    primaryLabel: String?,
+    primaryIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    onPrimaryClick: () -> Unit,
+    secondaryLabel: String?,
+    secondaryIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    onSecondaryClick: () -> Unit,
+    onBack: () -> Unit,
+    primaryFocus: FocusRequester,
+    secondaryFocus: FocusRequester,
+    backFocus: FocusRequester
+) {
+    val context = LocalContext.current
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(CineObsidian)
-            .background(Brush.verticalGradient(listOf(bgPrimary.copy(alpha = 0.45f), CineObsidian)))
-            .padding(horizontal = hPad, vertical = vPad)
+            .background(Color.Black)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            CineTVIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                size = 46.dp,
-                onClick = onBack,
+        val logoHeight = (maxHeight * 0.16f).coerceIn(64.dp, 120.dp)
+        if (!backdropUrl.isNullOrBlank()) {
+            val backdropRequest = remember(backdropUrl) {
+                ImageRequest.Builder(context)
+                    .data(backdropUrl)
+                    .crossfade(false)
+                    .allowRgb565(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .size(1280, 720)
+                    .scale(Scale.FILL)
+                    .build()
+            }
+            AsyncImage(
+                model = backdropRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
                 modifier = Modifier
-                    .focusRequester(backButtonFocus)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        left = FocusRequester.Cancel
-                        right = FocusRequester.Cancel
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.04f
+                        scaleY = 1.04f
+                        alpha = 0.42f
                     }
             )
-            Column(modifier = Modifier.weight(1f)) {
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            CineAccentRed.copy(alpha = 0.10f),
+                            Color.Black.copy(alpha = 0.72f),
+                            Color.Black.copy(alpha = 0.94f)
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Black.copy(alpha = 0.68f),
+                            0.45f to Color.Transparent,
+                            0.82f to Color.Black.copy(alpha = 0.84f),
+                            1.0f to Color.Black.copy(alpha = 0.96f)
+                        )
+                    )
+                )
+        )
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(0.68f)
+                .padding(horizontal = 32.dp)
+        ) {
+            var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+            if (!logoUrl.isNullOrBlank() && !logoFailed) {
+                val logoRequest = remember(logoUrl) {
+                    ImageRequest.Builder(context)
+                        .data(logoUrl)
+                        .crossfade(false)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .size(640, 220)
+                        .build()
+                }
+                AsyncImage(
+                    model = logoRequest,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    onError = { logoFailed = true },
+                    modifier = Modifier
+                        .height(logoHeight)
+                        .fillMaxWidth(0.65f)
+                )
+            } else {
                 Text(
-                    text = target.title,
-                    color = CineTextPrimary,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = title,
+                    color = Color.White,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.5).sp,
+                    textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                playerSubtitleLabel?.let {
-                    Text(it, color = CineAccentRed, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        LazyColumn(
-            state = sourceListState,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            contentPadding = PaddingValues(bottom = 32.dp),
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-
-            playbackError?.let { err ->
-                item(key = "error") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CineCard)
-                            .border(1.dp, Color(0xFFFF9800).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                            .padding(16.dp)
-                    ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFF9800))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Playback Notice", color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(err, color = CineTextSecondary, fontSize = 13.sp)
-                        }
-                        CineTVIconButton(
-                            icon = Icons.Default.Close,
-                            contentDescription = "Dismiss",
-                            size = 38.dp,
-                            onClick = { playbackError = null }
-                        )
-                    }
-                }
             }
 
-            if (target.mediaType == MediaType.TV) {
-                item(key = "episode_selector") {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CineCard)
-                            .border(1.dp, CineBorder, RoundedCornerShape(16.dp))
-                            .padding(18.dp)
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Season $selectedSeason · Episode $selectedEpisode",
-                                color = CineTextPrimary,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (selectedEpisode > 1) {
-                                    CineTVButton(
-                                        text = "Prev Ep",
-                                        icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        onClick = {
-                                            selectedEpisode -= 1
-                                            selectedResolution = "All"
-                                            selectedLanguage = "All"
-                                            selectedSource = "All"
-                                            scope.launch { fetchAddonStreams(imdbId) }
-                                        }
-                                    )
-                                }
-                                if (episodes.isEmpty() || selectedEpisode < (episodes.lastOrNull()?.episodeNumber ?: selectedEpisode + 1)) {
-                                    CineTVButton(
-                                        text = "Next Ep",
-                                        icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        onClick = {
-                                            selectedEpisode += 1
-                                            selectedResolution = "All"
-                                            selectedLanguage = "All"
-                                            selectedSource = "All"
-                                            scope.launch { fetchAddonStreams(imdbId) }
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        val seasonNums = remember(loadedSeasons, selectedSeason) {
-                            loadedSeasons.map { it.seasonNumber }.filter { it > 0 }.distinct().sorted()
-                                .ifEmpty { (1..maxOf(1, selectedSeason)).toList() }
-                        }
-                        CineSeasonDropdown(
-                            seasonNumbers = seasonNums,
-                            selectedSeason = selectedSeason,
-                            onSelectSeason = { s ->
-                                selectedSeason = s
-                                selectedEpisode = 1
-                                selectedResolution = "All"
-                                selectedLanguage = "All"
-                                selectedSource = "All"
-                                scope.launch {
-                                    episodes = runCatching { tmdb.fetchSeasonEpisodes(target.tmdbId, s) }.getOrDefault(emptyList())
-                                    fetchAddonStreams(imdbId)
-                                }
-                            },
-                            isActive = !showPlayer
-                        )
-
-                        val epNums = remember(episodes) {
-                            if (episodes.isEmpty()) (1..24).toList() else episodes.map { it.episodeNumber }
-                        }
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(epNums, key = { it }, contentType = { "episode_chip" }) { ep ->
-                                CineChip(
-                                    text = "E$ep",
-                                    isSelected = selectedEpisode == ep,
-                                    onClick = {
-                                        selectedEpisode = ep
-                                        selectedResolution = "All"
-                                        selectedLanguage = "All"
-                                        selectedSource = "All"
-                                        scope.launch { fetchAddonStreams(imdbId) }
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            val enabledAddons = addons.filter { it.enabled && it.supportsStreams }
-            when {
-                enabledAddons.isEmpty() -> {
-                    item(key = "no_addons") {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CineCard)
-                                .border(1.dp, CineBorder, RoundedCornerShape(14.dp))
-                                .padding(20.dp)
-                        ) {
-                            Text("No Stremio stream addons installed", color = CineTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Install a Stremio addon manifest URL in Settings to stream MKV, MP4, DASH, and HLS directly inside ExoPlayer.",
-                                color = CineTextSecondary,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                }
-                isLoadingStreams -> {
-                    item(key = "loading_streams") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CineCard)
-                                .padding(20.dp)
-                        ) {
-                            CircularProgressIndicator(color = CineAccentRed, modifier = Modifier.size(28.dp))
-                            Text("Querying ${enabledAddons.size} addon(s)...", color = CineTextSecondary, fontSize = 15.sp)
-                        }
-                    }
-                }
-                playableStreams.isEmpty() -> {
-                    item(key = "no_streams") {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CineCard)
-                                .border(1.dp, CineBorder, RoundedCornerShape(14.dp))
-                                .padding(20.dp)
-                        ) {
-                            if (directPlayableCount > 0 && !bypassSourceFilters) {
-                                Text(
-                                    text = "All $directPlayableCount source(s) hidden by your Settings filter",
-                                    color = CineTextPrimary,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                val excludedLabels = buildList {
-                                    addAll(sourceFilterConfig.excludedTags.map { it.label })
-                                    addAll(sourceFilterConfig.excludedSources)
-                                }
-                                Text(
-                                    text = "Excluded: ${excludedLabels.joinToString(", ")}",
-                                    color = CineTextSecondary,
-                                    fontSize = 13.sp
-                                )
-                                CineTVButton(
-                                    text = "Show All Sources",
-                                    isPrimary = true,
-                                    onClick = { bypassSourceFilters = true },
-                                    modifier = Modifier.focusRequester(emptyActionFocus)
-                                )
-                            } else {
-                                Text("No direct streams returned for this title", color = CineTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                addonErrors.forEach { err ->
-                                    Text(err, color = CineTextSecondary, fontSize = 13.sp)
-                                }
-                                CineTVButton(
-                                    text = "Retry",
-                                    isPrimary = true,
-                                    onClick = { scope.launch { fetchAddonStreams(imdbId) } },
-                                    modifier = Modifier.focusRequester(emptyActionFocus)
-                                )
-                            }
-                        }
-                    }
-                }
-                else -> {
-                    if (excludedSourceCount > 0 || bypassSourceFilters) {
-                        item(key = "filter_status_banner") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CineSurface)
-                                    .border(1.dp, CineBorder, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = if (bypassSourceFilters) {
-                                        "Showing all ${playableStreams.size} direct sources (Settings exclusions bypassed)"
-                                    } else {
-                                        "$excludedSourceCount source(s) hidden by Settings filter · ${sourceFilterConfig.sortPriority.label}"
-                                    },
-                                    color = CineTextSecondary,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                CineChip(
-                                    text = if (bypassSourceFilters) "Apply Filter" else "Show All",
-                                    isSelected = bypassSourceFilters,
-                                    onClick = { bypassSourceFilters = !bypassSourceFilters }
-                                )
-                            }
-                        }
-                    }
-                    if (availableResolutions.isNotEmpty()) {
-                        item(key = "res_filters", contentType = "filter_row") {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(resOptions, key = { it }, contentType = { "resolution_chip" }) { res ->
-                                    CineChip(
-                                        text = res,
-                                        isSelected = selectedResolution == res,
-                                        onClick = { selectedResolution = res }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (availableLanguages.isNotEmpty()) {
-                        item(key = "lang_filters", contentType = "filter_row") {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(langOptions, key = { it }, contentType = { "language_chip" }) { lang ->
-                                    CineChip(
-                                        text = lang,
-                                        isSelected = selectedLanguage == lang,
-                                        onClick = { selectedLanguage = lang }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (availableSources.isNotEmpty()) {
-                        item(key = "source_filters", contentType = "filter_row") {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(sourceOptions, key = { "src_$it" }, contentType = { "source_chip" }) { src ->
-                                    CineChip(
-                                        text = if (src == "All") "All Sources" else src,
-                                        isSelected = selectedSource == src,
-                                        onClick = { selectedSource = src }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    itemsIndexed(filteredStreams, key = { _, it -> it.id }, contentType = { _, _ -> "stream_card" }) { idx, stream ->
-                        val url = stream.url ?: return@itemsIndexed
-                        val dlKey = remember(target.tmdbId, target.mediaType, selectedSeason, selectedEpisode, url) {
-                            downloadManager.downloadKey(
-                                tmdbId = target.tmdbId,
-                                mediaType = target.mediaType,
-                                season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                                episode = if (target.mediaType == MediaType.TV) selectedEpisode else null,
-                                sourceUrl = url
-                            )
-                        }
-                        val existingDl = downloadsById[dlKey]
-                        val isCompleted = existingDl?.state == OfflineDownloadState.COMPLETED
-                        val canDownload = existingDl == null || existingDl.state == OfflineDownloadState.FAILED
-
-                        WatchStreamRow(
-                            stream = stream,
-                            isDownloaded = isCompleted,
-                            rowFocusModifier = Modifier
-                                .then(
-                                    if (idx == targetStreamIndex) Modifier.focusRequester(targetStreamFocus)
-                                    else Modifier
-                                )
-                                .focusProperties {
-                                    if (idx == filteredStreams.lastIndex) {
-                                        down = FocusRequester.Cancel
-                                    }
-                                },
-                            onFocused = {
-                                if (streamFocusGuard.shouldRecordFocus(stream.id)) {
-                                    lastFocusedStreamId = stream.id
-                                }
-                            },
-                            onPlay = {
-                                lastFocusedStreamId = stream.id
-                                playbackError = null
-                                val saved = store.savedProgress(
-                                    tmdbId = target.tmdbId,
-                                    mediaType = target.mediaType,
-                                    season = if (target.mediaType == MediaType.TV) selectedSeason else null,
-                                    episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
-                                )
-                                resumeSecondsForPlayer = saved?.positionSeconds
-                                activeStreamSeason = selectedSeason
-                                activeStreamEpisode = selectedEpisode
-                                activeStreamEpisodeTitle = currentEpisodeName
-                                activeStream = StreamItem(
-                                    title = target.title,
-                                    providerName = stream.addonName,
-                                    url = url,
-                                    quality = stream.resolution ?: "Auto",
-                                    isHLS = stream.isHLS,
-                                    requestHeaders = stream.requestHeaders
-                                )
-                                didCompleteInitialReveal = false
-                                showPlayer = true
-                            },
-                            onDownload = {
-                                if (canDownload) {
-                                    downloadManager.startDownload(
-                                        id = dlKey,
-                                        tmdbId = target.tmdbId,
-                                        mediaType = target.mediaType,
-                                        title = target.title,
-                                        subtitle = playerSubtitleLabel,
-                                        posterPath = target.posterPath,
-                                        sourceUrl = url
-                                    )
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private val WATCH_STREAM_CARD_SHAPE = RoundedCornerShape(8.dp)
-private val WATCH_STREAM_BADGE_SHAPE = RoundedCornerShape(4.dp)
-
-@Composable
-private fun WatchStreamRow(
-    stream: ParsedStream,
-    isDownloaded: Boolean,
-    onPlay: () -> Unit,
-    onDownload: () -> Unit,
-    rowFocusModifier: Modifier = Modifier,
-    onFocused: () -> Unit = {}
-) {
-    var streamFocused by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val audioTagsText = remember(stream.id) {
-        if (stream.audioTags.isEmpty()) "" else stream.audioTags.joinToString(" · ")
-    }
-    val hasSubtitle = remember(stream.id) {
-        stream.subtitle.isNotBlank() &&
-            stream.subtitle != stream.title &&
-            stream.subtitle != stream.addonName
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = rowFocusModifier
-                .weight(1f)
-                .clip(WATCH_STREAM_CARD_SHAPE)
-                .background(if (streamFocused) CineSurface else CineCard)
-                .border(
-                    width = if (streamFocused) 2.dp else 1.dp,
-                    color = if (streamFocused) Color.White else CineBorder,
-                    shape = WATCH_STREAM_CARD_SHAPE
+            subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = sub,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                .onFocusChanged {
-                    streamFocused = it.hasFocus
-                    if (it.hasFocus) onFocused()
-                }
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onPlay
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
+            }
+
+            Spacer(modifier = Modifier.height(26.dp))
+
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 24.dp, vertical = 18.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    stream.resolution?.let { res ->
-                        Text(
-                            text = res,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(WATCH_STREAM_BADGE_SHAPE)
-                                .background(CineAccentRed)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    for (i in 0 until stream.videoFormatTags.size) {
-                        val fmtTag = stream.videoFormatTags[i]
-                        val isDv = fmtTag == "DV"
-                        val badgeAccent = if (isDv) Color(0xFFF5C518) else Color(0xFF9BE7FF)
-                        Text(
-                            text = fmtTag,
-                            color = badgeAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(WATCH_STREAM_BADGE_SHAPE)
-                                .background(badgeAccent.copy(alpha = 0.16f))
-                                .border(0.75.dp, badgeAccent.copy(alpha = 0.65f), WATCH_STREAM_BADGE_SHAPE)
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
-                    stream.codec?.let { codec ->
-                        Text(
-                            text = codec,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(WATCH_STREAM_BADGE_SHAPE)
-                                .background(CineObsidian)
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), WATCH_STREAM_BADGE_SHAPE)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = stream.title,
-                        color = CineTextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = Color(0xFFFFB74D),
+                        modifier = Modifier.size(20.dp)
                     )
-                    stream.sizeLabel?.let { size ->
-                        Text(
-                            text = size,
-                            color = CineTextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                if (hasSubtitle) {
                     Text(
-                        text = stream.subtitle,
-                        color = CineTextSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        text = headline,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
                     )
                 }
-
-                if (audioTagsText.isNotEmpty()) {
-                    Text(
-                        text = audioTagsText,
-                        color = CineTextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = message,
+                    color = Color.White.copy(alpha = 0.76f),
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Icon(
-                imageVector = Icons.Default.PlayCircle,
-                contentDescription = "Play in ExoPlayer",
-                tint = if (streamFocused) Color.White else CineAccentRed,
-                modifier = Modifier.size(34.dp)
-            )
-        }
+            Spacer(modifier = Modifier.height(24.dp))
 
-        // Offline Download Action via Media3 DownloadManager
-        CineTVIconButton(
-            icon = if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download,
-            contentDescription = "Save Offline",
-            isActive = isDownloaded,
-            size = 54.dp,
-            onClick = onDownload
-        )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (primaryLabel != null) {
+                    CineTVButton(
+                        text = primaryLabel,
+                        icon = primaryIcon,
+                        isPrimary = true,
+                        onClick = onPrimaryClick,
+                        modifier = Modifier
+                            .focusRequester(primaryFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = if (secondaryLabel != null) secondaryFocus else backFocus
+                            }
+                    )
+                }
+                if (secondaryLabel != null) {
+                    CineTVButton(
+                        text = secondaryLabel,
+                        icon = secondaryIcon,
+                        onClick = onSecondaryClick,
+                        modifier = Modifier
+                            .focusRequester(secondaryFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                                left = if (primaryLabel != null) primaryFocus else FocusRequester.Cancel
+                                right = backFocus
+                            }
+                    )
+                }
+                CineTVButton(
+                    text = "Back",
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    isPrimary = primaryLabel == null,
+                    onClick = onBack,
+                    modifier = Modifier
+                        .focusRequester(backFocus)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = FocusRequester.Cancel
+                            left = when {
+                                secondaryLabel != null -> secondaryFocus
+                                primaryLabel != null -> primaryFocus
+                                else -> FocusRequester.Cancel
+                            }
+                            right = FocusRequester.Cancel
+                        }
+                )
+            }
+        }
     }
 }
 
@@ -1448,7 +1318,8 @@ private fun NetflixLaunchOverlay(
     subtitle: String?,
     backdropUrl: String?,
     logoUrl: String?,
-    accentColor: Color
+    accentColor: Color,
+    statusText: String? = null
 ) {
     val context = LocalContext.current
     val infiniteTransition = rememberInfiniteTransition(label = "netflixLaunch")
@@ -1621,6 +1492,24 @@ private fun NetflixLaunchOverlay(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            statusText?.takeIf { it.isNotBlank() }?.let { status ->
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = status,
+                    color = Color.White.copy(alpha = 0.84f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
         }

@@ -62,7 +62,6 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
-import com.cinevault.tv.LocalActiveSharedCardKey
 import com.cinevault.tv.R
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
@@ -113,7 +112,6 @@ internal fun MoreLikeThisOverlay(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val activeSharedCardKey = LocalActiveSharedCardKey.current
     val listState = rememberLazyListState()
     val targetRecFocusRequester = remember { FocusRequester() }
     var lastFocusedRecKey by rememberSaveable(parentMediaId) { mutableStateOf<String?>(null) }
@@ -484,7 +482,6 @@ internal fun MoreLikeThisOverlay(
                                             isLastCol = isLastCol,
                                             onClick = {
                                                 lastFocusedRecKey = stableKey
-                                                activeSharedCardKey?.value = recCardKey
                                                 onOpenDetail(rec)
                                             },
                                             modifier = Modifier

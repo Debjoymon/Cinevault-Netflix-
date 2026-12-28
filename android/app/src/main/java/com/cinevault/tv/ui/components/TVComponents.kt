@@ -1,7 +1,5 @@
 package com.cinevault.tv.ui.components
 
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -44,9 +42,6 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
-import com.cinevault.tv.LocalActiveSharedCardKey
-import com.cinevault.tv.LocalAnimatedVisibilityScope
-import com.cinevault.tv.LocalSharedTransitionScope
 import com.cinevault.tv.LocalTrailerPreviewPlayerHolder
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -169,6 +164,8 @@ fun Modifier.tvFocusHighlight(
 @Composable
 fun Modifier.tvTextFieldFocusEscape(
     allowVerticalEscape: Boolean = true,
+    allowUpEscape: Boolean = allowVerticalEscape,
+    allowDownEscape: Boolean = allowVerticalEscape,
     onHorizontalEscape: ((FocusDirection) -> Boolean)? = null
 ): Modifier {
     val focusManager = LocalFocusManager.current
@@ -189,21 +186,21 @@ fun Modifier.tvTextFieldFocusEscape(
                 }
             }
             Key.DirectionDown -> {
-                if (allowVerticalEscape) {
+                if (allowDownEscape) {
                     if (imeVisible) keyboardController?.hide()
                     focusManager.moveFocus(FocusDirection.Down)
                     true
                 } else {
-                    false
+                    !imeVisible
                 }
             }
             Key.DirectionUp -> {
-                if (allowVerticalEscape) {
+                if (allowUpEscape) {
                     if (imeVisible) keyboardController?.hide()
                     focusManager.moveFocus(FocusDirection.Up)
                     true
                 } else {
-                    false
+                    !imeVisible
                 }
             }
             Key.DirectionLeft -> if (!imeVisible) onHorizontalEscape?.invoke(FocusDirection.Left) ?: false else false
@@ -938,7 +935,6 @@ fun prefetchPosterCards(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MoviePosterCardTV(
     item: MediaItem,
@@ -1011,35 +1007,7 @@ fun MoviePosterCardTV(
         }
     }
 
-    val sharedTransitionScope = LocalSharedTransitionScope.current
-    val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
-    val activeSharedCardKey = LocalActiveSharedCardKey.current
     val trailerPlayerHolder = LocalTrailerPreviewPlayerHolder.current
-    val isSharedActive = activeSharedCardKey?.value == cardKey
-
-    val sharedPosterModifier = if (isSharedActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
-        with(sharedTransitionScope) {
-            Modifier.sharedElement(
-                rememberSharedContentState(key = "poster-${item.id}"),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
-            )
-        }
-    } else {
-        Modifier
-    }
-
-    val sharedTitleModifier = if (isSharedActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
-        with(sharedTransitionScope) {
-            Modifier.sharedElement(
-                rememberSharedContentState(key = "title-${item.id}"),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 300, easing = FastOutSlowInEasing) }
-            )
-        }
-    } else {
-        Modifier
-    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1050,7 +1018,6 @@ fun MoviePosterCardTV(
         CineInteractiveSurface(
             onClick = {
                 trailerPlayerHolder?.stopAndDetach(posterPreviewCardKey(cardKey))
-                activeSharedCardKey?.value = cardKey
                 onClick()
             },
             shape = cardShape,
@@ -1071,7 +1038,6 @@ fun MoviePosterCardTV(
                 .aspectRatio(2f / 3f)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .then(surfaceModifier)
-                .then(sharedPosterModifier)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (posterImageRequest != null) {
@@ -1176,8 +1142,7 @@ fun MoviePosterCardTV(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = sharedTitleModifier
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = item.year.ifEmpty { " " },

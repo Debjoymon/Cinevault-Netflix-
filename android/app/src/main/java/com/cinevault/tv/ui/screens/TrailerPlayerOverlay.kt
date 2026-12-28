@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,11 +46,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,9 +113,11 @@ internal fun FullScreenTrailerPlayerOverlay(
 
     var hudVisible by remember(video.key) { mutableStateOf(true) }
     var hudWakeNonce by remember(video.key) { mutableIntStateOf(0) }
+    var retryNonce by remember(video.key) { mutableIntStateOf(0) }
     var seekFeedbackText by remember(video.key) { mutableStateOf<String?>(null) }
     var seekFeedbackNonce by remember(video.key) { mutableIntStateOf(0) }
 
+    val rootFocusRequester = remember(video.key) { FocusRequester() }
     val playPauseFocusRequester = remember(video.key) { FocusRequester() }
     val retryFocusRequester = remember(video.key) { FocusRequester() }
 
@@ -146,15 +151,17 @@ internal fun FullScreenTrailerPlayerOverlay(
         }
     }
 
-    fun seekBy(deltaSeconds: Float) {
+    fun seekBy(deltaSeconds: Float, revealHud: Boolean = true) {
         val player = ytPlayer ?: return
         val maxDur = if (durationSeconds > 0f) durationSeconds else Float.MAX_VALUE
         val target = (currentSeconds + deltaSeconds).coerceIn(0f, maxDur)
         currentSeconds = target
         isEnded = false
         runCatching { player.seekTo(target) }
-        hudVisible = true
-        hudWakeNonce++
+        if (revealHud) {
+            hudVisible = true
+            hudWakeNonce++
+        }
         seekFeedbackText = if (deltaSeconds > 0f) "+${deltaSeconds.toInt()}s" else "${deltaSeconds.toInt()}s"
         seekFeedbackNonce++
     }
@@ -171,11 +178,21 @@ internal fun FullScreenTrailerPlayerOverlay(
         hasError = false
         isLoading = true
         isEnded = false
+        currentSeconds = 0f
         hudVisible = true
         hudWakeNonce++
-        ytPlayer?.let { player ->
+        val player = ytPlayer
+        if (player != null) {
             applyMuteToPlayer(player, isMuted)
             runCatching { player.loadVideo(video.key, 0f) }
+                .onFailure {
+                    ytPlayer = null
+                    durationSeconds = 0f
+                    retryNonce++
+                }
+        } else {
+            durationSeconds = 0f
+            retryNonce++
         }
     }
 
@@ -196,8 +213,8 @@ internal fun FullScreenTrailerPlayerOverlay(
         }
     }
 
-    // Release the isolated YouTubePlayerView cleanly when closing the overlay
-    DisposableEffect(video.key) {
+    // Release the isolated YouTubePlayerView cleanly when closing or rebuilding on retry
+    DisposableEffect(video.key, retryNonce) {
         onDispose {
             runCatching { ytPlayer?.pause() }
             runCatching { ytViewRef?.release() }
@@ -206,10 +223,20 @@ internal fun FullScreenTrailerPlayerOverlay(
         }
     }
 
-    // Focus the primary Play/Pause control on open (or Retry when in error state)
-    LaunchedEffect(video.key, hasError) {
-        val target = if (hasError) retryFocusRequester else playPauseFocusRequester
-        requestFocusWithRetry(focusRequester = target, maxAttempts = 12)
+    val showHudControls = hudVisible || !isPlaying || isEnded
+    val allowHudFocus = !hasError && showHudControls
+    val allowRootFocus = !hasError && !showHudControls
+
+    // Move focus between the hidden focus sink, Play/Pause control, and Retry error button
+    LaunchedEffect(video.key, hasError, allowHudFocus, allowRootFocus) {
+        when {
+            hasError -> requestFocusWithRetry(focusRequester = retryFocusRequester, maxAttempts = 12)
+            allowRootFocus -> {
+                withFrameNanos { }
+                runCatching { rootFocusRequester.requestFocus() }
+            }
+            allowHudFocus -> requestFocusWithRetry(focusRequester = playPauseFocusRequester, maxAttempts = 12)
+        }
     }
 
     // Auto-hide controls while playing
@@ -229,7 +256,7 @@ internal fun FullScreenTrailerPlayerOverlay(
     }
 
     val hudAlpha by animateFloatAsState(
-        targetValue = if (hudVisible || !isPlaying || isLoading || hasError) 1f else 0f,
+        targetValue = if (showHudControls || hasError) 1f else 0f,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "trailerPlayerHudAlpha"
     )
@@ -277,7 +304,7 @@ internal fun FullScreenTrailerPlayerOverlay(
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                     AndroidKeyEvent.KEYCODE_ENTER -> {
-                        if (!hudVisible && !hasError) {
+                        if (!showHudControls && !hasError) {
                             togglePlayPause()
                             true
                         } else {
@@ -286,8 +313,8 @@ internal fun FullScreenTrailerPlayerOverlay(
                         }
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (!hudVisible && !hasError) {
-                            seekBy(-10f)
+                        if (!showHudControls && !hasError) {
+                            seekBy(-10f, revealHud = false)
                             true
                         } else {
                             hudWakeNonce++
@@ -295,8 +322,8 @@ internal fun FullScreenTrailerPlayerOverlay(
                         }
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (!hudVisible && !hasError) {
-                            seekBy(10f)
+                        if (!showHudControls && !hasError) {
+                            seekBy(10f, revealHud = false)
                             true
                         } else {
                             hudWakeNonce++
@@ -305,10 +332,9 @@ internal fun FullScreenTrailerPlayerOverlay(
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_UP,
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (!hudVisible && !hasError) {
+                        if (!showHudControls && !hasError) {
                             hudVisible = true
                             hudWakeNonce++
-                            runCatching { playPauseFocusRequester.requestFocus() }
                             true
                         } else {
                             hudWakeNonce++
@@ -320,112 +346,123 @@ internal fun FullScreenTrailerPlayerOverlay(
             }
     ) {
         // Full-screen YouTube video surface (completely non-focusable so Compose owns D-pad & Back)
-        AndroidView(
-            factory = { ctx ->
-                NonInteractiveTrailerHost(ctx).apply {
-                    setBackgroundColor(AndroidColor.BLACK)
-                    val playerView = YouTubePlayerView(ctx).apply {
-                        enableAutomaticInitialization = false
+        key(video.key, retryNonce) {
+            AndroidView(
+                factory = { ctx ->
+                    NonInteractiveTrailerHost(ctx).apply {
                         setBackgroundColor(AndroidColor.BLACK)
-                        configureNonFocusableTrailerWebView(this)
-                    }
-                    ytViewRef = playerView
+                        val playerView = YouTubePlayerView(ctx).apply {
+                            enableAutomaticInitialization = false
+                            setBackgroundColor(AndroidColor.BLACK)
+                            configureNonFocusableTrailerWebView(this)
+                        }
+                        ytViewRef = playerView
 
-                    val options = IFramePlayerOptions.Builder(ctx.applicationContext)
-                        .controls(0)
-                        .autoplay(1)
-                        .rel(0)
-                        .ivLoadPolicy(3)
-                        .build()
+                        val options = IFramePlayerOptions.Builder(ctx.applicationContext)
+                            .controls(0)
+                            .autoplay(1)
+                            .rel(0)
+                            .ivLoadPolicy(3)
+                            .build()
 
-                    runCatching {
-                        playerView.initialize(
-                            object : AbstractYouTubePlayerListener() {
-                                override fun onReady(youTubePlayer: YouTubePlayer) {
-                                    ytPlayer = youTubePlayer
-                                    applyMuteToPlayer(youTubePlayer, isMuted)
-                                    youTubePlayer.loadVideo(video.key, 0f)
-                                }
-
-                                override fun onStateChange(
-                                    youTubePlayer: YouTubePlayer,
-                                    state: PlayerConstants.PlayerState
-                                ) {
-                                    when (state) {
-                                        PlayerConstants.PlayerState.PLAYING -> {
-                                            isLoading = false
-                                            isPlaying = true
-                                            isEnded = false
-                                            hasError = false
-                                            applyMuteToPlayer(youTubePlayer, isMuted)
-                                            // Re-verify unmute shortly after PLAYING starts in case IFrame JS resets gain
-                                            playerView.postDelayed({
-                                                if (!isMuted && ytPlayer === youTubePlayer) {
-                                                    applyMuteToPlayer(youTubePlayer, false)
-                                                }
-                                            }, 250L)
-                                        }
-                                        PlayerConstants.PlayerState.PAUSED -> {
-                                            isLoading = false
-                                            isPlaying = false
-                                            hudVisible = true
-                                        }
-                                        PlayerConstants.PlayerState.BUFFERING -> {
-                                            isLoading = true
-                                        }
-                                        PlayerConstants.PlayerState.VIDEO_CUED -> {
-                                            applyMuteToPlayer(youTubePlayer, isMuted)
-                                            youTubePlayer.play()
-                                        }
-                                        PlayerConstants.PlayerState.ENDED -> {
-                                            isLoading = false
-                                            isPlaying = false
-                                            isEnded = true
-                                            hudVisible = true
-                                        }
-                                        else -> Unit
+                        runCatching {
+                            playerView.initialize(
+                                object : AbstractYouTubePlayerListener() {
+                                    override fun onReady(youTubePlayer: YouTubePlayer) {
+                                        ytPlayer = youTubePlayer
+                                        applyMuteToPlayer(youTubePlayer, isMuted)
+                                        youTubePlayer.loadVideo(video.key, 0f)
                                     }
-                                }
 
-                                override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
-                                    currentSeconds = second
-                                }
+                                    override fun onStateChange(
+                                        youTubePlayer: YouTubePlayer,
+                                        state: PlayerConstants.PlayerState
+                                    ) {
+                                        when (state) {
+                                            PlayerConstants.PlayerState.PLAYING -> {
+                                                isLoading = false
+                                                isPlaying = true
+                                                isEnded = false
+                                                hasError = false
+                                                applyMuteToPlayer(youTubePlayer, isMuted)
+                                                // Re-verify unmute shortly after PLAYING starts in case IFrame JS resets gain
+                                                playerView.postDelayed({
+                                                    if (!isMuted && ytPlayer === youTubePlayer) {
+                                                        applyMuteToPlayer(youTubePlayer, false)
+                                                    }
+                                                }, 250L)
+                                            }
+                                            PlayerConstants.PlayerState.PAUSED -> {
+                                                isLoading = false
+                                                isPlaying = false
+                                                hudVisible = true
+                                            }
+                                            PlayerConstants.PlayerState.BUFFERING -> {
+                                                isLoading = true
+                                            }
+                                            PlayerConstants.PlayerState.VIDEO_CUED -> {
+                                                applyMuteToPlayer(youTubePlayer, isMuted)
+                                                youTubePlayer.play()
+                                            }
+                                            PlayerConstants.PlayerState.ENDED -> {
+                                                isLoading = false
+                                                isPlaying = false
+                                                isEnded = true
+                                                hudVisible = true
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
 
-                                override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
-                                    durationSeconds = duration
-                                }
+                                    override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
+                                        currentSeconds = second
+                                    }
 
-                                override fun onError(
-                                    youTubePlayer: YouTubePlayer,
-                                    error: PlayerConstants.PlayerError
-                                ) {
-                                    isLoading = false
-                                    isPlaying = false
-                                    hasError = true
-                                    hudVisible = true
-                                }
-                            },
-                            options
+                                    override fun onVideoDuration(youTubePlayer: YouTubePlayer, duration: Float) {
+                                        durationSeconds = duration
+                                    }
+
+                                    override fun onError(
+                                        youTubePlayer: YouTubePlayer,
+                                        error: PlayerConstants.PlayerError
+                                    ) {
+                                        isLoading = false
+                                        isPlaying = false
+                                        hasError = true
+                                        hudVisible = true
+                                    }
+                                },
+                                options
+                            )
+                        }.onFailure {
+                            isLoading = false
+                            hasError = true
+                            hudVisible = true
+                        }
+
+                        addView(
+                            playerView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                         )
-                    }.onFailure {
-                        isLoading = false
-                        hasError = true
-                        hudVisible = true
                     }
+                },
+                onRelease = { container -> container.removeAllViews() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusProperties { canFocus = false }
+            )
+        }
 
-                    addView(
-                        playerView,
-                        FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                    )
-                }
-            },
-            onRelease = { container -> container.removeAllViews() },
+        // Neutral focus sink while the HUD is hidden so D-pad seeks and OK presses never hit hidden buttons.
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .focusProperties { canFocus = false }
+                .focusRequester(rootFocusRequester)
+                .focusProperties { canFocus = allowRootFocus }
+                .focusable(enabled = allowRootFocus)
         )
 
         // Centered loading spinner
@@ -508,12 +545,13 @@ internal fun FullScreenTrailerPlayerOverlay(
             }
         }
 
-        // Cinema HUD overlay (kept in composition with alpha so D-pad focus never drops when hidden)
+        // Cinema HUD overlay (kept in composition with alpha, unfocusable when hidden)
         if (!hasError) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = hudAlpha }
+                    .focusProperties { canFocus = allowHudFocus }
             ) {
                 // Top scrim & video title header
                 Box(

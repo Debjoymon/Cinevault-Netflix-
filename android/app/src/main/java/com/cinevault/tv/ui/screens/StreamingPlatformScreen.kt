@@ -176,7 +176,6 @@ fun StreamingPlatformScreen(
     val continueWatching by store.continueWatching.collectAsState()
     val autoplayPreviews by app.layoutModeStore.autoplayPreviews.collectAsState()
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
-    val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
     val progressByKey = remember(continueWatching) {
         continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" }
     }
@@ -185,12 +184,18 @@ fun StreamingPlatformScreen(
     val trailerPlayerHolder = remember(sharedTrailerPlayerHolder) {
         sharedTrailerPlayerHolder ?: TrailerPreviewPlayerHolder(context.applicationContext) { app.baseOkHttpClient }
     }
-    DisposableEffect(trailerPlayerHolder, ownsTrailerHolder) {
+    val ownsPlatformPreviewKey: (String) -> Boolean = remember(platform.id) {
+        { key ->
+            key.startsWith("plat_${platform.id}_") ||
+                key.startsWith("poster_preview_pgrid_${platform.id}_")
+        }
+    }
+    DisposableEffect(trailerPlayerHolder, ownsTrailerHolder, platform.id) {
         onDispose {
             if (ownsTrailerHolder) {
                 trailerPlayerHolder.release()
             } else {
-                trailerPlayerHolder.stopAndDetach()
+                trailerPlayerHolder.stopAndDetachIf(ownsPlatformPreviewKey)
             }
         }
     }
@@ -369,7 +374,7 @@ fun StreamingPlatformScreen(
             null
         }
         if (cached != null) {
-            gridItems = cached.items
+            gridItems = cached.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
             gridPage = cached.page
             gridCanLoadMore = cached.canLoadMore
             gridError = null
@@ -395,14 +400,15 @@ fun StreamingPlatformScreen(
                 watchRegion = region,
                 monetizationTypes = platform.monetizationTypes
             )
-            gridItems = paged.items
+            val uniqueItems = paged.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
+            gridItems = uniqueItems
             gridPage = paged.page
             gridCanLoadMore = paged.hasMore
             ScreenSessionCache.putPagedMedia(
                 gridCacheKey,
                 PagedMediaSnapshot(
                     filterKey = filterKey,
-                    items = paged.items,
+                    items = uniqueItems,
                     page = paged.page,
                     canLoadMore = paged.hasMore
                 )
@@ -896,7 +902,7 @@ fun StreamingPlatformScreen(
                                     }
                                 },
                                 libraryEntry = entries["$typeKey:${item.id}"],
-                                progressItem = progressById[item.id],
+                                progressItem = progressByKey["$typeKey:${item.id}"],
                                 onClick = {
                                     lastFocusedGridKey = gridFocusKey
                                     gridFocusGuard.markRestored()
@@ -1472,7 +1478,10 @@ private fun PlatformShowcaseStage(
                 .onFocusChanged { state ->
                     isStageFocused = state.hasFocus
                     if (!state.hasFocus) {
-                        trailerPlayerHolder.stopAndDetach()
+                        trailerPlayerHolder.stopAndDetachIf { key ->
+                            key.startsWith("plat_${platform.id}_") ||
+                                key.startsWith("poster_preview_pgrid_${platform.id}_")
+                        }
                     }
                 }
                 .onPreviewKeyEvent { event ->
@@ -1545,7 +1554,10 @@ private fun PlatformShowcaseStage(
                                     if (safeActiveRow > 0) {
                                         onActiveRowChange(safeActiveRow - 1)
                                     } else {
-                                        trailerPlayerHolder.stopAndDetach()
+                                        trailerPlayerHolder.stopAndDetachIf { key ->
+                                            key.startsWith("plat_${platform.id}_") ||
+                                                key.startsWith("poster_preview_pgrid_${platform.id}_")
+                                        }
                                         onHeroActiveChange(true)
                                     }
                                 }

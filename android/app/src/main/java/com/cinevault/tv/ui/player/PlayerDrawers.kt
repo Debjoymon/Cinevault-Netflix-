@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -104,15 +105,16 @@ internal fun EpisodesDrawerDialog(
 
     LaunchedEffect(browsingSeason, episodes.size, isLoading) {
         if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
-        hasAppliedInitialFocus = true
         if (initialEpisodeIndex >= 0) {
             listState.scrollToItem(initialEpisodeIndex)
             val focused = requestFocusWithRetry(focusRequester = targetEpisodeFocus, maxAttempts = 10)
-            if (!focused) {
-                requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
+            if (focused) {
+                hasAppliedInitialFocus = true
+            } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
+                hasAppliedInitialFocus = true
             }
-        } else {
-            requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
+        } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
+            hasAppliedInitialFocus = true
         }
     }
 
@@ -134,6 +136,7 @@ internal fun EpisodesDrawerDialog(
             modifier = Modifier
                 .width(drawerWidth)
                 .fillMaxHeight()
+                .focusGroup()
                 .background(Color(0xE8181818))
                 .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
@@ -606,15 +609,16 @@ internal fun SourcesDrawerDialog(
 
     LaunchedEffect(isLoading, sources.size) {
         if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
-        hasAppliedInitialFocus = true
         if (initialSourceIndex >= 0) {
             listState.scrollToItem(initialSourceIndex)
             val focused = requestFocusWithRetry(focusRequester = activeFocus, maxAttempts = 10)
-            if (!focused) {
-                requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
+            if (focused) {
+                hasAppliedInitialFocus = true
+            } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
+                hasAppliedInitialFocus = true
             }
-        } else {
-            requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
+        } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
+            hasAppliedInitialFocus = true
         }
     }
 
@@ -643,6 +647,7 @@ internal fun SourcesDrawerDialog(
             modifier = Modifier
                 .width(drawerWidth)
                 .fillMaxHeight()
+                .focusGroup()
                 .background(Color(0xE8181818))
                 .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
@@ -703,7 +708,9 @@ internal fun SourcesDrawerDialog(
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
                 ) {
                     CineFilterDropdown(
                         label = "Source",

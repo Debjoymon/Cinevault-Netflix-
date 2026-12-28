@@ -229,10 +229,10 @@ fun SearchScreen(
         // so scrolled items remain present on frame 0 with no loading flash.
         val cached = ScreenSessionCache.getSearch()
         if (!criteriaChanged && cached != null && cached.criteriaKey == criteriaKey && cached.results.isNotEmpty()) {
-            results = cached.results
+            results = cached.results.distinctBy { "${it.mediaType ?: "m"}-${it.id}" }
             currentPage = cached.currentPage
             canLoadMore = cached.canLoadMore
-            recommendations = cached.recommendations
+            recommendations = cached.recommendations.distinctBy { "${it.mediaType ?: "m"}-${it.id}" }
             recommendationsPage = cached.recommendationsPage
             recommendationsHasMore = cached.recommendationsHasMore
             searchError = null
@@ -254,13 +254,14 @@ fun SearchScreen(
                 isSearching = true
                 try {
                     val paged = tmdb.searchPaged("", "all", null, page = 1)
-                    recommendations = paged.items
+                    val uniqueRecs = paged.items.distinctBy { "${it.mediaType ?: "m"}-${it.id}" }
+                    recommendations = uniqueRecs
                     recommendationsPage = paged.page
                     recommendationsHasMore = paged.hasMore
-                    results = paged.items
+                    results = uniqueRecs
                     currentPage = paged.page
                     canLoadMore = paged.hasMore
-                    persistSearchCache(criteriaKey, paged.items, paged.page, paged.hasMore, paged.items, paged.page, paged.hasMore)
+                    persistSearchCache(criteriaKey, uniqueRecs, paged.page, paged.hasMore, uniqueRecs, paged.page, paged.hasMore)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -289,10 +290,11 @@ fun SearchScreen(
                 category
             }
             val paged = tmdb.searchPaged(trimmed, effectiveCategory, selectedGenre, page = 1)
-            results = paged.items
+            val uniqueItems = paged.items.distinctBy { "${it.mediaType ?: "m"}-${it.id}" }
+            results = uniqueItems
             currentPage = paged.page
             canLoadMore = paged.hasMore
-            persistSearchCache(criteriaKey, paged.items, paged.page, paged.hasMore)
+            persistSearchCache(criteriaKey, uniqueItems, paged.page, paged.hasMore)
             if (criteriaChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
             }
@@ -433,39 +435,6 @@ fun SearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(start = hPad, end = hPad, top = 12.dp, bottom = 0.dp)
-            .onPreviewKeyEvent { event ->
-                // Allow hardware keyboard typing seamlessly even without a visible text box.
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.Backspace -> {
-                        if (query.isNotEmpty()) {
-                            query = query.dropLast(1)
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    Key.Spacebar -> {
-                        if (query.isNotEmpty()) {
-                            query += " "
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    else -> {
-                        val ch = event.nativeKeyEvent.unicodeChar
-                        if (ch in 32..126 && !event.nativeKeyEvent.isCtrlPressed && !event.nativeKeyEvent.isAltPressed) {
-                            query += ch.toChar().lowercaseChar()
-                            selectedGenre = null
-                            selectedGenreLabel = null
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                }
-            }
     ) {
         // Left rail: connected sharp-edge TV keypad + plain genre shortcut list
         Column(
@@ -481,6 +450,38 @@ fun SearchScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(KEY_DIVIDER)
+                    .onPreviewKeyEvent { event ->
+                        // Allow hardware keyboard typing only while focus is inside the keypad so Spacebar
+                        // still activates focused poster tiles, genre links, and action buttons.
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.Backspace -> {
+                                if (query.isNotEmpty()) {
+                                    query = query.dropLast(1)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            Key.Spacebar -> {
+                                if (query.isNotBlank() && !query.endsWith(" ")) {
+                                    query += " "
+                                }
+                                true
+                            }
+                            else -> {
+                                val ch = event.nativeKeyEvent.unicodeChar
+                                if (ch in 33..126 && !event.nativeKeyEvent.isCtrlPressed && !event.nativeKeyEvent.isAltPressed) {
+                                    query += ch.toChar().lowercaseChar()
+                                    selectedGenre = null
+                                    selectedGenreLabel = null
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        }
+                    }
                     .focusRestorer()
             ) {
                 // Top row: EXACTLY 2 wide equal keys (Space bar icon + Backspace icon)
@@ -491,7 +492,11 @@ fun SearchScreen(
                     ConnectedIconKey(
                         icon = Icons.Default.SpaceBar,
                         contentDescription = "Space",
-                        onClick = { query += " " },
+                        onClick = {
+                            if (query.isNotBlank() && !query.endsWith(" ")) {
+                                query += " "
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     ConnectedIconKey(

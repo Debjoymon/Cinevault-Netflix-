@@ -4,7 +4,6 @@ package com.cinevault.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,8 +42,6 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
-import com.cinevault.tv.LocalAnimatedVisibilityScope
-import com.cinevault.tv.LocalSharedTransitionScope
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CastMember
@@ -71,6 +68,7 @@ import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.util.PerfLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -124,10 +122,7 @@ private data class PrefetchedSourceBadges(
     val languages: List<String>
 )
 
-@OptIn(
-    ExperimentalComposeUiApi::class,
-    ExperimentalSharedTransitionApi::class
-)
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DetailScreen(
     item: MediaItem,
@@ -222,6 +217,7 @@ fun DetailScreen(
         )
     }
     var loadingEpisodes by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var seasonFetchJob by remember(uniqueMediaKey) { mutableStateOf<Job?>(null) }
     var showEpisodesMoreOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
     var episodesMoreInitialPaneName by rememberSaveable(uniqueMediaKey) {
         mutableStateOf((if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS).name)
@@ -275,21 +271,6 @@ fun DetailScreen(
     val activeProgress = activeProgressState.value
     val isPartlyWatched = activeProgress != null && activeProgress.progressFraction in 0.02..0.92
 
-    val sharedTransitionScope = LocalSharedTransitionScope.current
-    val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
-
-    val sharedPosterModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-        with(sharedTransitionScope) {
-            Modifier.sharedElement(
-                rememberSharedContentState(key = "poster-${item.id}"),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 210, easing = FastOutSlowInEasing) }
-            )
-        }
-    } else {
-        Modifier
-    }
-
     // Load core title metadata progressively (no full-screen blocking spinner)
     LaunchedEffect(uniqueMediaKey, reloadNonce) {
         loadError = null
@@ -319,16 +300,28 @@ fun DetailScreen(
                 }
                 val cachedSeasonEps = ScreenSessionCache.getEpisodes(uniqueMediaKey, targetSeason)
                 if (cachedSeasonEps != null && reloadNonce == 0) {
-                    episodes = cachedSeasonEps
-                    loadingEpisodes = false
+                    if (selectedSeason == targetSeason) {
+                        episodes = cachedSeasonEps
+                        loadingEpisodes = false
+                    }
                 } else {
-                    loadingEpisodes = episodes.isEmpty()
-                    val loaded = runCatching { tmdb.fetchSeasonEpisodes(item.id, targetSeason) }.getOrDefault(emptyList())
-                    episodes = loaded
+                    if (selectedSeason == targetSeason) {
+                        loadingEpisodes = episodes.isEmpty()
+                    }
+                    val loaded = try {
+                        tmdb.fetchSeasonEpisodes(item.id, targetSeason)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                     if (loaded.isNotEmpty()) {
                         ScreenSessionCache.putEpisodes(uniqueMediaKey, targetSeason, loaded)
                     }
-                    loadingEpisodes = false
+                    if (selectedSeason == targetSeason) {
+                        episodes = loaded
+                        loadingEpisodes = false
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -368,11 +361,13 @@ fun DetailScreen(
     val heroPlayPlan = remember(
         isTV,
         item.id,
+        uniqueMediaKey,
         activeProgress,
         isPartlyWatched,
         isTitleWatched,
         selectedSeason,
         episodes,
+        showDetail,
         seasonNumbers,
         watchedEpisodes
     ) {
@@ -403,19 +398,34 @@ fun DetailScreen(
         } else {
             val progSeason = activeProgress?.season
             val progEp = activeProgress?.episode
+            val progSeasonEpisodes = if (progSeason != null) {
+                if (episodes.any { it.seasonNumber == progSeason }) {
+                    episodes
+                } else {
+                    ScreenSessionCache.getEpisodes(uniqueMediaKey, progSeason)
+                }
+            } else {
+                null
+            }
             when {
                 isPartlyWatched && progSeason != null && progEp != null -> HeroPlayPlan(
                     label = "Resume S${progSeason}E${progEp}",
                     season = progSeason,
                     episode = progEp,
                     episodeTitle = activeProgress.episodeTitle
-                        ?: episodes.firstOrNull { it.seasonNumber == progSeason && it.episodeNumber == progEp }?.name,
+                        ?: progSeasonEpisodes?.firstOrNull { it.seasonNumber == progSeason && it.episodeNumber == progEp }?.name,
                     resumeSeconds = activeProgress.positionSeconds
                 )
                 activeProgress != null && activeProgress.progressFraction > 0.92 && progSeason != null && progEp != null -> {
-                    val nextInSeason = episodes.firstOrNull {
+                    val nextInSeason = progSeasonEpisodes?.firstOrNull {
                         it.seasonNumber == progSeason && it.episodeNumber == progEp + 1
                     }
+                    val progSeasonEpisodeCount = showDetail?.seasons
+                        ?.firstOrNull { it.seasonNumber == progSeason }
+                        ?.episodeCount
+                    val hasNextInProgSeasonByCount = progSeasonEpisodes == null &&
+                        progSeasonEpisodeCount != null &&
+                        progEp < progSeasonEpisodeCount
                     val nextSeason = seasonNumbers.firstOrNull { it > progSeason }
                     when {
                         nextInSeason != null -> HeroPlayPlan(
@@ -423,6 +433,13 @@ fun DetailScreen(
                             season = progSeason,
                             episode = nextInSeason.episodeNumber,
                             episodeTitle = nextInSeason.name,
+                            resumeSeconds = null
+                        )
+                        hasNextInProgSeasonByCount -> HeroPlayPlan(
+                            label = "Play S${progSeason}E${progEp + 1}",
+                            season = progSeason,
+                            episode = progEp + 1,
+                            episodeTitle = null,
                             resumeSeconds = null
                         )
                         nextSeason != null -> HeroPlayPlan(
@@ -1197,7 +1214,6 @@ fun DetailScreen(
             hPad = hPad,
             vPad = vPad,
             topSafePad = topSafePad,
-            sharedPosterModifier = sharedPosterModifier,
             previewBackdropRequest = previewBackdropRequest,
             backdropRequest = backdropRequest,
             logoRequest = logoRequest,
@@ -1419,22 +1435,37 @@ fun DetailScreen(
                     )
                 },
                 onSelectSeason = { seasonNum ->
+                    seasonFetchJob?.cancel()
+                    seasonFetchJob = null
                     selectedSeason = seasonNum
                     val cached = ScreenSessionCache.getEpisodes(uniqueMediaKey, seasonNum)
                     if (cached != null) {
                         episodes = cached
                         loadingEpisodes = false
                     } else {
-                        scope.launch {
-                            loadingEpisodes = true
-                            val loaded = runCatching {
-                                tmdb.fetchSeasonEpisodes(item.id, seasonNum)
-                            }.getOrDefault(emptyList())
-                            episodes = loaded
-                            if (loaded.isNotEmpty()) {
-                                ScreenSessionCache.putEpisodes(uniqueMediaKey, seasonNum, loaded)
+                        loadingEpisodes = true
+                        episodes = emptyList()
+                        seasonFetchJob = scope.launch {
+                            try {
+                                val loaded = try {
+                                    tmdb.fetchSeasonEpisodes(item.id, seasonNum)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                                if (loaded.isNotEmpty()) {
+                                    ScreenSessionCache.putEpisodes(uniqueMediaKey, seasonNum, loaded)
+                                }
+                                if (selectedSeason == seasonNum) {
+                                    episodes = loaded
+                                    loadingEpisodes = false
+                                }
+                            } finally {
+                                if (selectedSeason == seasonNum && loadingEpisodes) {
+                                    loadingEpisodes = false
+                                }
                             }
-                            loadingEpisodes = false
                         }
                     }
                 },

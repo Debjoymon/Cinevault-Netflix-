@@ -179,7 +179,9 @@ fun BrowseScreen(
 
     val entries by store.entries.collectAsState()
     val continueWatching by store.continueWatching.collectAsState()
-    val progressById = remember(continueWatching) { continueWatching.associateBy { it.tmdbId } }
+    val progressByKey = remember(continueWatching) {
+        continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" }
+    }
 
     var selectedType by rememberSaveable { mutableStateOf("all") }
     var selectedSort by rememberSaveable { mutableStateOf("popular") }
@@ -238,7 +240,7 @@ fun BrowseScreen(
         // Reuse session-cached paginated results on Back so page 2+ items stay mounted on frame 0.
         val cached = ScreenSessionCache.getPagedMedia("browse_screen")
         if (retryToken == 0 && !filterChanged && cached != null && cached.filterKey == filterKey && cached.items.isNotEmpty()) {
-            results = cached.items
+            results = cached.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
             currentPage = cached.page
             canLoadMore = cached.canLoadMore
             errorMessage = null
@@ -259,12 +261,13 @@ fun BrowseScreen(
                 sortMode = selectedSort,
                 page = 1
             )
-            results = fetched.items
+            val uniqueItems = fetched.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
+            results = uniqueItems
             currentPage = fetched.page
             canLoadMore = fetched.hasMore
             ScreenSessionCache.putPagedMedia(
                 "browse_screen",
-                PagedMediaSnapshot(filterKey, fetched.items, fetched.page, fetched.hasMore)
+                PagedMediaSnapshot(filterKey, uniqueItems, fetched.page, fetched.hasMore)
             )
             if (filterChanged && gridState.firstVisibleItemIndex > 0) {
                 gridState.scrollToItem(0)
@@ -675,7 +678,7 @@ fun BrowseScreen(
                             }
                         },
                         libraryEntry = entries["$typeKey:${item.id}"],
-                        progressItem = progressById[item.id],
+                        progressItem = progressByKey["$typeKey:${item.id}"],
                         onClick = {
                             lastFocusedCardKey = cardFocusKey
                             onOpenDetail(item)

@@ -1,7 +1,6 @@
 package com.cinevault.tv.ui.components
 
 import android.content.Context
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -90,9 +89,6 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
-import com.cinevault.tv.LocalActiveSharedCardKey
-import com.cinevault.tv.LocalAnimatedVisibilityScope
-import com.cinevault.tv.LocalSharedTransitionScope
 import com.cinevault.tv.R
 import com.cinevault.tv.data.TrailerMetadata
 import com.cinevault.tv.data.TrailerRepository
@@ -786,7 +782,6 @@ fun ShowcaseRowTV(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun ShowcaseCardNode(
     item: MediaItem,
@@ -869,22 +864,6 @@ private fun ShowcaseCardNode(
         }
     }
 
-    val sharedTransitionScope = LocalSharedTransitionScope.current
-    val animatedVisibilityScope = LocalAnimatedVisibilityScope.current
-    val activeSharedCardKey = LocalActiveSharedCardKey.current
-    val isSharedActive = activeSharedCardKey?.value == cardKey
-    val sharedArtModifier = if (isSharedActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
-        with(sharedTransitionScope) {
-            Modifier.sharedElement(
-                rememberSharedContentState(key = "poster-${item.id}"),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> tween(durationMillis = 210, easing = FastOutSlowInEasing) }
-            )
-        }
-    } else {
-        Modifier
-    }
-
     // Outer box is measured ONCE at fixed expandedWidth (plus rankSlotWidth for Top 10 rows) x cardHeight.
     // All width reveal, dim overlay, and focus border rendering happens in the GPU draw/layer phase.
     Box(
@@ -913,7 +892,6 @@ private fun ShowcaseCardNode(
             modifier = Modifier
                 .size(expandedWidth, cardHeight)
                 .align(if (rank != null) Alignment.TopEnd else Alignment.TopStart)
-                .then(sharedArtModifier)
                 .graphicsLayer {
                     val expand = expandProvider().coerceIn(0f, 1f)
                     val curW = (posterWPx + extraWPx * expand).coerceIn(0f, size.width)

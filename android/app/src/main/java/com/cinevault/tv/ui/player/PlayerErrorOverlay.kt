@@ -41,6 +41,7 @@ import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.AudioPlaybackError
 import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.ui.components.CineTVButton
+import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -70,7 +71,7 @@ internal fun AudioPlaybackErrorOverlay(
     }
 
     LaunchedEffect(error) {
-        runCatching { primaryFocus.requestFocus() }
+        requestFocusWithRetry(focusRequester = primaryFocus, maxAttempts = 10)
     }
 
     Box(

@@ -11,70 +11,27 @@ import androidx.tvprovider.media.tv.WatchNextProgram
 import com.cinevault.tv.MainActivity
 import com.cinevault.tv.model.PlaybackProgressItem
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 
 /**
  * Syncs Continue Watching progress directly with the Android TV / Google TV home-screen
  * "Watch Next" channel via AndroidX TvProvider. Safely no-ops on non-TV or pre-Oreo devices.
  */
 class WatchNextManager(private val context: Context) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Single-threaded executor ensures sync/remove/replace operations never race across profile switches.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "CineVault-WatchNextIO").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+    )
 
     fun syncWatchNext(item: PlaybackProgressItem) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         scope.launch {
-            runCatching {
-                val existingRowId = findProgramRowId(item.id)
-                val launchIntent = Intent(context, MainActivity::class.java).apply {
-                    action = Intent.ACTION_VIEW
-                    data = Uri.parse("cinevault://watch?id=${Uri.encode(item.id)}")
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-
-                val builder = WatchNextProgram.Builder()
-                    .setType(
-                        if (item.mediaType == "tv") {
-                            TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
-                        } else {
-                            TvContractCompat.WatchNextPrograms.TYPE_MOVIE
-                        }
-                    )
-                    .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
-                    .setTitle(item.title)
-                    .setInternalProviderId(item.id)
-                    .setDurationMillis((item.durationSeconds * 1000.0).toInt().coerceAtLeast(1000))
-                    .setLastPlaybackPositionMillis((item.positionSeconds * 1000.0).toInt().coerceAtLeast(0))
-                    .setLastEngagementTimeUtcMillis(item.updatedAtMillis)
-                    .setIntent(launchIntent)
-
-                if (item.mediaType == "tv") {
-                    item.season?.let { builder.setSeasonNumber(it) }
-                    item.episode?.let { builder.setEpisodeNumber(it) }
-                    item.episodeTitle?.takeIf { it.isNotBlank() }?.let { builder.setEpisodeTitle(it) }
-                }
-
-                val artUrl = item.backdropURL ?: item.posterURL
-                if (!artUrl.isNullOrBlank()) {
-                    builder.setPosterArtUri(Uri.parse(artUrl))
-                    builder.setPosterArtAspectRatio(
-                        if (item.backdropURL != null) {
-                            TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9
-                        } else {
-                            TvContractCompat.WatchNextPrograms.ASPECT_RATIO_2_3
-                        }
-                    )
-                }
-
-                val values = builder.build().toContentValues()
-                if (existingRowId != null) {
-                    val uri = ContentUris.withAppendedId(TvContractCompat.WatchNextPrograms.CONTENT_URI, existingRowId)
-                    context.contentResolver.update(uri, values, null, null)
-                } else {
-                    context.contentResolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
-                }
-            }
+            runCatching { syncWatchNextInternal(item) }
         }
     }
 
@@ -84,6 +41,92 @@ class WatchNextManager(private val context: Context) {
             runCatching {
                 val existingRowId = findProgramRowId(providerId) ?: return@runCatching
                 val uri = ContentUris.withAppendedId(TvContractCompat.WatchNextPrograms.CONTENT_URI, existingRowId)
+                context.contentResolver.delete(uri, null, null)
+            }
+        }
+    }
+
+    fun replaceAllWatchNext(items: List<PlaybackProgressItem>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        scope.launch {
+            runCatching { clearAllWatchNextInternal() }
+            for (item in items) {
+                runCatching { syncWatchNextInternal(item) }
+            }
+        }
+    }
+
+    private fun syncWatchNextInternal(item: PlaybackProgressItem) {
+        val existingRowId = findProgramRowId(item.id)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse("cinevault://watch?id=${Uri.encode(item.id)}")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+        val builder = WatchNextProgram.Builder()
+            .setType(
+                if (item.mediaType == "tv") {
+                    TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
+                } else {
+                    TvContractCompat.WatchNextPrograms.TYPE_MOVIE
+                }
+            )
+            .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
+            .setTitle(item.title)
+            .setInternalProviderId(item.id)
+            .setDurationMillis((item.durationSeconds * 1000.0).toInt().coerceAtLeast(1000))
+            .setLastPlaybackPositionMillis((item.positionSeconds * 1000.0).toInt().coerceAtLeast(0))
+            .setLastEngagementTimeUtcMillis(item.updatedAtMillis)
+            .setIntent(launchIntent)
+
+        if (item.mediaType == "tv") {
+            item.season?.let { builder.setSeasonNumber(it) }
+            item.episode?.let { builder.setEpisodeNumber(it) }
+            item.episodeTitle?.takeIf { it.isNotBlank() }?.let { builder.setEpisodeTitle(it) }
+        }
+
+        val artUrl = item.backdropURL ?: item.posterURL
+        if (!artUrl.isNullOrBlank()) {
+            builder.setPosterArtUri(Uri.parse(artUrl))
+            builder.setPosterArtAspectRatio(
+                if (item.backdropURL != null) {
+                    TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9
+                } else {
+                    TvContractCompat.WatchNextPrograms.ASPECT_RATIO_2_3
+                }
+            )
+        }
+
+        val values = builder.build().toContentValues()
+        if (existingRowId != null) {
+            val uri = ContentUris.withAppendedId(TvContractCompat.WatchNextPrograms.CONTENT_URI, existingRowId)
+            context.contentResolver.update(uri, values, null, null)
+        } else {
+            context.contentResolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+        }
+    }
+
+    private fun clearAllWatchNextInternal() {
+        val projection = arrayOf(BaseColumns._ID)
+        val ids = mutableListOf<Long>()
+        context.contentResolver.query(
+            TvContractCompat.WatchNextPrograms.CONTENT_URI,
+            projection,
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(BaseColumns._ID)
+            if (idIdx >= 0) {
+                while (cursor.moveToNext()) {
+                    ids.add(cursor.getLong(idIdx))
+                }
+            }
+        }
+        for (rowId in ids) {
+            runCatching {
+                val uri = ContentUris.withAppendedId(TvContractCompat.WatchNextPrograms.CONTENT_URI, rowId)
                 context.contentResolver.delete(uri, null, null)
             }
         }

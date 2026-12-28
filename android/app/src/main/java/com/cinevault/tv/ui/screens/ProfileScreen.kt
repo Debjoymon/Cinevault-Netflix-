@@ -1,48 +1,80 @@
 package com.cinevault.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.MAIN_PROFILE
 import com.cinevault.tv.data.Profile
 import com.cinevault.tv.data.ProfileStore
-import com.cinevault.tv.ui.components.tvDialogButtonFocusHighlight
+import com.cinevault.tv.ui.components.CineInteractiveSurface
+import com.cinevault.tv.ui.components.CineProfileAvatar
+import com.cinevault.tv.ui.components.CineProfilePalette
+import com.cinevault.tv.ui.components.CineTVButtonRole
+import com.cinevault.tv.ui.components.CineTVDialog
+import com.cinevault.tv.ui.components.CineTVDialogButton
+import com.cinevault.tv.ui.components.ScreenSessionCache
+import com.cinevault.tv.ui.components.cineProfileSwatch
 import com.cinevault.tv.ui.components.tvTextFieldFocusEscape
+import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.InterFontFamily
 
-private val AvatarColors = listOf(
-    Color(0xFF1F80E0), Color(0xFFE5A00D), Color(0xFF2FA56B), Color(0xFFD93A3A), Color(0xFF8A55D7)
-)
 private const val MAX_PROFILES = 5
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -90,65 +122,127 @@ fun ProfileScreen(
         if (managing) managing = false else onCancel?.invoke()
     }
 
+    val backdropBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(Color(0xFF14141A), Color(0xFF060608), CineObsidian),
+            radius = 1100f
+        )
+    }
+
     Column(
-        Modifier.fillMaxSize().background(Color.Black),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backdropBrush),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            if (managing) "Manage profiles" else "Who's watching?",
-            color = Color.White, fontSize = 36.sp, fontFamily = InterFontFamily
+            text = if (managing) "MANAGE PROFILES" else "PROFILES",
+            color = CineTextSecondary,
+            fontFamily = InterFontFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 2.6.sp
         )
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = if (managing) "Select a profile to edit" else "Who's watching?",
+            color = CineTextPrimary,
+            fontFamily = InterFontFamily,
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.6).sp
+        )
+        Spacer(Modifier.height(42.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(28.dp),
+            horizontalArrangement = Arrangement.spacedBy(26.dp),
             modifier = Modifier.focusRestorer()
         ) {
             profiles.forEach { p ->
                 val requester = tileRequesters.getOrPut(p.id) { FocusRequester() }
-                Tile(
+                ProfileTile(
                     name = p.name,
-                    color = AvatarColors[p.color.mod(AvatarColors.size)],
                     modifier = Modifier.focusRequester(requester),
                     onClick = {
                         if (managing) {
                             dialogOriginKey = p.id
                             editing = p
                         } else {
-                            store.activeId = p.id
-                            CineVaultApplication.instance.libraryStore.switchProfile(p.id)
+                            if (store.activeId != p.id) {
+                                store.activeId = p.id
+                                ScreenSessionCache.clearAll()
+                                CineVaultApplication.instance.libraryStore.switchProfile(p.id)
+                            }
                             onSelected()
                         }
                     }
                 ) {
-                    Face()
-                    if (managing) Icon(
-                        Icons.Default.Edit, "Edit", tint = Color.White,
-                        modifier = Modifier.fillMaxSize().background(Color(0x99000000)).padding(40.dp)
+                    CineProfileAvatar(
+                        name = p.name,
+                        colorIndex = p.color,
+                        monogramSize = 48.sp,
+                        cornerRadius = 6.dp,
+                        maxChars = 2,
+                        modifier = Modifier.fillMaxSize()
                     )
+                    if (managing) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.62f))
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(4.dp))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (profiles.size < MAX_PROFILES) {
-                Tile(
+                ProfileTile(
                     name = "Add profile",
-                    color = Color(0xFF222222),
                     modifier = Modifier.focusRequester(addProfileFocus),
                     onClick = {
                         dialogOriginKey = "__add__"
                         editing = Profile("p${System.currentTimeMillis()}", "", profiles.size)
                     }
                 ) {
-                    Icon(Icons.Default.Add, null, tint = Color.Gray, modifier = Modifier.size(56.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF131318))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add profile",
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(44.dp))
-        OutlinedButton(
-            onClick = { managing = !managing },
-            modifier = Modifier.tvDialogButtonFocusHighlight()
-        ) {
-            Text(if (managing) "Done" else "Manage profiles", color = Color.White)
-        }
+        Spacer(Modifier.height(48.dp))
+        CineTVDialogButton(
+            text = if (managing) "Done" else "Manage profiles",
+            role = if (managing) CineTVButtonRole.PRIMARY else CineTVButtonRole.SECONDARY,
+            onClick = { managing = !managing }
+        )
     }
 
     editing?.let { target ->
@@ -169,106 +263,210 @@ fun ProfileScreen(
             store.save(list)
             editing = null
         }
-        AlertDialog(
+
+        CineTVDialog(
+            title = if (exists) "Edit profile" else "New profile",
+            subtitle = "Choose a display name and monogram color.",
             onDismissRequest = { editing = null },
-            title = { Text(if (exists) "Edit profile" else "Add profile") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it.take(14) },
-                        label = { Text("Name") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                keyboardController?.hide()
-                                dialogFocusManager.moveFocus(FocusDirection.Down)
-                            }
-                        ),
-                        modifier = Modifier
-                            .focusRequester(nameFieldFocus)
-                            .tvTextFieldFocusEscape()
+            maxWidth = 540.dp,
+            content = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CineProfileAvatar(
+                        name = name.ifBlank { "P" },
+                        colorIndex = color,
+                        monogramSize = 36.sp,
+                        cornerRadius = 6.dp,
+                        maxChars = 2,
+                        modifier = Modifier.size(92.dp)
                     )
-                    OutlinedButton(
-                        onClick = { color = (color + 1) % AvatarColors.size },
-                        modifier = Modifier.tvDialogButtonFocusHighlight()
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Box(Modifier.size(24.dp).background(AvatarColors[color % AvatarColors.size]))
-                        Spacer(Modifier.width(10.dp))
-                        Text("Change colour")
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it.take(14) },
+                            label = {
+                                Text(
+                                    "Profile name",
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = CineTextPrimary,
+                                fontFamily = InterFontFamily,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            shape = RoundedCornerShape(4.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color(0xFF0A0A0D),
+                                unfocusedContainerColor = Color(0xFF0A0A0D),
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+                                focusedLabelColor = Color.White,
+                                unfocusedLabelColor = CineTextSecondary,
+                                cursorColor = Color.White
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    keyboardController?.hide()
+                                    dialogFocusManager.moveFocus(FocusDirection.Down)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(nameFieldFocus)
+                                .tvTextFieldFocusEscape()
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CineProfilePalette.indices.forEach { idx ->
+                                ProfileColorSwatch(
+                                    colorIndex = idx,
+                                    selected = color.mod(CineProfilePalette.size) == idx,
+                                    onClick = { color = idx }
+                                )
+                            }
+                        }
                     }
-                    if (exists && target.id != MAIN_PROFILE) TextButton(
+                }
+            },
+            footerStart = if (exists && target.id != MAIN_PROFILE) {
+                {
+                    CineTVDialogButton(
+                        text = "Delete profile",
+                        role = CineTVButtonRole.DESTRUCTIVE,
                         onClick = {
                             CineVaultApplication.instance.libraryStore.deleteProfileData(target.id)
                             if (store.activeId == target.id) {
                                 store.activeId = MAIN_PROFILE
+                                ScreenSessionCache.clearAll()
                                 CineVaultApplication.instance.libraryStore.switchProfile(MAIN_PROFILE)
                             }
                             commit(profiles.filterNot { it.id == target.id })
-                        },
-                        modifier = Modifier.tvDialogButtonFocusHighlight()
-                    ) { Text("Delete profile and its history") }
+                        }
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(
+            } else null,
+            actions = {
+                CineTVDialogButton(
+                    text = "Cancel",
+                    role = CineTVButtonRole.SECONDARY,
+                    onClick = { editing = null }
+                )
+                CineTVDialogButton(
+                    text = "Save",
+                    role = CineTVButtonRole.PRIMARY,
                     enabled = name.isNotBlank(),
                     onClick = {
                         val saved = target.copy(name = name.trim(), color = color)
                         commit(if (exists) profiles.map { if (it.id == saved.id) saved else it } else profiles + saved)
-                    },
-                    modifier = Modifier.tvDialogButtonFocusHighlight()
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { editing = null },
-                    modifier = Modifier.tvDialogButtonFocusHighlight()
-                ) { Text("Cancel") }
+                    }
+                )
             }
         )
     }
 }
 
 @Composable
-private fun Tile(
+private fun ProfileColorSwatch(
+    colorIndex: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val swatch = cineProfileSwatch(colorIndex)
+    val shape = RoundedCornerShape(4.dp)
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = shape,
+        containerColor = swatch.base,
+        focusedContainerColor = swatch.base,
+        borderWidth = if (selected) 2.dp else 1.dp,
+        borderColor = if (selected) Color.White else Color.White.copy(alpha = 0.22f),
+        focusedBorderWidth = 2.5.dp,
+        focusedBorderColor = Color.White,
+        glowColor = Color.Transparent,
+        focusedScale = 1.12f,
+        focusedElevation = 0.dp,
+        restingElevation = 0.dp,
+        cornerRadius = 4.dp,
+        modifier = Modifier.size(34.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(listOf(swatch.base, swatch.deep)))
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = swatch.label,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileTile(
     name: String,
-    color: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     content: @Composable BoxScope.() -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(6.dp)
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "profileTileScale"
+    )
+    val outerShape = RoundedCornerShape(8.dp)
+    val innerShape = RoundedCornerShape(6.dp)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    ) {
         Box(
-            modifier
-                .scale(if (focused) 1.12f else 1f)
-                .size(128.dp)
+            modifier = modifier
+                .size(136.dp)
                 .onFocusChanged { focused = it.isFocused }
-                .border(3.dp, if (focused) Color.White else Color.Transparent, shape)
-                .clip(shape)
-                .background(color)
+                .border(
+                    width = if (focused) 2.5.dp else 0.dp,
+                    color = if (focused) Color.White else Color.Transparent,
+                    shape = outerShape
+                )
+                .padding(4.dp)
+                .clip(innerShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
             content = content
         )
-        Spacer(Modifier.height(18.dp))
-        Text(name, color = if (focused) Color.White else Color.Gray, fontSize = 18.sp)
-    }
-}
-
-@Composable
-private fun Face() {
-    Canvas(Modifier.fillMaxSize()) {
-        val w = size.width
-        drawCircle(Color.White, w * 0.055f, Offset(w * 0.3f, w * 0.4f))
-        drawCircle(Color.White, w * 0.055f, Offset(w * 0.7f, w * 0.4f))
-        drawArc(
-            Color.White, 20f, 140f, false,
-            topLeft = Offset(w * 0.28f, w * 0.4f), size = Size(w * 0.44f, w * 0.34f),
-            style = Stroke(w * 0.055f, cap = StrokeCap.Round)
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = name,
+            color = if (focused) Color.White else CineTextSecondary,
+            fontFamily = InterFontFamily,
+            fontSize = 16.sp,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

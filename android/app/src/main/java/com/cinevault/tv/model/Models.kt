@@ -419,7 +419,7 @@ data class WatchTarget(
         get() = "${mediaType.rawValue}:$tmdbId:${season ?: 0}:${episode ?: 0}"
 }
 
-// MARK: - Continue Watching & Offline Downloads
+// MARK: - Continue Watching
 
 @Immutable
 @Serializable
@@ -495,36 +495,6 @@ data class PlaybackProgressItem(
         firstAirDate = if (resolvedMediaType == MediaType.TV && year.isNotEmpty()) "$year-01-01" else null,
         mediaType = resolvedMediaType.rawValue
     )
-}
-
-@Serializable
-enum class OfflineDownloadState {
-    DOWNLOADING,
-    COMPLETED,
-    FAILED
-}
-
-@Immutable
-@Serializable
-data class OfflineDownloadItem(
-    val id: String,
-    val tmdbId: Int,
-    val mediaType: String,
-    val title: String,
-    val subtitle: String? = null,
-    val posterPath: String? = null,
-    val sourceURLString: String,
-    val localUriString: String? = null,
-    val progress: Double = 0.0,
-    val state: OfflineDownloadState = OfflineDownloadState.DOWNLOADING,
-    val errorMessage: String? = null,
-    val downloadedAtMillis: Long = System.currentTimeMillis()
-) {
-    val posterURL: String?
-        get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
-
-    val cardPosterURL: String?
-        get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
 }
 
 // MARK: - Stremio Addon & Stream Models

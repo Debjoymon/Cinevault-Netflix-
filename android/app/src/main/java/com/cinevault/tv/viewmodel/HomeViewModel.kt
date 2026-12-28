@@ -112,6 +112,7 @@ class HomeViewModel : ViewModel() {
     private val showcaseStates = HashMap<HomeCategory, HomeShowcaseState>()
 
     private var lastLoadedApiKey: String? = null
+    private var lastObservedProfileId: String? = null
     private var lastFetchedRecSeedKeys: List<String> = emptyList()
     private var loadJob: Job? = null
     private var remainingJob: Job? = null
@@ -308,10 +309,32 @@ class HomeViewModel : ViewModel() {
             }
         }
         viewModelScope.launch {
+            store.activeProfileId.collect { profileId ->
+                if (lastObservedProfileId != null && lastObservedProfileId != profileId) {
+                    resetForProfileSwitch()
+                }
+                lastObservedProfileId = profileId
+            }
+        }
+        viewModelScope.launch {
             librarySignalsFlow.collect { signals ->
                 refreshPersonalizedRecommendations(signals.recSeeds)
             }
         }
+    }
+
+    fun resetForProfileSwitch() {
+        personalizedJob?.cancel()
+        personalizedJob = null
+        lastFetchedRecSeedKeys = emptyList()
+        _personalizedRecs.value = emptyMap()
+        _extraSlotItems.value = emptyMap()
+        _exhaustedSlots.value = emptySet()
+        _pendingFocusRestoreKey.value = null
+        _category.value = HomeCategory.HOME
+        showcaseStates.clear()
+        slotPages.clear()
+        loadingSlots.clear()
     }
 
     /**
@@ -355,7 +378,16 @@ class HomeViewModel : ViewModel() {
     }
 
     private fun refreshPersonalizedRecommendations(seeds: List<RecSeed>) {
-        if (!tmdb.hasKey || seeds.isEmpty()) return
+        if (!tmdb.hasKey) return
+        if (seeds.isEmpty()) {
+            personalizedJob?.cancel()
+            personalizedJob = null
+            if (lastFetchedRecSeedKeys.isNotEmpty() || _personalizedRecs.value.isNotEmpty()) {
+                lastFetchedRecSeedKeys = emptyList()
+                _personalizedRecs.value = emptyMap()
+            }
+            return
+        }
         val seedKeys = seeds.map { it.key }
         if (seedKeys == lastFetchedRecSeedKeys && seeds.all { _personalizedRecs.value.containsKey(it.key) }) {
             return
