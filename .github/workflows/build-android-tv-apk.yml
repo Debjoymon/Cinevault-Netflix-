@@ -18,6 +18,8 @@ env:
 jobs:
   build-android-tv:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -112,8 +114,35 @@ jobs:
             "$APKSIGNER" verify --verbose "$APK_PATH"
           fi
 
+      - name: Publish Signed APK to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RELEASE_APK="$RUNNER_TEMP/CineVault-AndroidTV-release.apk"
+          cp "android/app/build/outputs/apk/release/app-release.apk" "$RELEASE_APK"
+          COMMIT_SHORT="$(git rev-parse --short HEAD)"
+          COMMIT_SUBJECT="$(git log -1 --pretty=format:'%s')"
+          NOTES="Automated Android TV Release APK build for commit \`${COMMIT_SHORT}\` (${COMMIT_SUBJECT})."
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "$GITHUB_SHA"
+          git push -f origin refs/tags/latest
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "$RELEASE_APK" --clobber
+            gh release edit latest \
+              --title "CineVault TV (Latest Build)" \
+              --notes "$NOTES"
+          else
+            gh release create latest "$RELEASE_APK" \
+              --title "CineVault TV (Latest Build)" \
+              --notes "$NOTES" \
+              --prerelease
+          fi
+
       - name: Upload Signed CineVault Android TV Release APK
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: CineVault-AndroidTV-APK
           path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 3
