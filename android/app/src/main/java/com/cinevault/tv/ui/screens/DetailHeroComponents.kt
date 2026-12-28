@@ -301,7 +301,7 @@ internal fun DetailActionButton(
                 role = Role.Button,
                 onClick = onClick
             )
-            .padding(horizontal = 14.dp)
+            .padding(start = 14.dp, end = 18.dp)
     ) {
         Icon(
             imageVector = icon,

@@ -868,7 +868,7 @@ internal fun DetailHeroSection(
                     isPrimary = true,
                     onClick = onPlayClick,
                     modifier = Modifier
-                        .width(heroActionWidth * 0.70f)
+                        .widthIn(max = heroActionWidth)
                         .graphicsLayer { alpha = 1f - 0.40f * cinematicFadeProvider() }
                         .focusRequester(playFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("play") }
@@ -887,7 +887,7 @@ internal fun DetailHeroSection(
                     accentColor = ambientGlowColor,
                     onClick = onCastCrewStudiosClick,
                     modifier = Modifier
-                        .width(heroActionWidth)
+                        .widthIn(max = heroActionWidth)
                         .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                         .focusRequester(castCrewStudiosFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("cast") }
@@ -907,7 +907,7 @@ internal fun DetailHeroSection(
                         accentColor = ambientGlowColor,
                         onClick = onEpisodesOrTrailersClick,
                         modifier = Modifier
-                            .width(heroActionWidth)
+                            .widthIn(max = heroActionWidth)
                             .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                             .focusRequester(episodesMoreFocusRequester)
                             .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("episodes") }
@@ -927,7 +927,7 @@ internal fun DetailHeroSection(
                     accentColor = ambientGlowColor,
                     onClick = onMoreLikeThisClick,
                     modifier = Modifier
-                        .width(heroActionWidth)
+                        .widthIn(max = heroActionWidth)
                         .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                         .focusRequester(moreLikeFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("moreLike") }
@@ -946,7 +946,7 @@ internal fun DetailHeroSection(
                     accentColor = ambientGlowColor,
                     onClick = onReviewsClick,
                     modifier = Modifier
-                        .width(heroActionWidth)
+                        .widthIn(max = heroActionWidth)
                         .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                         .focusRequester(reviewsFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("reviews") }
@@ -966,7 +966,7 @@ internal fun DetailHeroSection(
                         accentColor = ambientGlowColor,
                         onClick = onRetryLoad,
                         modifier = Modifier
-                            .width(heroActionWidth)
+                            .widthIn(max = heroActionWidth)
                             .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                             .focusProperties {
                                 up = reviewsFocusRequester
