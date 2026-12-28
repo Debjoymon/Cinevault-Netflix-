@@ -984,7 +984,9 @@ class TMDBService(
         monetizationTypes: String? = null,
         minVoteAverage: Double? = null,
         companyId: Int? = null,
-        networkId: Int? = null
+        networkId: Int? = null,
+        releaseDateGte: String? = null,
+        releaseDateLte: String? = null
     ): PagedMediaResult {
         val normalizedType = when (mediaType) {
             "movie", "tv" -> mediaType
@@ -998,9 +1000,11 @@ class TMDBService(
             ?: if (providers != null) defaultWatchRegion() else null
         val monetization = monetizationTypes?.trim()?.takeIf { it.isNotEmpty() }
             ?: if (providers != null) "flatrate" else null
+        val dateGte = releaseDateGte?.trim()?.takeIf { it.isNotEmpty() }
+        val dateLte = releaseDateLte?.trim()?.takeIf { it.isNotEmpty() }
         val minVoteKey = minVoteAverage?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
         val safePage = page.coerceAtLeast(1)
-        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage|${providers.orEmpty()}|${region.orEmpty()}|${monetization.orEmpty()}|$minVoteKey|c=${companyId ?: ""}|n=${networkId ?: ""}"
+        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage|${providers.orEmpty()}|${region.orEmpty()}|${monetization.orEmpty()}|$minVoteKey|c=${companyId ?: ""}|n=${networkId ?: ""}|g=${dateGte.orEmpty()}|l=${dateLte.orEmpty()}"
         discoverCache.get(cacheKey)?.let { return it }
 
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -1034,6 +1038,13 @@ class TMDBService(
                 else -> {
                     params["sort_by"] = "popularity.desc"
                 }
+            }
+            if (dateGte != null) {
+                params[if (isTv) "first_air_date.gte" else "primary_release_date.gte"] = dateGte
+            }
+            if (dateLte != null) {
+                val lteKey = if (isTv) "first_air_date.lte" else "primary_release_date.lte"
+                params[lteKey] = params[lteKey]?.let { existing -> minOf(existing, dateLte) } ?: dateLte
             }
             if (minVoteAverage != null) {
                 params["vote_average.gte"] = String.format(Locale.US, "%.1f", minVoteAverage)

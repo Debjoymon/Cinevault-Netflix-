@@ -1,5 +1,9 @@
 package com.cinevault.tv.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -29,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,10 +48,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -55,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.imageLoader
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
@@ -82,9 +95,12 @@ import com.cinevault.tv.ui.theme.CineSurfaceHover
 import com.cinevault.tv.ui.theme.CineTextBody
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
+import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 @Immutable
 private data class LanguageOption(
@@ -99,6 +115,30 @@ private data class BrowseGenreOption(
     val movieGenres: String,
     val tvGenres: String
 )
+
+@Immutable
+private data class BrowseYearOption(
+    val id: String?,
+    val label: String,
+    val displayLabel: String,
+    val dateGte: String?,
+    val dateLte: String?
+)
+
+private fun buildBrowseYearOptions(): List<BrowseYearOption> {
+    val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+    val prevYear = currentYear - 1
+    return listOf(
+        BrowseYearOption(null, "All Years", "All", null, null),
+        BrowseYearOption("$currentYear", "$currentYear", "$currentYear", "$currentYear-01-01", "$currentYear-12-31"),
+        BrowseYearOption("$prevYear", "$prevYear", "$prevYear", "$prevYear-01-01", "$prevYear-12-31"),
+        BrowseYearOption("2020s", "2020s", "2020s", "2020-01-01", "2029-12-31"),
+        BrowseYearOption("2010s", "2010s", "2010s", "2010-01-01", "2019-12-31"),
+        BrowseYearOption("2000s", "2000s", "2000s", "2000-01-01", "2009-12-31"),
+        BrowseYearOption("1990s", "1990s", "1990s", "1990-01-01", "1999-12-31"),
+        BrowseYearOption("classic", "Classic (<1990)", "Classic", null, "1989-12-31")
+    )
+}
 
 private val languageOptions = listOf(
     LanguageOption(null, "All Languages"),
@@ -169,11 +209,12 @@ fun BrowseScreen(
     var selectedSort by rememberSaveable { mutableStateOf("popular") }
     var selectedLang by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedHubId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedYearId by rememberSaveable { mutableStateOf<String?>(null) }
     var lastLoadedFilterKey by rememberSaveable { mutableStateOf("") }
     var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val initialFilterKey = remember {
-        "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}"
+        "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}|${selectedYearId.orEmpty()}"
     }
     val initialCached = remember { ScreenSessionCache.getPagedMedia("browse_screen") }
     val cacheMatchesInitial = initialCached != null && initialCached.filterKey == initialFilterKey
@@ -201,6 +242,8 @@ fun BrowseScreen(
     val typeLabels = remember { browseTypes.map { it.second } }
     val genreLabels = remember { listOf("All Genres") + browseGenreOptions.map { it.label } }
     val languageLabels = remember { languageOptions.map { it.label } }
+    val yearOptions = remember { buildBrowseYearOptions() }
+    val yearLabels = remember(yearOptions) { yearOptions.map { it.label } }
     val sortLabels = remember { browseSorts.map { it.second } }
 
     val selectedTypeLabel = remember(selectedType) {
@@ -216,7 +259,12 @@ fun BrowseScreen(
         browseGenreOptions.firstOrNull { it.id == selectedHubId }
     }
     val selectedGenreLabel = selectedGenre?.label ?: "All Genres"
-    val hasActiveFilters = selectedType != "all" || selectedSort != "popular" || selectedLang != null || selectedHubId != null
+    val selectedYearOption = remember(selectedYearId, yearOptions) {
+        yearOptions.firstOrNull { it.id == selectedYearId }
+    }
+    val selectedYearLabel = selectedYearOption?.label ?: "All Years"
+    val selectedYearDisplay = selectedYearOption?.displayLabel ?: "All"
+    val hasActiveFilters = selectedType != "all" || selectedSort != "popular" || selectedLang != null || selectedHubId != null || selectedYearId != null
 
     LaunchedEffect(focusContentTrigger) {
         if (focusContentTrigger > 0) {
@@ -228,8 +276,8 @@ fun BrowseScreen(
         }
     }
 
-    LaunchedEffect(selectedType, selectedSort, selectedLang, selectedHubId, retryToken) {
-        val filterKey = "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}"
+    LaunchedEffect(selectedType, selectedSort, selectedLang, selectedHubId, selectedYearId, retryToken) {
+        val filterKey = "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}|${selectedYearId.orEmpty()}"
         val filterChanged = lastLoadedFilterKey.isNotEmpty() && lastLoadedFilterKey != filterKey
         lastLoadedFilterKey = filterKey
         if (filterChanged) {
@@ -259,7 +307,9 @@ fun BrowseScreen(
                 movieGenreIds = selectedGenre?.movieGenres,
                 tvGenreIds = selectedGenre?.tvGenres,
                 sortMode = selectedSort,
-                page = 1
+                page = 1,
+                releaseDateGte = selectedYearOption?.dateGte,
+                releaseDateLte = selectedYearOption?.dateLte
             )
             val uniqueItems = fetched.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
             results = uniqueItems
@@ -328,6 +378,7 @@ fun BrowseScreen(
         val sortSnap = selectedSort
         val langSnap = selectedLang
         val genreSnap = selectedGenre
+        val yearSnap = selectedYearOption
         isLoadingMore = true
         scope.launch {
             try {
@@ -337,16 +388,18 @@ fun BrowseScreen(
                     movieGenreIds = genreSnap?.movieGenres,
                     tvGenreIds = genreSnap?.tvGenres,
                     sortMode = sortSnap,
-                    page = nextPage
+                    page = nextPage,
+                    releaseDateGte = yearSnap?.dateGte,
+                    releaseDateLte = yearSnap?.dateLte
                 )
-                if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == genreSnap?.id) {
+                if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == genreSnap?.id && selectedYearId == yearSnap?.id) {
                     val existingKeys = results.mapTo(HashSet(results.size)) { "${it.mediaType ?: "m"}:${it.id}" }
                     val uniqueMore = more.items.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
                     val updated = results + uniqueMore
                     results = updated
                     currentPage = more.page
                     canLoadMore = more.hasMore && uniqueMore.isNotEmpty()
-                    val filterKey = "$typeSnap|$sortSnap|${langSnap.orEmpty()}|${genreSnap?.id.orEmpty()}"
+                    val filterKey = "$typeSnap|$sortSnap|${langSnap.orEmpty()}|${genreSnap?.id.orEmpty()}|${yearSnap?.id.orEmpty()}"
                     ScreenSessionCache.putPagedMedia(
                         "browse_screen",
                         PagedMediaSnapshot(filterKey, updated, currentPage, canLoadMore)
@@ -385,6 +438,7 @@ fun BrowseScreen(
         selectedSort = "popular"
         selectedLang = null
         selectedHubId = null
+        selectedYearId = null
         lastFocusedCardKey = null
         scope.launch {
             if (gridState.firstVisibleItemIndex > 0) {
@@ -395,96 +449,214 @@ fun BrowseScreen(
         }
     }
 
+    val focusedAmbientItem = remember(results, lastFocusedCardKey) {
+        val focused = lastFocusedCardKey?.let { key ->
+            results.firstOrNull { item ->
+                val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                "${typeKey}_${item.id}" == key
+            }
+        }
+        focused ?: results.firstOrNull()
+    }
+    val ambientItemKey = focusedAmbientItem?.let { "${it.resolvedMediaType.rawValue}:${it.id}" }
+    val ambientImageUrl = focusedAmbientItem?.cardPosterURL
+        ?: focusedAmbientItem?.posterURL
+        ?: focusedAmbientItem?.cardBackdropURL
+    var activeAmbientColor by remember { mutableStateOf(Color.Transparent) }
+    LaunchedEffect(ambientItemKey, ambientImageUrl) {
+        if (ambientItemKey == null) {
+            activeAmbientColor = Color.Transparent
+            return@LaunchedEffect
+        }
+        val cached = PosterColorExtractor.cachedPalette(ambientItemKey)
+        if (cached != null) {
+            activeAmbientColor = cached.accentColor
+        } else if (!ambientImageUrl.isNullOrBlank()) {
+            delay(120L)
+            val extracted = PosterColorExtractor.extractPalette(
+                context = context,
+                imageLoader = context.imageLoader,
+                cacheKey = ambientItemKey,
+                url = ambientImageUrl
+            )
+            if (extracted != null) {
+                activeAmbientColor = extracted.accentColor
+            }
+        }
+    }
+    val animatedAmbientColor by animateColorAsState(
+        targetValue = activeAmbientColor,
+        animationSpec = tween(durationMillis = 640, easing = FastOutSlowInEasing),
+        label = "browseAmbientGlow"
+    )
+
+    val isGridScrolled by remember(gridState) {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 16
+        }
+    }
+    val scrollVeilAlpha by animateFloatAsState(
+        targetValue = if (isGridScrolled) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "browseScrollVeilAlpha"
+    )
+
     val viewport = LocalTVViewport.current
     val hPad = viewport.horizontalPadding
     val browseShimmerPhase = if (isLoading) rememberCineShimmerPhase() else null
+    val dockShape = CineShapes.Dialog
 
-    ProvideTVStableScroll {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
-            contentPadding = PaddingValues(
-                start = hPad,
-                end = hPad,
-                top = 4.dp,
-                bottom = viewport.verticalPadding + 8.dp
-            ),
-            horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
-            verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CineObsidian)
+    ) {
+        // Pure draw-phase ambient cinema glow tinted from the focused poster
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(CineObsidian)
-                .focusRestorer()
-        ) {
-            item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 6.dp)
-                        .focusGroup()
-                        .focusRestorer()
-                        .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
-                                onMoveToTopNav()
-                            } else {
-                                false
-                            }
-                        }
-                ) {
-                    CineFilterDropdown(
-                        label = "Type",
-                        selectedOption = selectedTypeLabel,
-                        options = typeLabels,
-                        onSelectOption = { label ->
-                            browseTypes.firstOrNull { it.second == label }?.first?.let { selectedType = it }
-                        },
-                        triggerFocusRequester = firstFilterFocus,
-                        isActive = isRouteActive,
-                        isFiltered = selectedType != "all",
-                        accentColor = Color.White
-                    )
-                    CineFilterDropdown(
-                        label = "Genre",
-                        selectedOption = selectedGenreLabel,
-                        selectedDisplayText = selectedGenre?.label ?: "All",
-                        options = genreLabels,
-                        onSelectOption = { label ->
-                            selectedHubId = browseGenreOptions.firstOrNull { it.label == label }?.id
-                        },
-                        isActive = isRouteActive,
-                        isFiltered = selectedHubId != null,
-                        accentColor = Color.White
-                    )
-                    CineFilterDropdown(
-                        label = "Language",
-                        selectedOption = selectedLangLabel,
-                        selectedDisplayText = if (selectedLang == null) "All" else selectedLangLabel,
-                        options = languageLabels,
-                        onSelectOption = { label ->
-                            languageOptions.firstOrNull { it.label == label }?.let { selectedLang = it.code }
-                        },
-                        isActive = isRouteActive,
-                        isFiltered = selectedLang != null,
-                        accentColor = Color.White
-                    )
-                    CineFilterDropdown(
-                        label = "Sort",
-                        selectedOption = selectedSortLabel,
-                        options = sortLabels,
-                        onSelectOption = { label ->
-                            browseSorts.firstOrNull { it.second == label }?.first?.let { selectedSort = it }
-                        },
-                        isActive = isRouteActive,
-                        isFiltered = selectedSort != "popular",
-                        accentColor = Color.White
-                    )
-                    if (hasActiveFilters) {
-                        BrowseResetChip(onClick = ::resetFilters)
+                .drawBehind {
+                    val glow = animatedAmbientColor
+                    if (glow.alpha > 0.005f) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to glow.copy(alpha = 0.16f),
+                                    0.45f to glow.copy(alpha = 0.06f),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.50f, size.height * 0.12f),
+                                radius = size.maxDimension * 0.58f
+                            )
+                        )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to glow.copy(alpha = 0.07f),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.15f, size.height * 0.25f),
+                                radius = size.maxDimension * 0.42f
+                            )
+                        )
                     }
                 }
-            }
+        )
+
+        ProvideTVStableScroll {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
+                contentPadding = PaddingValues(
+                    start = hPad,
+                    end = hPad,
+                    top = 4.dp,
+                    bottom = viewport.verticalPadding + 8.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+                verticalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRestorer()
+            ) {
+                item(key = "browse_header", span = { GridItemSpan(maxLineSpan) }, contentType = "browse_header") {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 6.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(dockShape)
+                                .background(CineSurfaceElevated.copy(alpha = 0.78f), dockShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), dockShape)
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        topLeft = Offset.Zero,
+                                        size = Size(size.width, 1.dp.toPx())
+                                    )
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .focusGroup()
+                                .focusRestorer()
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                        onMoveToTopNav()
+                                    } else {
+                                        false
+                                    }
+                                }
+                        ) {
+                            CineFilterDropdown(
+                                label = "Type",
+                                selectedOption = selectedTypeLabel,
+                                options = typeLabels,
+                                onSelectOption = { label ->
+                                    browseTypes.firstOrNull { it.second == label }?.first?.let { selectedType = it }
+                                },
+                                triggerFocusRequester = firstFilterFocus,
+                                isActive = isRouteActive,
+                                isFiltered = selectedType != "all",
+                                accentColor = CineAccentRed
+                            )
+                            CineFilterDropdown(
+                                label = "Genre",
+                                selectedOption = selectedGenreLabel,
+                                selectedDisplayText = selectedGenre?.label ?: "All",
+                                options = genreLabels,
+                                onSelectOption = { label ->
+                                    selectedHubId = browseGenreOptions.firstOrNull { it.label == label }?.id
+                                },
+                                isActive = isRouteActive,
+                                isFiltered = selectedHubId != null,
+                                accentColor = CineAccentRed
+                            )
+                            CineFilterDropdown(
+                                label = "Language",
+                                selectedOption = selectedLangLabel,
+                                selectedDisplayText = if (selectedLang == null) "All" else selectedLangLabel,
+                                options = languageLabels,
+                                onSelectOption = { label ->
+                                    languageOptions.firstOrNull { it.label == label }?.let { selectedLang = it.code }
+                                },
+                                isActive = isRouteActive,
+                                isFiltered = selectedLang != null,
+                                accentColor = CineAccentRed
+                            )
+                            CineFilterDropdown(
+                                label = "Year",
+                                selectedOption = selectedYearLabel,
+                                selectedDisplayText = selectedYearDisplay,
+                                options = yearLabels,
+                                onSelectOption = { label ->
+                                    selectedYearId = yearOptions.firstOrNull { it.label == label }?.id
+                                },
+                                isActive = isRouteActive,
+                                isFiltered = selectedYearId != null,
+                                accentColor = CineAccentRed
+                            )
+                            CineFilterDropdown(
+                                label = "Sort",
+                                selectedOption = selectedSortLabel,
+                                options = sortLabels,
+                                onSelectOption = { label ->
+                                    browseSorts.firstOrNull { it.second == label }?.first?.let { selectedSort = it }
+                                },
+                                isActive = isRouteActive,
+                                isFiltered = selectedSort != "popular",
+                                accentColor = CineAccentRed
+                            )
+                            if (hasActiveFilters) {
+                                BrowseResetChip(onClick = ::resetFilters)
+                            }
+                        }
+                    }
+                }
 
             when {
                 isLoading -> {
@@ -607,7 +779,26 @@ fun BrowseScreen(
                     }
                 }
             }
+            }
         }
+
+        // Smooth top-edge fade veil so scrolled posters melt cleanly below the top navigation
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(36.dp)
+                .graphicsLayer { alpha = scrollVeilAlpha }
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to CineObsidian,
+                            0.55f to CineObsidian.copy(alpha = 0.65f),
+                            1.0f to Color.Transparent
+                        )
+                    )
+                )
+        )
     }
 }
 
