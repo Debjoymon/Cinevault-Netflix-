@@ -21,14 +21,22 @@ val InterFontFamily = FontFamily(
     Font(R.font.inter_black, FontWeight.Black)
 )
 
+val DisplayFontFamily = FontFamily(
+    Font(R.font.outfit_medium, FontWeight.Medium),
+    Font(R.font.outfit_semibold, FontWeight.SemiBold),
+    Font(R.font.outfit_bold, FontWeight.Bold),
+    Font(R.font.outfit_extrabold, FontWeight.ExtraBold),
+    Font(R.font.outfit_black, FontWeight.Black)
+)
+
 private val BaseM3Typography = androidx.compose.material3.Typography()
 private val CineVaultMaterial3Typography = androidx.compose.material3.Typography(
-    displayLarge = BaseM3Typography.displayLarge.copy(fontFamily = InterFontFamily),
-    displayMedium = BaseM3Typography.displayMedium.copy(fontFamily = InterFontFamily),
-    displaySmall = BaseM3Typography.displaySmall.copy(fontFamily = InterFontFamily),
-    headlineLarge = BaseM3Typography.headlineLarge.copy(fontFamily = InterFontFamily),
-    headlineMedium = BaseM3Typography.headlineMedium.copy(fontFamily = InterFontFamily),
-    headlineSmall = BaseM3Typography.headlineSmall.copy(fontFamily = InterFontFamily),
+    displayLarge = BaseM3Typography.displayLarge.copy(fontFamily = DisplayFontFamily),
+    displayMedium = BaseM3Typography.displayMedium.copy(fontFamily = DisplayFontFamily),
+    displaySmall = BaseM3Typography.displaySmall.copy(fontFamily = DisplayFontFamily),
+    headlineLarge = BaseM3Typography.headlineLarge.copy(fontFamily = DisplayFontFamily),
+    headlineMedium = BaseM3Typography.headlineMedium.copy(fontFamily = DisplayFontFamily),
+    headlineSmall = BaseM3Typography.headlineSmall.copy(fontFamily = DisplayFontFamily),
     titleLarge = BaseM3Typography.titleLarge.copy(fontFamily = InterFontFamily),
     titleMedium = BaseM3Typography.titleMedium.copy(fontFamily = InterFontFamily),
     titleSmall = BaseM3Typography.titleSmall.copy(fontFamily = InterFontFamily),
@@ -42,12 +50,12 @@ private val CineVaultMaterial3Typography = androidx.compose.material3.Typography
 
 private val BaseTvTypography = TvTypography()
 private val CineVaultTVTypography = TvTypography(
-    displayLarge = BaseTvTypography.displayLarge.copy(fontFamily = InterFontFamily),
-    displayMedium = BaseTvTypography.displayMedium.copy(fontFamily = InterFontFamily),
-    displaySmall = BaseTvTypography.displaySmall.copy(fontFamily = InterFontFamily),
-    headlineLarge = BaseTvTypography.headlineLarge.copy(fontFamily = InterFontFamily),
-    headlineMedium = BaseTvTypography.headlineMedium.copy(fontFamily = InterFontFamily),
-    headlineSmall = BaseTvTypography.headlineSmall.copy(fontFamily = InterFontFamily),
+    displayLarge = BaseTvTypography.displayLarge.copy(fontFamily = DisplayFontFamily),
+    displayMedium = BaseTvTypography.displayMedium.copy(fontFamily = DisplayFontFamily),
+    displaySmall = BaseTvTypography.displaySmall.copy(fontFamily = DisplayFontFamily),
+    headlineLarge = BaseTvTypography.headlineLarge.copy(fontFamily = DisplayFontFamily),
+    headlineMedium = BaseTvTypography.headlineMedium.copy(fontFamily = DisplayFontFamily),
+    headlineSmall = BaseTvTypography.headlineSmall.copy(fontFamily = DisplayFontFamily),
     titleLarge = BaseTvTypography.titleLarge.copy(fontFamily = InterFontFamily),
     titleMedium = BaseTvTypography.titleMedium.copy(fontFamily = InterFontFamily),
     titleSmall = BaseTvTypography.titleSmall.copy(fontFamily = InterFontFamily),
@@ -62,8 +70,13 @@ private val CineVaultTVTypography = TvTypography(
 val CineObsidian = Color(0xFF000000)
 val CineCard = Color(0xFF141414)
 val CineSurface = Color(0xFF1F1F1F)
-val CineAccentRed = Color(0xFFE50914)
-val CineRedMuted = Color(0x26E50914)
+val CineAccentRed = Color(0xFFE8A317)
+val CineRedMuted = Color(0x26E8A317)
+val CineAccent = CineAccentRed
+val CineAccentMuted = CineRedMuted
+val CineOnAccent = CineObsidian
+val CineAccentDeep = Color(0xFFB87D0B)
+val CineAccentBright = Color(0xFFF6BE4F)
 val CineCrispWhite = Color(0xFFFFFFFF)
 val CineTextPrimary = Color(0xFFFFFFFF)
 val CineTextSecondary = Color(0xFFB3B3B3)
@@ -114,7 +127,7 @@ object CineShapes {
 
 private val CineVaultDarkScheme = darkColorScheme(
     primary = CineAccentRed,
-    onPrimary = CineCrispWhite,
+    onPrimary = CineOnAccent,
     secondary = CineCrispWhite,
     onSecondary = CineObsidian,
     background = CineObsidian,
@@ -128,7 +141,7 @@ private val CineVaultDarkScheme = darkColorScheme(
 
 private val CineVaultMaterial3DarkScheme = androidx.compose.material3.darkColorScheme(
     primary = CineAccentRed,
-    onPrimary = CineCrispWhite,
+    onPrimary = CineOnAccent,
     secondary = CineCrispWhite,
     onSecondary = CineObsidian,
     background = CineObsidian,

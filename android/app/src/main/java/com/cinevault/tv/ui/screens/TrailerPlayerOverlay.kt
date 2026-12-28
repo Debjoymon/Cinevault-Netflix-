@@ -78,6 +78,7 @@ import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.player.NonInteractiveTrailerHost
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
@@ -591,7 +592,7 @@ internal fun FullScreenTrailerPlayerOverlay(
                             ) {
                                 Text(
                                     text = videoTypeLabel,
-                                    color = Color.White,
+                                    color = CineOnAccent,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1

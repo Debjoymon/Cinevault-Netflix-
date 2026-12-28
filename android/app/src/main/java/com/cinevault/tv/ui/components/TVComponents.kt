@@ -111,6 +111,7 @@ import com.cinevault.tv.ui.theme.CineBackgroundDeep
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineSurfaceElevated
@@ -338,7 +339,7 @@ fun CineTVButton(
     enabled: Boolean = true
 ) {
     val container = if (isPrimary) accentColor else CineSurface
-    val primaryContent = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
+    val primaryContent = if (accentColor.luminance() > 0.35f) CineObsidian else Color.White
     val content = if (isPrimary) primaryContent else CineTextPrimary
     val pillShape = CineShapes.Control
 
@@ -386,7 +387,7 @@ fun CineTVIconButton(
     accentColor: Color = CineAccentRed
 ) {
     val bg = if (isActive) accentColor else CineSurface.copy(alpha = 0.85f)
-    val activeFg = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
+    val activeFg = if (accentColor.luminance() > 0.35f) CineObsidian else Color.White
     val fg = if (isActive) activeFg else CineTextPrimary
 
     CineInteractiveSurface(
@@ -417,7 +418,7 @@ fun CineChip(
     accentColor: Color = CineAccentRed
 ) {
     val pillShape = CineShapes.Control
-    val selectedContentColor = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
+    val selectedContentColor = if (accentColor.luminance() > 0.35f) CineObsidian else Color.White
 
     CineInteractiveSurface(
         onClick = onClick,
@@ -1083,8 +1084,8 @@ fun MoviePosterCardTV(
                             .background(CineAccentRed)
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
-                        Text("$personalRating/10", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Star, contentDescription = null, tint = CineOnAccent, modifier = Modifier.size(11.dp))
+                        Text("$personalRating/10", color = CineOnAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 } else if (showRatingBadge && (item.voteAverage ?: 0.0) > 0.0) {
                     Row(

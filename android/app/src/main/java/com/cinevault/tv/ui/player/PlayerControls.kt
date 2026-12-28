@@ -76,6 +76,7 @@ import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.tvFocusHighlight
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineOverlayScrim
 import com.cinevault.tv.ui.theme.CineOverlayScrimStrong
 import com.cinevault.tv.ui.theme.CineShapes
@@ -564,7 +565,7 @@ internal fun UpNextTVCard(
                         )
                         Text(
                             text = "in ${countdown}s",
-                            color = Color.White,
+                            color = CineOnAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier

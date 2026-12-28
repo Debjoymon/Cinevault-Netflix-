@@ -54,6 +54,7 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineSurfaceHover
 import com.cinevault.tv.ui.theme.CineSurfaceMuted
@@ -418,7 +419,7 @@ private fun SourceExcludedTagsDialog(
                     var clearFocused by remember { mutableStateOf(false) }
                     Text(
                         text = "Clear (${excludedTags.size})",
-                        color = if (clearFocused) Color.White else CineAccentRed,
+                        color = if (clearFocused) CineOnAccent else CineAccentRed,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
@@ -553,7 +554,7 @@ private fun SourcePreferredLanguagesDialog(
                     var clearFocused by remember { mutableStateOf(false) }
                     Text(
                         text = "Clear",
-                        color = if (clearFocused) Color.White else CineAccentRed,
+                        color = if (clearFocused) CineOnAccent else CineAccentRed,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
@@ -686,7 +687,7 @@ private fun SourceExcludedProvidersDialog(
                     var clearFocused by remember { mutableStateOf(false) }
                     Text(
                         text = "Show All",
-                        color = if (clearFocused) Color.White else CineAccentRed,
+                        color = if (clearFocused) CineOnAccent else CineAccentRed,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier

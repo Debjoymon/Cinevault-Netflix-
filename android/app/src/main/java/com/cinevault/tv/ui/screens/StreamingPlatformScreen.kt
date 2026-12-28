@@ -128,6 +128,7 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.viewmodel.HomeRow
 import kotlinx.coroutines.CancellationException
@@ -1863,6 +1864,7 @@ private fun PlatformShowcaseTopBar(
             text = platform.name,
             color = Color.White,
             fontSize = 20.sp,
+            fontFamily = DisplayFontFamily,
             fontWeight = FontWeight.Black,
             letterSpacing = (-0.4).sp,
             maxLines = 1,

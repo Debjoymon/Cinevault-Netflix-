@@ -75,6 +75,7 @@ import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import com.cinevault.tv.ui.theme.CineSurfaceElevated
 import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
@@ -528,6 +529,7 @@ fun PersonScreen(
                             color = Color.White,
                             fontSize = 26.sp,
                             lineHeight = 31.sp,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,

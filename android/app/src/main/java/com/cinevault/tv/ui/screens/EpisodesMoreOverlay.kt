@@ -81,6 +81,7 @@ import com.cinevault.tv.ui.theme.CineSuccess
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.delay
 
 private val OverlayLeftScrim = Brush.horizontalGradient(
@@ -368,6 +369,7 @@ internal fun EpisodesMoreOverlay(
                             color = Color.White,
                             fontSize = 30.sp,
                             lineHeight = 34.sp,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Black,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

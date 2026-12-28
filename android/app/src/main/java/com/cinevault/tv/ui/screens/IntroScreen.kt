@@ -1,20 +1,19 @@
 package com.cinevault.tv.ui.screens
 
-import android.media.MediaPlayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -22,78 +21,55 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.cinevault.tv.R
-import com.cinevault.tv.ui.theme.CineAccentRed
-import com.cinevault.tv.ui.theme.InterFontFamily
+import com.cinevault.tv.ui.theme.CineAccent
+import com.cinevault.tv.ui.theme.CineCrispWhite
+import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
+import com.cinevault.tv.ui.theme.DisplayFontFamily
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-
-private val IntroRed = CineAccentRed
+import kotlinx.coroutines.launch
 
 @Composable
 fun IntroScreen(onFinished: () -> Unit) {
     val finished by rememberUpdatedState(onFinished)
-    val word = remember { Animatable(0f) }   // "CineVault" visibility
-    val draw = remember { Animatable(0f) }   // C drawing itself
-    val zoom = remember { Animatable(0f) }   // fly into the C
-    val screen = remember { Animatable(1f) } // fade to the app
+    val reveal = remember { Animatable(0f) }
+    val ruleProgress = remember { Animatable(0f) }
+    val screen = remember { Animatable(1f) }
     val introFocusRequester = remember { FocusRequester() }
 
     // Ignore Back button presses while the launch intro is playing.
     BackHandler(enabled = true) { }
-
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val sound = remember(context) {
-        runCatching { MediaPlayer.create(context, R.raw.intro_sound) }.getOrNull()
-    }
-    DisposableEffect(lifecycleOwner, sound) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                runCatching {
-                    if (sound?.isPlaying == true) {
-                        sound.pause()
-                    }
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            runCatching { sound?.release() }
-        }
-    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { introFocusRequester.requestFocus() }
     }
 
+    // Short, quiet cinema opening (~1.4s total)
     LaunchedEffect(Unit) {
-        delay(200)
-        word.animateTo(1f, tween(600, easing = FastOutSlowInEasing))
-        delay(700)
-        word.animateTo(0f, tween(300))
-        runCatching { sound?.start() }
-        draw.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
-        delay(350)
-        zoom.animateTo(1f, tween(650, easing = FastOutLinearInEasing))
-        screen.animateTo(0f, tween(250))
+        delay(100)
+        coroutineScope {
+            launch {
+                reveal.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+            }
+            launch {
+                delay(180)
+                ruleProgress.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+            }
+        }
+        delay(460)
+        screen.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
         finished()
     }
 
@@ -104,44 +80,47 @@ fun IntroScreen(onFinished: () -> Unit) {
             .onPreviewKeyEvent { true }
             .focusable()
             .graphicsLayer { alpha = screen.value }
-            .background(Color.Black),
+            .background(CineObsidian),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = "CineVault",
-            color = IntroRed,
-            fontSize = 72.sp,
-            fontFamily = InterFontFamily,
-            fontWeight = FontWeight.Black,
-            modifier = Modifier.graphicsLayer {
-                alpha = word.value
-                val s = 0.85f + 0.15f * word.value
-                scaleX = s
-                scaleY = s
-            }
-        )
-        Canvas(
+        Box(
             modifier = Modifier
-                .size(220.dp)
-                .graphicsLayer {
-                    val s = 1f + 11f * zoom.value
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            CineAccent.copy(alpha = 0.14f * reveal.value),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "CINEVAULT",
+                color = CineCrispWhite,
+                fontSize = 52.sp,
+                fontFamily = DisplayFontFamily,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (10f - 5f * reveal.value).sp,
+                modifier = Modifier.graphicsLayer {
+                    alpha = reveal.value
+                    val s = 0.97f + 0.03f * reveal.value
                     scaleX = s
                     scaleY = s
-                    alpha = 1f - zoom.value
                 }
-        ) {
-            if (draw.value > 0f) {
-                val stroke = size.minDimension * 0.22f
-                drawArc(
-                    color = IntroRed,
-                    startAngle = 320f,
-                    sweepAngle = -280f * draw.value,
-                    useCenter = false,
-                    topLeft = Offset(stroke / 2, stroke / 2),
-                    size = Size(size.width - stroke, size.height - stroke),
-                    style = Stroke(width = stroke, cap = StrokeCap.Butt)
-                )
-            }
+            )
+            Box(
+                modifier = Modifier
+                    .width(72.dp * ruleProgress.value)
+                    .height(2.dp)
+                    .clip(CineShapes.Capsule)
+                    .background(CineAccent.copy(alpha = 0.92f * ruleProgress.value))
+            )
         }
     }
 }

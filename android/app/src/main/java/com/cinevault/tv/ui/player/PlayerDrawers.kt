@@ -78,6 +78,7 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineInfo
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineOverlayScrim
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -365,7 +366,7 @@ internal fun EpisodeDrawerRowItem(
                     ) {
                         Text(
                             text = "PLAYING",
-                            color = Color.White,
+                            color = CineOnAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -906,7 +907,7 @@ internal fun SourceDrawerRowItem(
                 if (isPlayingNow) {
                     Text(
                         text = "PLAYING",
-                        color = Color.White,
+                        color = CineOnAccent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,

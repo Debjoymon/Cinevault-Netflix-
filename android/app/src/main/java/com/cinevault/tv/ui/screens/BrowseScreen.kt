@@ -97,6 +97,7 @@ import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -449,6 +450,7 @@ fun BrowseScreen(
                                 text = "Browse by Language & Mood",
                                 color = CineTextPrimary,
                                 fontSize = 26.sp,
+                                fontFamily = DisplayFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

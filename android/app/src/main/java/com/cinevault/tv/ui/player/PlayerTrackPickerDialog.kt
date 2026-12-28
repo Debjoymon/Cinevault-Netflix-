@@ -1278,7 +1278,7 @@ private fun SubtitleColorChip(
     modifier: Modifier = Modifier
 ) {
     val pillShape = CineShapes.Control
-    val selectedContentColor = if (CineAccentRed.luminance() > 0.5f) CineObsidian else Color.White
+    val selectedContentColor = if (CineAccentRed.luminance() > 0.35f) CineObsidian else Color.White
 
     CineInteractiveSurface(
         onClick = onClick,

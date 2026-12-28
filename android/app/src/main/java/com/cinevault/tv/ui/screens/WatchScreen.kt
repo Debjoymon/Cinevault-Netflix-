@@ -81,6 +81,7 @@ import com.cinevault.tv.ui.player.ExoPlayerScreen
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineWarning
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1193,6 +1194,7 @@ private fun WatchTerminalStateOverlay(
                     text = title,
                     color = Color.White,
                     fontSize = 34.sp,
+                    fontFamily = DisplayFontFamily,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.5).sp,
                     textAlign = TextAlign.Center,
@@ -1474,6 +1476,7 @@ private fun NetflixLaunchOverlay(
                     text = title,
                     color = Color.White,
                     fontSize = 36.sp,
+                    fontFamily = DisplayFontFamily,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.5).sp,
                     textAlign = TextAlign.Center,

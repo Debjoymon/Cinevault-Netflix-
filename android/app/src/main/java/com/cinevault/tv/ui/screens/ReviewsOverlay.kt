@@ -73,6 +73,7 @@ import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceHover
 import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Locale
@@ -284,6 +285,7 @@ internal fun ReviewsOverlay(
                             color = Color.White,
                             fontSize = 28.sp,
                             lineHeight = 32.sp,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Black,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

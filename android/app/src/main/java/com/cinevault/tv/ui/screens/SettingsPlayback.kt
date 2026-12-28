@@ -79,6 +79,7 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -1016,7 +1017,7 @@ private fun SubtitlePreferredLanguagesDialog(
                     var clearFocused by remember { mutableStateOf(false) }
                     Text(
                         text = "Clear",
-                        color = if (clearFocused) Color.White else CineAccentRed,
+                        color = if (clearFocused) CineOnAccent else CineAccentRed,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier

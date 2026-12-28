@@ -102,10 +102,12 @@ import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineSurfaceElevated
 import com.cinevault.tv.ui.theme.CineTextMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.InterFontFamily
 import com.cinevault.tv.viewmodel.HomeRow
 import kotlinx.coroutines.delay
@@ -622,7 +624,7 @@ fun ShowcaseRowTV(
                     ) {
                         Text(
                             text = "TOP 10",
-                            color = Color.White,
+                            color = CineOnAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.5.sp,
@@ -1327,6 +1329,7 @@ private fun ShowcaseTitleFallback(title: String) {
         fontSize = 24.sp,
         lineHeight = 28.sp,
         fontWeight = FontWeight.Black,
+        fontFamily = DisplayFontFamily,
         letterSpacing = (-0.4).sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis

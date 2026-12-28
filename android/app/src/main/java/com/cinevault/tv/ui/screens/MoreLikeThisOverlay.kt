@@ -72,6 +72,7 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -282,6 +283,7 @@ internal fun MoreLikeThisOverlay(
                             color = Color.White,
                             fontSize = 30.sp,
                             lineHeight = 34.sp,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Black,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

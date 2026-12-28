@@ -91,6 +91,7 @@ import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -672,6 +673,7 @@ private fun NetflixHeroFallbackTitle(
         fontSize = if (isCompact) 30.sp else 42.sp,
         lineHeight = if (isCompact) 34.sp else 46.sp,
         fontWeight = FontWeight.Black,
+        fontFamily = DisplayFontFamily,
         letterSpacing = (-0.8).sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,

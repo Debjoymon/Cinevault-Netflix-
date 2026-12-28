@@ -75,6 +75,7 @@ import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceElevated
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.delay
 
 private val CreditsLeftScrim = Brush.horizontalGradient(
@@ -407,6 +408,7 @@ internal fun CastCrewStudiosOverlay(
                             color = Color.White,
                             fontSize = 28.sp,
                             lineHeight = 32.sp,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Black,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

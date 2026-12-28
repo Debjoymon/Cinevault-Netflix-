@@ -19,7 +19,7 @@
                 android:centerY="0.5"
                 android:endColor="#00000000"
                 android:gradientRadius="120dp"
-                android:startColor="#26E50914"
+                android:startColor="#26E8A317"
                 android:type="radial" />
         </shape>
     </item>

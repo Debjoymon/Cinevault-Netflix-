@@ -45,7 +45,9 @@ import androidx.compose.ui.zIndex
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
+import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 
 @Composable
 internal fun DetailFallbackTitle(
@@ -59,6 +61,7 @@ internal fun DetailFallbackTitle(
         fontSize = if (compact) 26.sp else 32.sp,
         lineHeight = if (compact) 30.sp else 38.sp,
         fontWeight = FontWeight.Bold,
+        fontFamily = DisplayFontFamily,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
@@ -148,7 +151,7 @@ internal fun DetailHeroCircleButton(
         else -> Color.Black.copy(alpha = 0.42f)
     }
     val restingFg = when {
-        isActive -> Color.White
+        isActive -> CineOnAccent
         subtle -> Color.White.copy(alpha = 0.72f)
         ghostResting -> Color.White.copy(alpha = 0.86f)
         else -> Color.White.copy(alpha = 0.94f)

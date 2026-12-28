@@ -75,6 +75,7 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.InterFontFamily
 
 private const val MAX_PROFILES = 5
@@ -150,7 +151,7 @@ fun ProfileScreen(
         Text(
             text = if (managing) "Select a profile to edit" else "Who's watching?",
             color = CineTextPrimary,
-            fontFamily = InterFontFamily,
+            fontFamily = DisplayFontFamily,
             fontSize = 36.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.6).sp

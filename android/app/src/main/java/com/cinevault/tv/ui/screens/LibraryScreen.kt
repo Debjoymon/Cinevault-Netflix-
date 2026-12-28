@@ -63,6 +63,7 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.viewmodel.LibraryViewModel
 import kotlinx.coroutines.launch
@@ -200,6 +201,7 @@ fun LibraryScreen(
             text = "Library",
             color = CineTextPrimary,
             fontSize = 28.sp,
+            fontFamily = DisplayFontFamily,
             fontWeight = FontWeight.Bold
         )
 

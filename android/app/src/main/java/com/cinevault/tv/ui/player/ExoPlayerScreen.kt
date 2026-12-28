@@ -121,6 +121,7 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -1159,6 +1160,7 @@ fun ExoPlayerScreen(
                             text = title,
                             color = Color.White,
                             fontSize = 36.sp,
+                            fontFamily = DisplayFontFamily,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -1221,6 +1223,7 @@ fun ExoPlayerScreen(
                         text = title,
                         color = Color.White,
                         fontSize = 34.sp,
+                        fontFamily = DisplayFontFamily,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis

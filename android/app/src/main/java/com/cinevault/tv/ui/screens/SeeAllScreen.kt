@@ -44,6 +44,7 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
+import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.LocalTVViewport
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -140,6 +141,7 @@ fun SeeAllScreen(
                 text = title,
                 color = CineTextPrimary,
                 fontSize = 26.sp,
+                fontFamily = DisplayFontFamily,
                 fontWeight = FontWeight.Bold
             )
         }
