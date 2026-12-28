@@ -421,7 +421,7 @@ internal fun EpisodeDrawerRowItem(
     }
 }
 
-private enum class SourceDrawerSort(val label: String, val shortLabel: String) {
+internal enum class SourceDrawerSort(val label: String, val shortLabel: String) {
     DEFAULT("Default Order", "Default"),
     QUALITY_HIGH_TO_LOW("Quality: High → Low", "High → Low"),
     QUALITY_LOW_TO_HIGH("Quality: Low → High", "Low → High"),
@@ -433,6 +433,13 @@ private enum class SourceDrawerSort(val label: String, val shortLabel: String) {
             entries.firstOrNull { it.label == label } ?: DEFAULT
     }
 }
+
+internal data class SourceDrawerFilterSelection(
+    val resolution: String = "All",
+    val audio: String = "All",
+    val source: String = "All",
+    val sort: SourceDrawerSort = SourceDrawerSort.DEFAULT
+)
 
 private val SOURCE_AUDIO_PRIORITY_ORDER = listOf(
     "Hindi",
@@ -476,6 +483,9 @@ internal fun SourcesDrawerDialog(
     title: String,
     sources: List<ParsedStream>,
     activeSourceUrl: String,
+    activeSourceId: String? = null,
+    filterSelection: SourceDrawerFilterSelection = SourceDrawerFilterSelection(),
+    onFilterSelectionChange: (SourceDrawerFilterSelection) -> Unit = {},
     isLoading: Boolean,
     pendingAddonCount: Int = 0,
     failedAddons: List<FailedAddonInfo> = emptyList(),
@@ -492,10 +502,12 @@ internal fun SourcesDrawerDialog(
     var hasAppliedInitialFocus by remember { mutableStateOf(false) }
     val pinnedOrderIds = remember { mutableStateListOf<String>() }
 
-    var selectedRes by remember { mutableStateOf("All") }
-    var selectedAudio by remember { mutableStateOf("All") }
-    var selectedSource by remember { mutableStateOf("All") }
-    var selectedSort by remember { mutableStateOf(SourceDrawerSort.DEFAULT) }
+    val selectedRes = filterSelection.resolution
+    val selectedAudio = filterSelection.audio
+    val selectedSource = filterSelection.source
+    val selectedSort = filterSelection.sort
+    var lastAppliedFilterSelection by remember { mutableStateOf(filterSelection) }
+    var lastBypassSourceFilters by remember { mutableStateOf(bypassSourceFilters) }
 
     // Single O(N) pass over pre-parsed metadata (zero regexes on UI thread)
     val (resOptions, audioOptions, sourceOptions) = remember(sources) {
@@ -520,9 +532,9 @@ internal fun SourcesDrawerDialog(
         val sOpts = listOf("All") + presentSources.toList()
         Triple(rOpts, aOpts, sOpts)
     }
-    LaunchedEffect(sourceOptions) {
-        if (selectedSource != "All" && selectedSource !in sourceOptions) {
-            selectedSource = "All"
+    LaunchedEffect(sourceOptions, isLoading, selectedSource) {
+        if (!isLoading && sources.isNotEmpty() && selectedSource != "All" && selectedSource !in sourceOptions) {
+            onFilterSelectionChange(filterSelection.copy(source = "All"))
         }
     }
     val sortOptions = remember { SourceDrawerSort.entries.map { it.label } }
@@ -622,10 +634,15 @@ internal fun SourcesDrawerDialog(
     }
 
     // Reset pinned display order whenever the user explicitly changes a filter or sort
-    LaunchedEffect(selectedRes, selectedAudio, selectedSource, selectedSort, bypassSourceFilters) {
-        pinnedOrderIds.clear()
-        if (hasAppliedInitialFocus && filteredSources.isNotEmpty()) {
-            listState.scrollToItem(0)
+    LaunchedEffect(filterSelection, bypassSourceFilters) {
+        val changed = filterSelection != lastAppliedFilterSelection || bypassSourceFilters != lastBypassSourceFilters
+        if (changed) {
+            lastAppliedFilterSelection = filterSelection
+            lastBypassSourceFilters = bypassSourceFilters
+            pinnedOrderIds.clear()
+            if (hasAppliedInitialFocus && filteredSources.isNotEmpty()) {
+                listState.scrollToItem(0)
+            }
         }
     }
 
@@ -663,8 +680,20 @@ internal fun SourcesDrawerDialog(
         }
     }
 
-    val activeIndex = remember(displayedSources, activeSourceUrl) {
-        displayedSources.indexOfFirst { it.url == activeSourceUrl }
+    val activeIndex = remember(displayedSources, activeSourceId, activeSourceUrl) {
+        val normalizedActive = activeSourceUrl.trim()
+        val byIdAndUrl = if (!activeSourceId.isNullOrBlank()) {
+            displayedSources.indexOfFirst {
+                it.id == activeSourceId && it.url?.trim() == normalizedActive
+            }
+        } else {
+            -1
+        }
+        if (byIdAndUrl >= 0) {
+            byIdAndUrl
+        } else {
+            displayedSources.indexOfFirst { it.url?.trim() == normalizedActive }
+        }
     }
     val initialSourceIndex = if (activeIndex >= 0) activeIndex else if (displayedSources.isNotEmpty()) 0 else -1
     val hasActiveFilter = selectedRes != "All" ||
@@ -672,11 +701,13 @@ internal fun SourcesDrawerDialog(
         selectedSource != "All" ||
         selectedSort != SourceDrawerSort.DEFAULT
 
-    LaunchedEffect(isLoading, displayedSources.size) {
+    LaunchedEffect(isLoading, displayedSources.size, activeIndex) {
         if (hasAppliedInitialFocus) return@LaunchedEffect
         if (displayedSources.isNotEmpty() && initialSourceIndex >= 0) {
             listState.scrollToItem(initialSourceIndex)
-            val focused = requestFocusWithRetry(focusRequester = activeFocus, maxAttempts = 10)
+            withFrameNanos { }
+            withFrameNanos { }
+            val focused = requestFocusWithRetry(focusRequester = activeFocus, maxAttempts = 14)
             if (focused) {
                 hasAppliedInitialFocus = true
             } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
@@ -801,7 +832,7 @@ internal fun SourcesDrawerDialog(
                             label = "Source",
                             selectedOption = selectedSource,
                             options = sourceOptions,
-                            onSelectOption = { selectedSource = it },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(source = it)) },
                             isFiltered = selectedSource != "All",
                             compact = true,
                             optionBadge = { option -> (sourceCountMap[option] ?: 0).toString() },
@@ -812,7 +843,7 @@ internal fun SourcesDrawerDialog(
                             label = "Audio",
                             selectedOption = selectedAudio,
                             options = audioOptions,
-                            onSelectOption = { selectedAudio = it },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(audio = it)) },
                             isFiltered = selectedAudio != "All",
                             compact = true,
                             optionBadge = { option -> (audioCountMap[option] ?: 0).toString() },
@@ -823,7 +854,7 @@ internal fun SourcesDrawerDialog(
                             label = "Quality",
                             selectedOption = selectedRes,
                             options = resOptions,
-                            onSelectOption = { selectedRes = it },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(resolution = it)) },
                             isFiltered = selectedRes != "All",
                             compact = true,
                             optionBadge = { option -> (resCountMap[option] ?: 0).toString() },
@@ -835,7 +866,7 @@ internal fun SourcesDrawerDialog(
                             selectedOption = selectedSort.label,
                             selectedDisplayText = selectedSort.shortLabel,
                             options = sortOptions,
-                            onSelectOption = { selectedSort = SourceDrawerSort.fromLabel(it) },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(sort = SourceDrawerSort.fromLabel(it))) },
                             isFiltered = selectedSort != SourceDrawerSort.DEFAULT,
                             compact = true,
                             modifier = Modifier.weight(1f),
@@ -854,7 +885,7 @@ internal fun SourcesDrawerDialog(
                             label = "Source",
                             selectedOption = selectedSource,
                             options = sourceOptions,
-                            onSelectOption = { selectedSource = it },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(source = it)) },
                             isFiltered = selectedSource != "All",
                             optionBadge = { option -> (sourceCountMap[option] ?: 0).toString() }
                         )
@@ -862,7 +893,7 @@ internal fun SourcesDrawerDialog(
                             label = "Audio",
                             selectedOption = selectedAudio,
                             options = audioOptions,
-                            onSelectOption = { selectedAudio = it },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(audio = it)) },
                             isFiltered = selectedAudio != "All",
                             optionBadge = { option -> (audioCountMap[option] ?: 0).toString() }
                         )
@@ -870,7 +901,7 @@ internal fun SourcesDrawerDialog(
                             label = "Quality",
                             selectedOption = selectedRes,
                             options = resOptions,
-                            onSelectOption = { selectedRes = it },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(resolution = it)) },
                             isFiltered = selectedRes != "All",
                             optionBadge = { option -> (resCountMap[option] ?: 0).toString() }
                         )
@@ -879,7 +910,7 @@ internal fun SourcesDrawerDialog(
                             selectedOption = selectedSort.label,
                             selectedDisplayText = selectedSort.shortLabel,
                             options = sortOptions,
-                            onSelectOption = { selectedSort = SourceDrawerSort.fromLabel(it) },
+                            onSelectOption = { onFilterSelectionChange(filterSelection.copy(sort = SourceDrawerSort.fromLabel(it))) },
                             isFiltered = selectedSort != SourceDrawerSort.DEFAULT
                         )
                     }
@@ -1015,10 +1046,7 @@ internal fun SourcesDrawerDialog(
                                 text = "Reset Filters",
                                 isPrimary = true,
                                 onClick = {
-                                    selectedRes = "All"
-                                    selectedAudio = "All"
-                                    selectedSource = "All"
-                                    selectedSort = SourceDrawerSort.DEFAULT
+                                    onFilterSelectionChange(SourceDrawerFilterSelection())
                                 }
                             )
                         }
@@ -1037,7 +1065,11 @@ internal fun SourcesDrawerDialog(
                             key = { _, stream -> stream.id },
                             contentType = { _, _ -> "drawer_source" }
                         ) { idx, stream ->
-                            val isActive = stream.url == activeSourceUrl
+                            val isActive = if (activeIndex >= 0) {
+                                idx == activeIndex
+                            } else {
+                                stream.url?.trim() == activeSourceUrl.trim()
+                            }
                             SourceDrawerRowItem(
                                 stream = stream,
                                 isPlayingNow = isActive,

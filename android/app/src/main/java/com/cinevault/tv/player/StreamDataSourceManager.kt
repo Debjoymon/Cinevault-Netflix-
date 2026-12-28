@@ -1,19 +1,15 @@
 package com.cinevault.tv.player
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
-import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.cache.CacheDataSink
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -76,44 +72,10 @@ class StreamDataSourceManager(
         )
     }
 
-    private val databaseProvider by lazy { StandaloneDatabaseProvider(appContext) }
-
-    private val streamingCacheDir: File by lazy {
-        File(appContext.cacheDir, "media3_stream_cache").apply {
-            if (!exists()) mkdirs()
-        }
-    }
-
-    private val diskPreloadRootDir: File by lazy {
-        File(appContext.cacheDir, "cinevault_disk_preload").apply {
-            if (!exists()) mkdirs()
-        }
-    }
-
-    @Volatile
-    private var streamingCacheInitialized = false
-
-    // LRU-evicted cache in cacheDir so streaming chunks reduce rebuffering.
-    val streamingCache: SimpleCache by lazy {
-        streamingCacheInitialized = true
-        val dir = streamingCacheDir
-        val usable = runCatching { dir.usableSpace }.getOrDefault(0L)
-        val maxBytes = if (usable > 0L) {
-            (usable / 6L).coerceIn(MIN_STREAM_CACHE_MAX_BYTES, DEFAULT_STREAM_CACHE_MAX_BYTES)
-        } else {
-            DEFAULT_STREAM_CACHE_MAX_BYTES
-        }
-        SimpleCache(dir, LeastRecentlyUsedCacheEvictor(maxBytes), databaseProvider)
-    }
-
-    @Volatile
-    private var streamingCacheFailed = false
-
-    private fun getStreamingCacheOrNull(): SimpleCache? {
-        if (streamingCacheFailed) return null
-        return runCatching { streamingCache }
-            .onFailure { streamingCacheFailed = true }
-            .getOrNull()
+    private fun isLowRamDevice(): Boolean {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val maxHeapBytes = Runtime.getRuntime().maxMemory()
+        return am?.isLowRamDevice == true || maxHeapBytes <= 200L * 1024L * 1024L
     }
 
     private fun sanitizeRequestHeaders(headers: Map<String, String>): Pair<String, Map<String, String>> {
@@ -149,14 +111,13 @@ class StreamDataSourceManager(
         return DefaultDataSource.Factory(appContext, okHttpFactory)
     }
 
-    fun createRollingDiskPreloadSession(
+    fun createParallelRamSession(
         streamUrl: String,
         requestHeaders: Map<String, String> = emptyMap(),
-        targetAheadBytes: Long,
         parallelConnections: Int,
         onContentLengthResolved: ((Long) -> Unit)? = null
-    ): RollingDiskPreloadSession? {
-        if (targetAheadBytes <= 0L) return null
+    ): ParallelRamSession? {
+        if (parallelConnections <= 1) return null
         val lowerUrl = streamUrl.lowercase(Locale.US)
         if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) return null
         val cleanPath = lowerUrl.substringBefore('?').substringBefore('#')
@@ -164,127 +125,67 @@ class StreamDataSourceManager(
             return null
         }
         val (ua, extraHeaders) = sanitizeRequestHeaders(requestHeaders)
-        return RollingDiskPreloadSession(
-            cacheRootDir = diskPreloadRootDir,
+        return ParallelRamSession(
             originalStreamUrl = streamUrl,
             userAgent = ua,
             extraHeaders = extraHeaders,
             httpClient = streamHttpClient,
-            targetAheadBytes = targetAheadBytes,
             parallelConnections = parallelConnections,
+            isLowRamDevice = isLowRamDevice(),
             onContentLengthResolved = onContentLengthResolved
         )
     }
 
-    fun diskPreloadCacheSizeBytes(): Long {
-        val preloadBytes = calculateDirectorySizeBytes(diskPreloadRootDir)
-        val legacyBytes = if (streamingCacheDir.exists()) {
-            calculateDirectorySizeBytes(streamingCacheDir)
-        } else {
-            0L
-        }
-        return preloadBytes + legacyBytes
-    }
-
-    fun clearAllPreloadCache() {
-        runCatching {
-            diskPreloadRootDir.listFiles()?.forEach { child ->
-                runCatching { child.deleteRecursively() }
-            }
-        }
-        if (streamingCacheInitialized) {
+    /**
+     * One-time silent cleanup of legacy disk cache directories left by older builds.
+     */
+    fun cleanupLegacyDiskCaches() {
+        listOf("cinevault_disk_preload", "media3_stream_cache").forEach { dirName ->
             runCatching {
-                val cache = getStreamingCacheOrNull() ?: return@runCatching
-                for (key in cache.keys.toList()) {
-                    runCatching { cache.removeResource(key) }
-                }
-            }
-        } else {
-            runCatching {
-                streamingCacheDir.listFiles()?.forEach { child ->
-                    runCatching { child.deleteRecursively() }
-                }
-            }
-        }
-    }
-
-    fun cleanupOrphanedDiskPreloadIfNeeded(autoClear: Boolean) {
-        if (!diskPreloadRootDir.exists()) return
-        if (autoClear) {
-            runCatching {
-                diskPreloadRootDir.listFiles()?.forEach { child ->
-                    runCatching { child.deleteRecursively() }
-                }
-            }
-        } else {
-            runCatching {
-                diskPreloadRootDir.listFiles()?.forEach { dir ->
-                    if (dir.isDirectory) {
-                        dir.listFiles()?.forEach { f ->
-                            if (f.name.endsWith(".part")) {
-                                runCatching { f.delete() }
-                            }
-                        }
-                    }
+                val dir = File(appContext.cacheDir, dirName)
+                if (dir.exists()) {
+                    dir.deleteRecursively()
                 }
             }
         }
     }
 
     fun buildPlaybackDataSourceFactory(
-        bypassStreamingCache: Boolean = true,
+        bypassParallelRam: Boolean = false,
         requestHeaders: Map<String, String> = emptyMap(),
-        rollingPreloadSession: RollingDiskPreloadSession? = null,
+        parallelRamSession: ParallelRamSession? = null,
         onContentLengthResolved: ((Long) -> Unit)? = null
     ): DataSource.Factory {
         val baseUpstreamFactory = buildUpstreamDataSourceFactory(requestHeaders)
-        val useRollingPreload = !bypassStreamingCache &&
-            rollingPreloadSession != null &&
-            !rollingPreloadSession.isDisabled
+        val useParallelRam = !bypassParallelRam &&
+            parallelRamSession != null &&
+            !parallelRamSession.isDisabled
 
-        val streamCacheFactory: DataSource.Factory = when {
-            useRollingPreload -> {
-                val activeSession = rollingPreloadSession!!
-                DataSource.Factory {
-                    RollingDiskPreloadDataSource(
-                        upstreamFactory = baseUpstreamFactory,
-                        session = activeSession
-                    )
-                }
+        val streamFactory: DataSource.Factory = if (useParallelRam) {
+            val activeSession = parallelRamSession!!
+            DataSource.Factory {
+                ParallelRamRangeDataSource(
+                    upstreamFactory = baseUpstreamFactory,
+                    session = activeSession
+                )
             }
-            bypassStreamingCache -> baseUpstreamFactory
-            else -> {
-                val cache = getStreamingCacheOrNull()
-                if (cache == null) {
-                    baseUpstreamFactory
-                } else {
-                    val usable = runCatching { streamingCacheDir.usableSpace }.getOrDefault(0L)
-                    val allowWrites = usable <= 0L || usable >= MIN_FREE_SPACE_FOR_WRITES_BYTES
-                    CacheDataSource.Factory()
-                        .setCache(cache)
-                        .setUpstreamDataSourceFactory(baseUpstreamFactory)
-                        .setCacheWriteDataSinkFactory(
-                            if (allowWrites) {
-                                CacheDataSink.Factory()
-                                    .setCache(cache)
-                                    .setFragmentSize(STREAM_CACHE_FRAGMENT_BYTES)
-                            } else {
-                                null
-                            }
-                        )
-                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                }
-            }
+        } else {
+            baseUpstreamFactory
         }
 
+        val m2tsDetectionState = M2tsDetectionState()
         return DataSource.Factory {
-            val dataSource = runCatching { streamCacheFactory.createDataSource() }
+            val rawDataSource = runCatching { streamFactory.createDataSource() }
                 .getOrElse { baseUpstreamFactory.createDataSource() }
-            if (onContentLengthResolved != null) {
-                ContentLengthTrackingDataSource(dataSource, onContentLengthResolved)
+            val trackedDataSource = if (onContentLengthResolved != null) {
+                ContentLengthTrackingDataSource(rawDataSource, onContentLengthResolved)
             } else {
-                dataSource
+                rawDataSource
             }
+            M2tsToTsDataSource(
+                delegate = trackedDataSource,
+                detectionState = m2tsDetectionState
+            )
         }
     }
 
@@ -478,12 +379,6 @@ class StreamDataSourceManager(
         return false
     }
 
-    companion object {
-        private const val MIN_STREAM_CACHE_MAX_BYTES = 64L * 1024L * 1024L
-        private const val DEFAULT_STREAM_CACHE_MAX_BYTES = 512L * 1024L * 1024L
-        private const val MIN_FREE_SPACE_FOR_WRITES_BYTES = 128L * 1024L * 1024L
-        private const val STREAM_CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
-    }
 }
 
 @OptIn(UnstableApi::class)

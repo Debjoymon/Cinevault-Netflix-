@@ -119,7 +119,6 @@ import com.cinevault.tv.player.HdrToSdrMode
 import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.formatNetworkSpeed
 import com.cinevault.tv.player.formatPlaybackSpeed
-import com.cinevault.tv.player.formatPreloadStorageBytes
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -204,10 +203,8 @@ fun ExoPlayerScreen(
     val subtitleStyleConfig by subtitleSettings.styleConfig.collectAsState()
     val speedMeterEnabled by speedMeterSettings.enabled.collectAsState()
     val speedMeterSize by speedMeterSettings.size.collectAsState()
-    val diskPreloadSize by playbackCacheSettings.diskPreloadSize.collectAsState()
     val parallelConnections by playbackCacheSettings.parallelConnections.collectAsState()
     val rebufferCushion by playbackCacheSettings.rebufferCushion.collectAsState()
-    val autoClearPreloadOnExit by playbackCacheSettings.autoClearOnExit.collectAsState()
     var speedMeterText by remember { mutableStateOf("0 KB/s") }
 
     var reloadSeed by remember(streamUrl) { mutableIntStateOf(0) }
@@ -228,7 +225,7 @@ fun ExoPlayerScreen(
     var sessionPreferSafeAudio by remember(streamUrl) { mutableStateOf(false) }
     var sessionPreferSoftwareAudioCodec by remember(streamUrl) { mutableStateOf(false) }
     var sessionDisableAsyncMediaCodec by remember(streamUrl) { mutableStateOf(false) }
-    var sessionBypassStreamCache by remember(streamUrl) { mutableStateOf(false) }
+    var sessionBypassParallelRam by remember(streamUrl) { mutableStateOf(false) }
     var pendingRecoveryBanner by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingStartPosMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
     var pendingPlayWhenReady by remember(streamUrl) { mutableStateOf(true) }
@@ -331,29 +328,27 @@ fun ExoPlayerScreen(
     }
 
     val activePlaybackUrl = sessionStreamUrlOverride ?: streamUrl
-    val latestAutoClearPreloadOnExit by rememberUpdatedState(autoClearPreloadOnExit)
-    val rollingPreloadSession = remember(activePlaybackUrl, diskPreloadSize, parallelConnections) {
-        if (!diskPreloadSize.isEnabled) {
+    val parallelRamSession = remember(activePlaybackUrl, parallelConnections) {
+        if (!parallelConnections.isParallelEnabled) {
             null
         } else {
-            streamDataSourceManager.createRollingDiskPreloadSession(
+            streamDataSourceManager.createParallelRamSession(
                 streamUrl = activePlaybackUrl,
                 requestHeaders = requestHeaders,
-                targetAheadBytes = diskPreloadSize.bytes,
                 parallelConnections = parallelConnections.count
             )
         }
     }
 
-    DisposableEffect(rollingPreloadSession) {
+    DisposableEffect(parallelRamSession) {
         onDispose {
-            rollingPreloadSession?.release(deleteDiskFiles = latestAutoClearPreloadOnExit)
+            parallelRamSession?.release()
         }
     }
 
-    LaunchedEffect(sessionBypassStreamCache, rollingPreloadSession) {
-        if (sessionBypassStreamCache) {
-            rollingPreloadSession?.release(deleteDiskFiles = latestAutoClearPreloadOnExit)
+    LaunchedEffect(sessionBypassParallelRam, parallelRamSession) {
+        if (sessionBypassParallelRam) {
+            parallelRamSession?.release()
         }
     }
 
@@ -414,13 +409,13 @@ fun ExoPlayerScreen(
             preferSoftwareAudioCodec = sessionPreferSoftwareAudioCodec,
             disableAsyncMediaCodec = sessionDisableAsyncMediaCodec,
             autoPrepare = false,
-            bypassStreamingCache = sessionBypassStreamCache || rollingPreloadSession == null,
-            rollingPreloadSession = if (sessionBypassStreamCache) null else rollingPreloadSession,
+            bypassParallelRam = sessionBypassParallelRam || parallelRamSession == null,
+            parallelRamSession = if (sessionBypassParallelRam) null else parallelRamSession,
             bufferConfig = effectiveBufferConfig,
             onTimeoutError = { errMsg ->
                 if (timeoutRetryCount < 1 && !restartInFlight) {
                     timeoutRetryCount += 1
-                    sessionBypassStreamCache = true
+                    sessionBypassParallelRam = true
                     requestEngineRestart(
                         sourceEngine = previousEngineRef[0],
                         banner = "Retrying stream connection"
@@ -438,7 +433,7 @@ fun ExoPlayerScreen(
                             stallRetryStage = 1
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
-                            sessionBypassStreamCache = true
+                            sessionBypassParallelRam = true
                             requestEngineRestart(
                                 sourceEngine = current,
                                 banner = if (wasPassthrough) {
@@ -456,7 +451,7 @@ fun ExoPlayerScreen(
                             sessionDisableAsyncMediaCodec = true
                             sessionDisableLibass = true
                             sessionPreferSafeAudio = true
-                            sessionBypassStreamCache = true
+                            sessionBypassParallelRam = true
                             requestEngineRestart(
                                 sourceEngine = current,
                                 banner = "Retrying with software audio decoder"
@@ -476,7 +471,7 @@ fun ExoPlayerScreen(
                             runtimeRetryStage = 1
                             sessionDisableLibass = true
                             sessionDisableVideoEffects = true
-                            sessionBypassStreamCache = true
+                            sessionBypassParallelRam = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
                             sessionDisableAsyncMediaCodec = true
@@ -489,7 +484,7 @@ fun ExoPlayerScreen(
                             runtimeRetryStage = 2
                             sessionDisableLibass = true
                             sessionDisableVideoEffects = true
-                            sessionBypassStreamCache = true
+                            sessionBypassParallelRam = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
                             sessionPreferSoftwareAudioCodec = true
@@ -579,7 +574,7 @@ fun ExoPlayerScreen(
                 val current = previousEngineRef[0]
                 if (current != null && containerRetryCount < 2 && !restartInFlight) {
                     containerRetryCount += 1
-                    sessionBypassStreamCache = true
+                    sessionBypassParallelRam = true
                     if (newUrl != null) sessionStreamUrlOverride = newUrl
                     if (forcedMime != null) sessionForcedMimeType = forcedMime
                     if (disableLibass) sessionDisableLibass = true
@@ -600,6 +595,12 @@ fun ExoPlayerScreen(
     var trackPickerInitialTab by remember { mutableIntStateOf(0) }
     var showEpisodePicker by remember { mutableStateOf(false) }
     var showSourcePicker by remember { mutableStateOf(false) }
+    var sourceDrawerFilter by remember(title, currentSeason, currentEpisode) {
+        mutableStateOf(SourceDrawerFilterSelection())
+    }
+    var activeDrawerSourceId by remember(title, currentSeason, currentEpisode) {
+        mutableStateOf<String?>(null)
+    }
     val canOpenEpisodePicker = isSeries && onSelectEpisode != null && (seasonNumbers.isNotEmpty() || drawerEpisodes.isNotEmpty())
     val canOpenSourcePicker = onSelectSource != null &&
         (availableSources.isNotEmpty() || isLoadingSources || excludedBySettingsCount > 0 || failedAddons.isNotEmpty())
@@ -739,15 +740,10 @@ fun ExoPlayerScreen(
             val deltaBytes = (nowBytes - lastBytes).coerceAtLeast(0L)
             val bytesPerSec = (deltaBytes * 1_000L) / dtMs
             val speedPart = formatNetworkSpeed(bytesPerSec)
-            val aheadBytes = engine.diskPreloadAheadBytes()
-            val activeConns = engine.diskPreloadActiveConnections()
-            speedMeterText = if (engine.isDiskPreloadActive()) {
-                val bufPart = if (aheadBytes >= 1024L * 1024L) {
-                    formatPreloadStorageBytes(aheadBytes)
-                } else {
-                    "0 MB"
-                }
-                "$speedPart · ${activeConns}C · $bufPart"
+            speedMeterText = if (engine.isParallelRamActive()) {
+                val activeConns = engine.parallelActiveConnections()
+                val bufSec = engine.bufferedAheadSeconds()
+                "$speedPart · ${activeConns}C · ${bufSec}s"
             } else {
                 speedPart
             }
@@ -2010,6 +2006,7 @@ fun ExoPlayerScreen(
             val handleSelectDrawerSource: (ParsedStream) -> Unit = remember(engine, streamUrl, onSelectSource) {
                 { selected: ParsedStream ->
                     val posSeconds = engine.currentPositionMs() / 1000.0
+                    activeDrawerSourceId = selected.id
                     if (selected.url != null && selected.url != streamUrl) {
                         showSourcePicker = false
                         onSelectSource?.invoke(selected, posSeconds)
@@ -2029,6 +2026,9 @@ fun ExoPlayerScreen(
                 title = title,
                 sources = availableSources,
                 activeSourceUrl = streamUrl,
+                activeSourceId = activeDrawerSourceId,
+                filterSelection = sourceDrawerFilter,
+                onFilterSelectionChange = { sourceDrawerFilter = it },
                 isLoading = isLoadingSources,
                 pendingAddonCount = pendingAddonCount,
                 failedAddons = failedAddons,

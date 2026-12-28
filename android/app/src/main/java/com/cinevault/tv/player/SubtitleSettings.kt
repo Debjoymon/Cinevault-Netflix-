@@ -220,6 +220,7 @@ val SUBTITLE_TEXT_COLOR_PRESETS: List<SubtitleColorPreset> = listOf(
     SubtitleColorPreset("white", "White", 0xFFFFFF),
     SubtitleColorPreset("warm_white", "Warm", 0xFFF2DC),
     SubtitleColorPreset("yellow", "Yellow", 0xFFD54F),
+    SubtitleColorPreset("bright_yellow", "Bright Yellow", 0xFFEA00),
     SubtitleColorPreset("cyan", "Cyan", 0x4DD0E1),
     SubtitleColorPreset("green", "Green", 0x81C784),
     SubtitleColorPreset("pink", "Pink", 0xF48FB1)

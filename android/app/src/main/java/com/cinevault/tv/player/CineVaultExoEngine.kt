@@ -41,6 +41,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.session.MediaSession
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.SubtitleTrackItem
@@ -131,7 +132,7 @@ data class ExoBufferConfig(
                     maxBufferMs = maxOf(240_000, rebufferMs),
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_150,
                     bufferForPlaybackAfterRebufferMs = rebufferMs,
-                    backBufferMs = 15_000,
+                    backBufferMs = 3_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
             } else {
@@ -146,7 +147,7 @@ data class ExoBufferConfig(
                     maxBufferMs = maxOf(480_000, rebufferMs),
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 1_250,
                     bufferForPlaybackAfterRebufferMs = rebufferMs,
-                    backBufferMs = 30_000,
+                    backBufferMs = 5_000,
                     prioritizeTimeOverSizeThresholds = false
                 )
             }
@@ -207,8 +208,8 @@ class CineVaultExoEngine(
     private val preferSoftwareAudioCodec: Boolean = false,
     private val disableAsyncMediaCodec: Boolean = false,
     autoPrepare: Boolean = true,
-    bypassStreamingCache: Boolean = true,
-    private val rollingPreloadSession: RollingDiskPreloadSession? = null,
+    bypassParallelRam: Boolean = false,
+    private val parallelRamSession: ParallelRamSession? = null,
     private val bufferConfig: ExoBufferConfig = ExoBufferConfig.forDevice(context),
     private val onTimeoutError: ((String) -> Unit)? = null,
     private val onPlaybackStalled: (() -> Unit)? = null,
@@ -505,52 +506,40 @@ class CineVaultExoEngine(
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val isLowRam = activityManager?.isLowRamDevice == true
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
-        val diskPreloadActive = !bypassStreamingCache &&
-            rollingPreloadSession != null &&
-            !rollingPreloadSession.isDisabled
-        // When Rolling Disk Preload holds 128 MB–2 GB safely on flash storage (including 12 MB
-        // behind-playhead rewind cushion), disable ExoPlayer's in-RAM backBuffer so 100 GB 4K
-        // remuxes (~15 MB/s) never let backBuffer eat the forward RAM allocator and freeze playback.
-        val targetBufferBytes = if (diskPreloadActive) {
-            if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
-                (maxHeapBytes * 28L / 100L)
-                    .coerceIn(48L * 1024L * 1024L, 64L * 1024L * 1024L)
+        val parallelRamActive = !bypassParallelRam &&
+            parallelRamSession != null &&
+            !parallelRamSession.isDisabled
+        // Reserve ~12–20 MB headroom when the parallel RAM Range pipeline is active so total
+        // RAM usage stays safely within heap bounds even on 70–100 GB 4K remuxes.
+        val targetBufferBytes = if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
+            if (parallelRamActive) {
+                (maxHeapBytes * 32L / 100L)
+                    .coerceIn(44L * 1024L * 1024L, 72L * 1024L * 1024L)
                     .toInt()
             } else {
-                (maxHeapBytes * 30L / 100L)
-                    .coerceIn(96L * 1024L * 1024L, 128L * 1024L * 1024L)
+                (maxHeapBytes * 36L / 100L)
+                    .coerceIn(48L * 1024L * 1024L, 84L * 1024L * 1024L)
                     .toInt()
             }
-        } else if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
-            (maxHeapBytes * 36L / 100L)
-                .coerceIn(48L * 1024L * 1024L, 84L * 1024L * 1024L)
+        } else if (parallelRamActive) {
+            (maxHeapBytes * 38L / 100L)
+                .coerceIn(88L * 1024L * 1024L, 180L * 1024L * 1024L)
                 .toInt()
         } else {
             (maxHeapBytes * 42L / 100L)
                 .coerceIn(96L * 1024L * 1024L, 200L * 1024L * 1024L)
                 .toInt()
         }
-        val effectiveMinBufferMs = if (diskPreloadActive) {
-            maxOf(30_000, bufferConfig.bufferForPlaybackMs, bufferConfig.bufferForPlaybackAfterRebufferMs)
-        } else {
-            bufferConfig.minBufferMs
-        }
-        val effectiveMaxBufferMs = if (diskPreloadActive) {
-            maxOf(60_000, effectiveMinBufferMs)
-        } else {
-            bufferConfig.maxBufferMs
-        }
-        val effectiveBackBufferMs = if (diskPreloadActive) 0 else bufferConfig.backBufferMs
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                effectiveMinBufferMs,
-                effectiveMaxBufferMs,
+                bufferConfig.minBufferMs,
+                bufferConfig.maxBufferMs,
                 bufferConfig.bufferForPlaybackMs,
                 bufferConfig.bufferForPlaybackAfterRebufferMs
             )
             .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(bufferConfig.prioritizeTimeOverSizeThresholds)
-            .setBackBuffer(effectiveBackBufferMs, !diskPreloadActive)
+            .setBackBuffer(bufferConfig.backBufferMs, false)
             .build()
 
         val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
@@ -558,9 +547,9 @@ class CineVaultExoEngine(
             .build()
 
         val dataSourceFactory = streamDataSourceManager.buildPlaybackDataSourceFactory(
-            bypassStreamingCache = bypassStreamingCache,
+            bypassParallelRam = bypassParallelRam,
             requestHeaders = requestHeaders,
-            rollingPreloadSession = if (bypassStreamingCache) null else rollingPreloadSession,
+            parallelRamSession = if (bypassParallelRam) null else parallelRamSession,
             onContentLengthResolved = { bytes ->
                 if (!isReleased && bytes > resolvedContentLengthBytes) {
                     val wasEmpty = resolvedContentLengthBytes <= 0L
@@ -578,9 +567,17 @@ class CineVaultExoEngine(
 
         val loadErrorHandlingPolicy = ResilientLoadErrorHandlingPolicy(8)
 
+        val baseExtractorsFactory = DefaultExtractorsFactory()
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
+                    DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+            )
+            .setTsExtractorTimestampSearchBytes(2048 * 188)
+
         var wiredAssHandler: AssHandler? = null
         var wiredRenderersFactory: RenderersFactory = renderersFactory
-        var wiredMediaSourceFactory: DefaultMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        var wiredMediaSourceFactory: DefaultMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, baseExtractorsFactory)
             .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
 
         if (libassEnabled) {
@@ -591,6 +588,12 @@ class CineVaultExoEngine(
                 }
                 val candidateParserFactory = AssSubtitleParserFactory(handler)
                 val candidateExtractors = DefaultExtractorsFactory()
+                    .setTsExtractorFlags(
+                        DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
+                            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                    )
+                    .setTsExtractorTimestampSearchBytes(2048 * 188)
                     .withAssMkvSupport(candidateParserFactory, handler)
                 val candidateMediaSource = DefaultMediaSourceFactory(dataSourceFactory, candidateExtractors)
                     .setSubtitleParserFactory(candidateParserFactory)
@@ -603,7 +606,7 @@ class CineVaultExoEngine(
                 candidateHandler?.let { AssMediaBridge.releaseHandler(it) }
                 wiredAssHandler = null
                 wiredRenderersFactory = renderersFactory
-                wiredMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+                wiredMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, baseExtractorsFactory)
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
             }
         }
@@ -728,7 +731,7 @@ class CineVaultExoEngine(
                         midBufferStallSinceMs = 0L
                         midBufferLastBufferedMs = -1L
                         midBufferRecoveryCount = 0
-                        rollingPreloadSession?.notifyPlaybackStarted()
+                        parallelRamSession?.notifyPlaybackStarted()
                         updatePositionAndDuration()
                         showInitialResumeBannerIfNeeded()
                         refreshTracks(exoPlayer.currentTracks)
@@ -772,7 +775,7 @@ class CineVaultExoEngine(
                 _hasRenderedFirstFrame.value = true
                 _isBuffering.value = false
                 behindLiveWindowRetries = 0
-                rollingPreloadSession?.notifyPlaybackStarted()
+                parallelRamSession?.notifyPlaybackStarted()
                 maybeAutoSelectPreferredExternalSubtitle()
                 syncPauseInfoTimer()
             }
@@ -1220,19 +1223,21 @@ class CineVaultExoEngine(
         return if (live > 0L) live else preservedPositionMs.coerceAtLeast((_currentTimeSeconds.value * 1000.0).toLong())
     }
 
-    fun diskPreloadAheadBytes(): Long {
-        if (isReleased) return 0L
-        return rollingPreloadSession?.aheadCachedBytes() ?: 0L
-    }
-
-    fun diskPreloadActiveConnections(): Int {
+    fun bufferedAheadSeconds(): Int {
         if (isReleased) return 0
-        return rollingPreloadSession?.activeConnectionsCount() ?: 0
+        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val bufMs = exoPlayer.bufferedPosition.coerceAtLeast(posMs)
+        return ((bufMs - posMs) / 1_000L).toInt().coerceAtLeast(0)
     }
 
-    fun isDiskPreloadActive(): Boolean {
+    fun parallelActiveConnections(): Int {
+        if (isReleased) return 0
+        return parallelRamSession?.activeConnectionsCount() ?: 0
+    }
+
+    fun isParallelRamActive(): Boolean {
         if (isReleased) return false
-        return rollingPreloadSession?.isReady == true
+        return parallelRamSession?.isReady == true
     }
 
     fun shouldResumePlaying(): Boolean =

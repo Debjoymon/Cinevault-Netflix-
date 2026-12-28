@@ -97,9 +97,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
             // Pre-warm SharedPreferences & hydration off the main thread before HomeViewModel mounts.
             tmdbService
             libraryStore
-            streamDataSourceManager.cleanupOrphanedDiskPreloadIfNeeded(
-                autoClear = playbackCacheSettingsStore.autoClearOnExit.value
-            )
+            streamDataSourceManager.cleanupLegacyDiskCaches()
         }
     }
 
