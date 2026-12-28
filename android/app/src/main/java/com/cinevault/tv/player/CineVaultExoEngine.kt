@@ -505,21 +505,44 @@ class CineVaultExoEngine(
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val isLowRam = activityManager?.isLowRamDevice == true
         val maxHeapBytes = Runtime.getRuntime().maxMemory()
-        // Media3's default video buffer caps at ~13 MB (only 1.5–6s on 1080p/4K streams).
-        // Scale buffer size to the device's largeHeap so playback preloads several minutes ahead safely.
-        val targetBufferBytes = if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
-            (maxHeapBytes * 40L / 100L)
-                .coerceIn(48L * 1024L * 1024L, 96L * 1024L * 1024L)
+        val diskPreloadActive = !bypassStreamingCache &&
+            rollingPreloadSession != null &&
+            !rollingPreloadSession.isDisabled
+        // When Rolling Disk Preload holds 128 MB–2 GB safely on flash storage, keep ExoPlayer's
+        // in-RAM LoadControl buffer lean so instant 500 MB/s disk reads never spike heap into OOM.
+        val targetBufferBytes = if (diskPreloadActive) {
+            if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
+                (maxHeapBytes * 18L / 100L)
+                    .coerceIn(24L * 1024L * 1024L, 40L * 1024L * 1024L)
+                    .toInt()
+            } else {
+                (maxHeapBytes * 22L / 100L)
+                    .coerceIn(48L * 1024L * 1024L, 72L * 1024L * 1024L)
+                    .toInt()
+            }
+        } else if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
+            (maxHeapBytes * 36L / 100L)
+                .coerceIn(48L * 1024L * 1024L, 84L * 1024L * 1024L)
                 .toInt()
         } else {
-            (maxHeapBytes * 52L / 100L)
-                .coerceIn(96L * 1024L * 1024L, 300L * 1024L * 1024L)
+            (maxHeapBytes * 42L / 100L)
+                .coerceIn(96L * 1024L * 1024L, 200L * 1024L * 1024L)
                 .toInt()
+        }
+        val effectiveMinBufferMs = if (diskPreloadActive) {
+            maxOf(30_000, bufferConfig.bufferForPlaybackMs, bufferConfig.bufferForPlaybackAfterRebufferMs)
+        } else {
+            bufferConfig.minBufferMs
+        }
+        val effectiveMaxBufferMs = if (diskPreloadActive) {
+            maxOf(60_000, effectiveMinBufferMs)
+        } else {
+            bufferConfig.maxBufferMs
         }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                bufferConfig.minBufferMs,
-                bufferConfig.maxBufferMs,
+                effectiveMinBufferMs,
+                effectiveMaxBufferMs,
                 bufferConfig.bufferForPlaybackMs,
                 bufferConfig.bufferForPlaybackAfterRebufferMs
             )
@@ -703,6 +726,7 @@ class CineVaultExoEngine(
                         midBufferStallSinceMs = 0L
                         midBufferLastBufferedMs = -1L
                         midBufferRecoveryCount = 0
+                        rollingPreloadSession?.notifyPlaybackStarted()
                         updatePositionAndDuration()
                         showInitialResumeBannerIfNeeded()
                         refreshTracks(exoPlayer.currentTracks)
@@ -746,6 +770,7 @@ class CineVaultExoEngine(
                 _hasRenderedFirstFrame.value = true
                 _isBuffering.value = false
                 behindLiveWindowRetries = 0
+                rollingPreloadSession?.notifyPlaybackStarted()
                 maybeAutoSelectPreferredExternalSubtitle()
                 syncPauseInfoTimer()
             }

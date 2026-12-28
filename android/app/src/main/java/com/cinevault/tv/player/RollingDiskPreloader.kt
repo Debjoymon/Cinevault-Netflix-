@@ -44,11 +44,11 @@ class RollingDiskPreloadSession(
 ) {
     private val workerCount: Int = parallelConnections.coerceIn(1, MAX_PARALLEL_CONNECTIONS)
     private val sessionDir: File = File(cacheRootDir, sessionFolderKey(originalStreamUrl))
+    private val originalHost: String? = runCatching { Uri.parse(originalStreamUrl).host?.lowercase(Locale.US) }.getOrNull()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val lock = ReentrantLock()
     private val workAvailable = lock.newCondition()
-    private val dataAvailable = lock.newCondition()
 
     private val completeChunks = HashMap<Long, Long>()
     private val inProgressChunks = HashMap<Long, InProgressChunk>()
@@ -65,10 +65,24 @@ class RollingDiskPreloadSession(
     private var initialized: Boolean = false
 
     @Volatile
+    private var playbackStarted: Boolean = false
+
+    @Volatile
     private var disabled: Boolean = targetAheadBytes <= 0L
 
     @Volatile
     private var released: Boolean = false
+
+    // Lock-free snapshot read by UI HUD once per second — never blocks Main Thread.
+    @Volatile
+    private var cachedAheadBytesSnapshot: Long = 0L
+
+    // Cached outside lock to avoid blocking statvfs syscalls inside critical sections.
+    @Volatile
+    private var cachedUsableSpaceBytes: Long = -1L
+
+    @Volatile
+    private var lastUsableSpaceCheckMs: Long = 0L
 
     private var cachedResponseHeaders: Map<String, List<String>> = emptyMap()
     private var activePlayheadByte: Long = 0L
@@ -87,11 +101,37 @@ class RollingDiskPreloadSession(
 
     fun cachedHeaders(): Map<String, List<String>> = cachedResponseHeaders
 
+    // Lock-free O(1) read safe for Main Thread HUD polling.
+    fun aheadCachedBytes(): Long = if (isReady) cachedAheadBytesSnapshot else 0L
+
     fun matchesUrl(url: String): Boolean {
         if (url == originalStreamUrl || url == resolvedUrl) return true
         val cleanUrl = url.substringBefore('#')
         return cleanUrl == originalStreamUrl.substringBefore('#') ||
             cleanUrl == resolvedUrl.substringBefore('#')
+    }
+
+    /**
+     * Called when ExoPlayer reaches STATE_READY or renders its first frame.
+     * Deferring background workers until playback actually starts ensures 100% of network
+     * bandwidth goes to instant stream startup, MKV Cues / MP4 moov parsing, and first frame.
+     */
+    fun notifyPlaybackStarted() {
+        if (disabled || released || playbackStarted) return
+        val startNow: Boolean
+        lock.withLock {
+            if (disabled || released) return
+            playbackStarted = true
+            startNow = initialized && !workersStarted
+            if (startNow) {
+                workersStarted = true
+            }
+            workAvailable.signalAll()
+        }
+        if (startNow) {
+            refreshUsableSpaceAsyncIfStale()
+            startWorkers()
+        }
     }
 
     fun tryInitializeFromUpstream(
@@ -145,6 +185,9 @@ class RollingDiskPreloadSession(
             return false
         }
 
+        // Refresh usable space outside the lock before initializing.
+        refreshUsableSpaceBlocking()
+
         val startWorkersNow: Boolean
         lock.withLock {
             if (disabled || released) return false
@@ -158,8 +201,9 @@ class RollingDiskPreloadSession(
             initialized = true
 
             prepareSessionDirectoryLocked(parsedTotal)
+            updateAheadSnapshotLocked()
 
-            startWorkersNow = !workersStarted
+            startWorkersNow = playbackStarted && !workersStarted && !disabled
             if (startWorkersNow) {
                 workersStarted = true
             }
@@ -177,8 +221,6 @@ class RollingDiskPreloadSession(
     private fun prepareSessionDirectoryLocked(expectedTotalLength: Long) {
         runCatching {
             if (!cacheRootDir.exists()) cacheRootDir.mkdirs()
-            // Clean up any other old session directories when starting a fresh playback session
-            // so total disk cache never silently accumulates across multiple movies.
             cacheRootDir.listFiles()?.forEach { sibling ->
                 if (sibling.isDirectory && sibling.name != sessionDir.name) {
                     runCatching { sibling.deleteRecursively() }
@@ -192,7 +234,6 @@ class RollingDiskPreloadSession(
             }.getOrNull()
 
             if (savedLength == expectedTotalLength) {
-                // Re-hydrate valid completed chunks if user kept cache across exit.
                 sessionDir.listFiles()?.forEach { file ->
                     val name = file.name
                     when {
@@ -201,7 +242,11 @@ class RollingDiskPreloadSession(
                             val idx = name.removePrefix(CHUNK_PREFIX)
                                 .removeSuffix(BIN_SUFFIX)
                                 .toLongOrNull()
-                            val expectedChunkLen = if (idx != null) expectedLengthForChunk(idx, expectedTotalLength) else -1L
+                            val expectedChunkLen = if (idx != null) {
+                                expectedLengthForChunk(idx, expectedTotalLength)
+                            } else {
+                                -1L
+                            }
                             if (idx != null && expectedChunkLen > 0L && file.length() == expectedChunkLen) {
                                 completeChunks[idx] = expectedChunkLen
                             } else {
@@ -232,16 +277,28 @@ class RollingDiskPreloadSession(
         return playheadFarFromTail || isSmallRange
     }
 
-    fun hasReadableBytes(chunkIndex: Long, offsetInChunk: Long): Boolean {
-        if (!isReady) return false
-        return lock.withLock {
-            val completeLen = completeChunks[chunkIndex]
-            if (completeLen != null && offsetInChunk < completeLen) {
-                return@withLock true
+    /**
+     * Readers ONLY read 100% completed, immutable `.bin` chunks — never concurrent `.part` files.
+     * This eliminates open/close thrashing, partial-read stalls, and filesystem rename races.
+     */
+    fun getCompleteChunkFile(chunkIndex: Long, offsetInChunk: Long): Pair<File, Long>? {
+        if (!isReady) return null
+        val len = lock.withLock { completeChunks[chunkIndex] } ?: return null
+        if (offsetInChunk >= len) return null
+        val binFile = chunkBinFile(chunkIndex)
+        if (!binFile.exists()) {
+            lock.withLock {
+                completeChunks.remove(chunkIndex)
+                updateAheadSnapshotLocked()
             }
-            val inProg = inProgressChunks[chunkIndex]
-            inProg != null && !inProg.failed && !inProg.cancelled && inProg.bytesWritten > offsetInChunk
+            return null
         }
+        return binFile to len
+    }
+
+    fun isChunkComplete(chunkIndex: Long): Boolean {
+        if (!isReady) return false
+        return lock.withLock { completeChunks.containsKey(chunkIndex) }
     }
 
     fun onReaderOpened(readerId: Long, position: Long, usingDirectUpstream: Boolean) {
@@ -249,8 +306,6 @@ class RollingDiskPreloadSession(
         val chunkIdx = (position / CHUNK_SIZE).coerceAtLeast(0L)
         val (filesToDelete, callsToCancel) = lock.withLock {
             activeReaderChunks[readerId] = chunkIdx
-            // On seek or open away from previous playhead, immediately orient workers unless
-            // we are already anchored and this is a tiny probe.
             if (!playheadAnchorConfirmed || kotlin.math.abs(position - activePlayheadByte) > CHUNK_SIZE * 2L) {
                 activePlayheadByte = position.coerceAtLeast(0L)
             }
@@ -260,6 +315,7 @@ class RollingDiskPreloadSession(
                 directUpstreamChunkIndex = -1L
             }
             val evictResult = evictOutsideWindowLocked()
+            updateAheadSnapshotLocked()
             workAvailable.signalAll()
             evictResult
         }
@@ -267,7 +323,10 @@ class RollingDiskPreloadSession(
         deleteFilesQuietly(filesToDelete)
     }
 
-    fun onReaderProgress(
+    /**
+     * Invoked at most once per chunk transition (every ~4 MB) — never per 8 KB read.
+     */
+    fun onReaderChunkChanged(
         readerId: Long,
         position: Long,
         bytesReadSinceOpen: Long,
@@ -292,6 +351,7 @@ class RollingDiskPreloadSession(
                 directUpstreamChunkIndex = -1L
             }
             val evictResult = evictOutsideWindowLocked()
+            updateAheadSnapshotLocked()
             workAvailable.signalAll()
             evictResult
         }
@@ -305,123 +365,7 @@ class RollingDiskPreloadSession(
             if (activeReaderChunks.isEmpty()) {
                 directUpstreamChunkIndex = -1L
             }
-            dataAvailable.signalAll()
             workAvailable.signalAll()
-        }
-    }
-
-    fun wakeReaders() {
-        lock.withLock {
-            dataAvailable.signalAll()
-        }
-    }
-
-    internal sealed class ChunkReadHandle {
-        data class Complete(val file: File, val length: Long) : ChunkReadHandle()
-        data class InProgress(val entry: InProgressChunk) : ChunkReadHandle()
-        data object FallbackToUpstream : ChunkReadHandle()
-    }
-
-    internal fun acquireChunkForRead(
-        chunkIndex: Long,
-        offsetInChunk: Long,
-        isCancelled: () -> Boolean
-    ): ChunkReadHandle {
-        if (!isReady || isCancelled()) return ChunkReadHandle.FallbackToUpstream
-        lock.withLock {
-            val completeLen = completeChunks[chunkIndex]
-            if (completeLen != null && offsetInChunk < completeLen) {
-                val binFile = chunkBinFile(chunkIndex)
-                if (binFile.exists()) {
-                    return ChunkReadHandle.Complete(binFile, completeLen)
-                } else {
-                    completeChunks.remove(chunkIndex)
-                }
-            }
-            val inProg = inProgressChunks[chunkIndex]
-            if (inProg != null && !inProg.failed && !inProg.cancelled) {
-                return ChunkReadHandle.InProgress(inProg)
-            }
-            // Kick workers to prioritize this chunk if it is at the playhead,
-            // while returning FallbackToUpstream if not immediately started so playback never stalls.
-            if (directUpstreamChunkIndex == chunkIndex) {
-                directUpstreamChunkIndex = -1L
-            }
-            workAvailable.signalAll()
-            return ChunkReadHandle.FallbackToUpstream
-        }
-    }
-
-    internal fun awaitInProgressBytes(
-        entry: InProgressChunk,
-        offsetInChunk: Long,
-        isCancelled: () -> Boolean
-    ): Long {
-        val deadlineMs = SystemClock.elapsedRealtime() + IN_PROGRESS_WAIT_TIMEOUT_MS
-        lock.withLock {
-            while (!released && !disabled && !isCancelled()) {
-                val completeLen = completeChunks[entry.chunkIndex]
-                if (completeLen != null && completeLen > offsetInChunk) {
-                    return completeLen
-                }
-                val written = entry.bytesWritten
-                if (written > offsetInChunk) {
-                    return written
-                }
-                if (entry.failed || entry.cancelled || entry.finished) {
-                    return -1L
-                }
-                val remainingMs = deadlineMs - SystemClock.elapsedRealtime()
-                if (remainingMs <= 0L) {
-                    return -1L
-                }
-                runCatching {
-                    dataAvailable.await(minOf(remainingMs, 150L), TimeUnit.MILLISECONDS)
-                }
-            }
-            return -1L
-        }
-    }
-
-    fun aheadCachedBytes(): Long {
-        if (!isReady) return 0L
-        return lock.withLock {
-            val total = totalLength
-            if (total <= 0L) return@withLock 0L
-            val playhead = activePlayheadByte.coerceIn(0L, total)
-            val playheadChunk = playhead / CHUNK_SIZE
-            val playheadOffset = playhead % CHUNK_SIZE
-            val maxAheadChunk = playheadChunk + ((targetAheadBytes + CHUNK_SIZE - 1L) / CHUNK_SIZE) + 2L
-
-            var ahead = 0L
-            for ((idx, len) in completeChunks) {
-                if (idx < playheadChunk || idx > maxAheadChunk) continue
-                ahead += if (idx == playheadChunk) {
-                    (len - playheadOffset).coerceAtLeast(0L)
-                } else {
-                    len
-                }
-            }
-            for ((idx, entry) in inProgressChunks) {
-                if (idx < playheadChunk || idx > maxAheadChunk) continue
-                if (entry.failed || entry.cancelled) continue
-                val written = entry.bytesWritten
-                ahead += if (idx == playheadChunk) {
-                    (written - playheadOffset).coerceAtLeast(0L)
-                } else {
-                    written
-                }
-            }
-            ahead.coerceAtLeast(0L)
-        }
-    }
-
-    fun currentDiskUsageBytes(): Long {
-        return lock.withLock {
-            var sum = 0L
-            for (len in completeChunks.values) sum += len
-            for (entry in inProgressChunks.values) sum += entry.bytesWritten
-            sum
         }
     }
 
@@ -435,11 +379,12 @@ class RollingDiskPreloadSession(
 
     private suspend fun runWorkerLoop() {
         while (scope.isActive && !released && !disabled) {
+            refreshUsableSpaceIfStale()
             val nextEntry = acquireNextWork()
             if (nextEntry == null) {
                 lock.withLock {
                     if (!released && !disabled) {
-                        runCatching { workAvailable.await(450L, TimeUnit.MILLISECONDS) }
+                        runCatching { workAvailable.await(500L, TimeUnit.MILLISECONDS) }
                     }
                 }
                 continue
@@ -452,11 +397,38 @@ class RollingDiskPreloadSession(
         }
     }
 
+    private fun refreshUsableSpaceIfStale() {
+        val now = SystemClock.elapsedRealtime()
+        if (cachedUsableSpaceBytes >= 0L && now - lastUsableSpaceCheckMs < USABLE_SPACE_REFRESH_MS) {
+            return
+        }
+        refreshUsableSpaceBlocking()
+    }
+
+    private fun refreshUsableSpaceAsyncIfStale() {
+        val now = SystemClock.elapsedRealtime()
+        if (cachedUsableSpaceBytes >= 0L && now - lastUsableSpaceCheckMs < USABLE_SPACE_REFRESH_MS) {
+            return
+        }
+        scope.launch {
+            refreshUsableSpaceBlocking()
+        }
+    }
+
+    private fun refreshUsableSpaceBlocking() {
+        val usable = runCatching {
+            if (!cacheRootDir.exists()) cacheRootDir.mkdirs()
+            cacheRootDir.usableSpace
+        }.getOrDefault(-1L)
+        cachedUsableSpaceBytes = usable
+        lastUsableSpaceCheckMs = SystemClock.elapsedRealtime()
+    }
+
     private fun acquireNextWork(): InProgressChunk? {
         val filesToDelete = ArrayList<File>()
         val callsToCancel = ArrayList<Call>()
         val result = lock.withLock {
-            if (released || disabled || !initialized || totalLength <= 0L) {
+            if (released || disabled || !initialized || !playbackStarted || totalLength <= 0L) {
                 return@withLock null
             }
             val nowMs = SystemClock.elapsedRealtime()
@@ -516,12 +488,19 @@ class RollingDiskPreloadSession(
         var retriedOriginal = false
 
         while (!released && !disabled && !entry.cancelled) {
+            val targetHost = runCatching { Uri.parse(targetUrl).host?.lowercase(Locale.US) }.getOrNull()
+            val isCrossOriginRedirect = originalHost != null && targetHost != null && originalHost != targetHost
+
             val reqBuilder = Request.Builder()
                 .url(targetUrl)
                 .header("User-Agent", userAgent)
                 .header("Range", rangeHeader)
                 .header("Accept-Encoding", "identity")
             for ((k, v) in extraHeaders) {
+                val lower = k.lowercase(Locale.US)
+                if (isCrossOriginRedirect && (lower == "authorization" || lower == "cookie")) {
+                    continue
+                }
                 reqBuilder.header(k, v)
             }
 
@@ -538,7 +517,6 @@ class RollingDiskPreloadSession(
                 call.execute().use { res ->
                     val code = res.code
                     if (code == 200) {
-                        // Server ignored Range header; disable preloader so we never waste bandwidth.
                         failEntry(entry, retryDelayMs = 0L)
                         disableSession()
                         return 0L
@@ -569,7 +547,6 @@ class RollingDiskPreloadSession(
                         return backoff
                     }
 
-                    // Validate Content-Range offset matches requested startByte.
                     val contentRange = res.header("Content-Range")?.trim().orEmpty()
                     if (contentRange.isNotEmpty() && !contentRange.startsWith("bytes $startByte-", ignoreCase = true)) {
                         failEntry(entry, retryDelayMs = 0L)
@@ -577,7 +554,6 @@ class RollingDiskPreloadSession(
                         return 0L
                     }
 
-                    // Update resolvedUrl if originalUrl redirected to a fresh CDN URL.
                     val finalReqUrl = res.request.url.toString()
                     if (finalReqUrl.isNotBlank()) {
                         resolvedUrl = finalReqUrl
@@ -594,7 +570,6 @@ class RollingDiskPreloadSession(
                     if (partFile.exists()) runCatching { partFile.delete() }
 
                     var written = 0L
-                    var lastSignaled = 0L
                     val buf = ByteArray(IO_BUFFER_BYTES)
 
                     FileOutputStream(partFile).use { fos ->
@@ -607,10 +582,6 @@ class RollingDiskPreloadSession(
                                 fos.write(buf, 0, read)
                                 written += read
                                 entry.bytesWritten = written
-                                if (written - lastSignaled >= SIGNAL_BATCH_BYTES) {
-                                    lastSignaled = written
-                                    lock.withLock { dataAvailable.signalAll() }
-                                }
                             }
                         }
                     }
@@ -625,8 +596,7 @@ class RollingDiskPreloadSession(
                                 inProgressChunks.remove(entry.chunkIndex)
                                 chunkRetryNotBeforeMs.remove(entry.chunkIndex)
                                 completeChunks[entry.chunkIndex] = entry.expectedLength
-                                entry.finished = true
-                                dataAvailable.signalAll()
+                                updateAheadSnapshotLocked()
                                 workAvailable.signalAll()
                             }
                             return 0L
@@ -641,6 +611,9 @@ class RollingDiskPreloadSession(
             } catch (io: IOException) {
                 val msg = io.message.orEmpty().lowercase(Locale.US)
                 val isDiskFull = msg.contains("enospc") || msg.contains("no space")
+                if (isDiskFull) {
+                    refreshUsableSpaceBlocking()
+                }
                 val backoff = if (entry.cancelled || released) {
                     0L
                 } else if (isDiskFull) {
@@ -668,8 +641,8 @@ class RollingDiskPreloadSession(
             consecutiveFailures += 1
             if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
                 disabled = true
+                cachedAheadBytesSnapshot = 0L
                 workAvailable.signalAll()
-                dataAvailable.signalAll()
                 return@withLock 0L
             }
             minOf(consecutiveFailures * 1_000L, 4_000L)
@@ -679,11 +652,10 @@ class RollingDiskPreloadSession(
     private fun failEntry(entry: InProgressChunk, retryDelayMs: Long) {
         lock.withLock {
             inProgressChunks.remove(entry.chunkIndex)
-            entry.failed = true
             if (retryDelayMs > 0L) {
                 chunkRetryNotBeforeMs[entry.chunkIndex] = SystemClock.elapsedRealtime() + retryDelayMs
             }
-            dataAvailable.signalAll()
+            updateAheadSnapshotLocked()
             workAvailable.signalAll()
         }
         runCatching { entry.file.delete() }
@@ -692,16 +664,41 @@ class RollingDiskPreloadSession(
     private fun computeSafeWindowChunksLocked(): Long {
         if (targetAheadBytes <= 0L) return 0L
         val currentUsage = completeChunks.values.sum() + inProgressChunks.values.sumOf { it.bytesWritten }
-        val usable = runCatching { cacheRootDir.usableSpace }.getOrDefault(0L)
+        val usable = cachedUsableSpaceBytes
         val effectiveBudget = if (usable > 0L) {
             val availableAboveReserve = (usable + currentUsage - PlaybackCacheSettingsStore.MIN_FREE_STORAGE_RESERVE_BYTES)
                 .coerceAtLeast(0L)
             minOf(targetAheadBytes, availableAboveReserve)
+        } else if (usable == 0L) {
+            0L
         } else {
             minOf(targetAheadBytes, 256L * 1024L * 1024L)
         }
         if (effectiveBudget < CHUNK_SIZE) return 0L
         return (effectiveBudget / CHUNK_SIZE).coerceAtLeast(1L)
+    }
+
+    private fun updateAheadSnapshotLocked() {
+        val total = totalLength
+        if (!initialized || disabled || released || total <= 0L) {
+            cachedAheadBytesSnapshot = 0L
+            return
+        }
+        val playhead = activePlayheadByte.coerceIn(0L, total)
+        val playheadChunk = playhead / CHUNK_SIZE
+        val playheadOffset = playhead % CHUNK_SIZE
+        val maxAheadChunk = playheadChunk + ((targetAheadBytes + CHUNK_SIZE - 1L) / CHUNK_SIZE) + 2L
+
+        var ahead = 0L
+        for ((idx, len) in completeChunks) {
+            if (idx < playheadChunk || idx > maxAheadChunk) continue
+            ahead += if (idx == playheadChunk) {
+                (len - playheadOffset).coerceAtLeast(0L)
+            } else {
+                len
+            }
+        }
+        cachedAheadBytesSnapshot = ahead.coerceAtLeast(0L)
     }
 
     private fun evictOutsideWindowLocked(): Pair<List<File>, List<Call>> {
@@ -717,7 +714,6 @@ class RollingDiskPreloadSession(
         val filesToDelete = ArrayList<File>()
         val callsToCancel = ArrayList<Call>()
 
-        // 1. Cancel any in-progress downloads that fell behind or way ahead after a seek.
         val cancelEntries = inProgressChunks.entries.filter { (idx, _) ->
             idx < keepStartChunk || idx > keepEndChunk
         }
@@ -728,7 +724,6 @@ class RollingDiskPreloadSession(
             filesToDelete.add(entry.file)
         }
 
-        // 2. Evict completed chunks outside the sliding window.
         val obsoleteComplete = completeChunks.keys.filter { idx ->
             idx < keepStartChunk || idx > keepEndChunk
         }
@@ -737,7 +732,6 @@ class RollingDiskPreloadSession(
             filesToDelete.add(chunkBinFile(idx))
         }
 
-        // 3. Enforce hard budget cap (keep behind-margin up to BEHIND_KEEP_CHUNKS, evict oldest/furthest if over).
         val maxTotalBytes = targetAheadBytes + (BEHIND_KEEP_CHUNKS * CHUNK_SIZE)
         var currentBytes = completeChunks.values.sum()
         if (currentBytes > maxTotalBytes) {
@@ -771,12 +765,12 @@ class RollingDiskPreloadSession(
         lock.withLock {
             if (disabled) return
             disabled = true
+            cachedAheadBytesSnapshot = 0L
             for (entry in inProgressChunks.values) {
                 entry.cancelled = true
                 entry.call?.let { activeCalls.add(it) }
             }
             workAvailable.signalAll()
-            dataAvailable.signalAll()
         }
         activeCalls.forEach { runCatching { it.cancel() } }
     }
@@ -787,6 +781,7 @@ class RollingDiskPreloadSession(
             if (released) return
             released = true
             disabled = true
+            cachedAheadBytesSnapshot = 0L
             for (entry in inProgressChunks.values) {
                 entry.cancelled = true
                 entry.call?.let { activeCalls.add(it) }
@@ -794,7 +789,6 @@ class RollingDiskPreloadSession(
             inProgressChunks.clear()
             activeReaderChunks.clear()
             workAvailable.signalAll()
-            dataAvailable.signalAll()
         }
         activeCalls.forEach { runCatching { it.cancel() } }
         scope.cancel()
@@ -804,7 +798,6 @@ class RollingDiskPreloadSession(
                 runCatching { dir.deleteRecursively() }
             }
         } else {
-            // Still remove unfinished .part files cleanly.
             val dir = sessionDir
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching {
@@ -848,8 +841,6 @@ class RollingDiskPreloadSession(
         val expectedLength: Long
     ) {
         @Volatile var bytesWritten: Long = 0L
-        @Volatile var finished: Boolean = false
-        @Volatile var failed: Boolean = false
         @Volatile var cancelled: Boolean = false
         @Volatile var call: Call? = null
     }
@@ -862,8 +853,7 @@ class RollingDiskPreloadSession(
         private const val TAIL_PROBE_WINDOW_BYTES: Long = 8L * 1024L * 1024L
         private const val PLAYHEAD_CONFIRM_BYTES: Long = 512L * 1024L
         private const val IO_BUFFER_BYTES: Int = 64 * 1024
-        private const val SIGNAL_BATCH_BYTES: Long = 32L * 1024L
-        private const val IN_PROGRESS_WAIT_TIMEOUT_MS: Long = 6_000L
+        private const val USABLE_SPACE_REFRESH_MS: Long = 3_000L
         private const val RATE_LIMIT_COOLDOWN_MS: Long = 30_000L
         private const val MAX_CONSECUTIVE_FAILURES: Int = 8
         private const val META_FILE_NAME = "meta.txt"
@@ -914,6 +904,7 @@ class RollingDiskPreloadDataSource(
     private val readerId: Long = nextReaderId.incrementAndGet()
 
     private var currentDataSpec: DataSpec? = null
+    private var originalSpecLength: Long = C.LENGTH_UNSET.toLong()
     private var resolvedUri: Uri? = null
     private var lastResponseHeaders: Map<String, List<String>> = emptyMap()
     private var opened: Boolean = false
@@ -926,18 +917,21 @@ class RollingDiskPreloadDataSource(
     private var currentPosition: Long = 0L
     private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
     private var bytesReadSinceOpen: Long = 0L
+    private var lastReportedChunkIndex: Long = -1L
+    private var lastHandoffCheckedChunk: Long = -1L
 
     private var upstreamDelegate: DataSource? = null
     private var openChunkIndex: Long = -1L
     private var openChunkRaf: RandomAccessFile? = null
-    private var openChunkIsPart: Boolean = false
-    private var openChunkEntry: RollingDiskPreloadSession.InProgressChunk? = null
     private var openChunkLength: Long = 0L
 
     override fun open(dataSpec: DataSpec): Long {
         closed = false
         currentDataSpec = dataSpec
+        originalSpecLength = dataSpec.length
         bytesReadSinceOpen = 0L
+        lastReportedChunkIndex = -1L
+        lastHandoffCheckedChunk = -1L
         isTailProbe = false
         transferInitializing(dataSpec)
 
@@ -956,7 +950,7 @@ class RollingDiskPreloadDataSource(
         isTargetStream = true
         currentPosition = dataSpec.position.coerceAtLeast(0L)
 
-        // First open before metadata is known: zero-latency upstream open + initialize preloader.
+        // First open before metadata is known: zero-latency upstream open + initialize metadata.
         if (!session.isReady) {
             val delegate = upstreamFactory.createDataSource()
             val len = delegate.open(dataSpec)
@@ -972,6 +966,7 @@ class RollingDiskPreloadDataSource(
                 openedLength = len
             )
             if (session.isReady) {
+                lastReportedChunkIndex = currentPosition / RollingDiskPreloadSession.CHUNK_SIZE
                 session.onReaderOpened(readerId, currentPosition, usingDirectUpstream = true)
             }
             opened = true
@@ -1001,7 +996,7 @@ class RollingDiskPreloadDataSource(
         resolvedUri = Uri.parse(session.currentResolvedUrl())
         lastResponseHeaders = session.cachedHeaders()
 
-        // MKV Cues / MP4 moov tail probe: serve fast via upstream without shifting the preload window.
+        // MKV Cues / MP4 moov tail probe: serve directly via upstream without disturbing preload window.
         if (session.isLikelyMetadataTailProbe(currentPosition, dataSpec.length)) {
             isTailProbe = true
             val delegate = upstreamFactory.createDataSource()
@@ -1017,9 +1012,10 @@ class RollingDiskPreloadDataSource(
 
         val startChunk = currentPosition / RollingDiskPreloadSession.CHUNK_SIZE
         val startOffsetInChunk = currentPosition % RollingDiskPreloadSession.CHUNK_SIZE
+        lastReportedChunkIndex = startChunk
 
-        if (session.hasReadableBytes(startChunk, startOffsetInChunk)) {
-            // Instant disk hit!
+        if (session.getCompleteChunkFile(startChunk, startOffsetInChunk) != null) {
+            // Instant completed-chunk disk hit!
             session.onReaderOpened(readerId, currentPosition, usingDirectUpstream = false)
         } else {
             // Zero-latency seek: stream immediately from upstream while workers prefetch chunk+1..N.
@@ -1058,15 +1054,17 @@ class RollingDiskPreloadDataSource(
         }
         if (toRead <= 0) return C.RESULT_END_OF_INPUT
 
-        // Seamless handoff from initial/seek upstream stream to rolling disk buffer
-        // the moment currentPosition enters a chunk that is already available on disk.
+        // Seamless handoff from upstream to disk ONLY when crossing into a 100% COMPLETE
+        // `.bin` chunk on disk — checked once per chunk boundary (zero per-read lock traffic).
         if (upstreamDelegate != null && !isTailProbe && session.isReady) {
             val chunkIdx = currentPosition / RollingDiskPreloadSession.CHUNK_SIZE
-            val offsetInChunk = currentPosition % RollingDiskPreloadSession.CHUNK_SIZE
-            if (session.hasReadableBytes(chunkIdx, offsetInChunk)) {
-                closeUpstreamDelegate()
-                if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
-                    bytesRemaining = (session.totalLengthBytes() - currentPosition).coerceAtLeast(0L)
+            if (chunkIdx != lastHandoffCheckedChunk) {
+                lastHandoffCheckedChunk = chunkIdx
+                if (session.isChunkComplete(chunkIdx)) {
+                    closeUpstreamDelegate()
+                    if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
+                        bytesRemaining = (session.totalLengthBytes() - currentPosition).coerceAtLeast(0L)
+                    }
                 }
             }
         }
@@ -1081,49 +1079,56 @@ class RollingDiskPreloadDataSource(
                 }
                 bytesReadSinceOpen += n
                 if (!isTailProbe && session.isReady) {
-                    session.onReaderProgress(
-                        readerId = readerId,
-                        position = currentPosition,
-                        bytesReadSinceOpen = bytesReadSinceOpen,
-                        usingDirectUpstream = true
-                    )
+                    val newChunk = currentPosition / RollingDiskPreloadSession.CHUNK_SIZE
+                    if (newChunk != lastReportedChunkIndex) {
+                        lastReportedChunkIndex = newChunk
+                        session.onReaderChunkChanged(
+                            readerId = readerId,
+                            position = currentPosition,
+                            bytesReadSinceOpen = bytesReadSinceOpen,
+                            usingDirectUpstream = true
+                        )
+                    }
                 }
                 bytesTransferred(n)
             }
             return n
         }
 
-        // Disk preload read path.
-        val readFromDisk = readFromDiskOrFallback(buffer, offset, toRead)
-        if (readFromDisk > 0) {
-            currentPosition += readFromDisk
+        // Disk preload read path (completed immutable `.bin` chunks only).
+        val readBytes = readFromCompletedChunkOrFallback(buffer, offset, toRead)
+        if (readBytes > 0) {
+            currentPosition += readBytes
             if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
-                bytesRemaining -= readFromDisk
+                bytesRemaining -= readBytes
             }
-            bytesReadSinceOpen += readFromDisk
-            bytesTransferred(readFromDisk)
+            bytesReadSinceOpen += readBytes
+            bytesTransferred(readBytes)
         }
-        return readFromDisk
+        return readBytes
     }
 
-    private fun readFromDiskOrFallback(buffer: ByteArray, offset: Int, maxToRead: Int): Int {
+    private fun readFromCompletedChunkOrFallback(buffer: ByteArray, offset: Int, maxToRead: Int): Int {
         val chunkIdx = currentPosition / RollingDiskPreloadSession.CHUNK_SIZE
         val offsetInChunk = currentPosition % RollingDiskPreloadSession.CHUNK_SIZE
 
-        session.onReaderProgress(
-            readerId = readerId,
-            position = currentPosition,
-            bytesReadSinceOpen = bytesReadSinceOpen,
-            usingDirectUpstream = false
-        )
+        if (chunkIdx != lastReportedChunkIndex) {
+            lastReportedChunkIndex = chunkIdx
+            session.onReaderChunkChanged(
+                readerId = readerId,
+                position = currentPosition,
+                bytesReadSinceOpen = bytesReadSinceOpen,
+                usingDirectUpstream = false
+            )
+        }
 
         if (openChunkIndex != chunkIdx) {
             closeOpenChunkFile()
         }
 
-        // Fast path: reuse already-opened completed chunk RandomAccessFile.
+        // Fast path: reuse already-opened completed chunk RandomAccessFile (zero syscalls/locks).
         val cachedRaf = openChunkRaf
-        if (cachedRaf != null && openChunkIndex == chunkIdx && !openChunkIsPart) {
+        if (cachedRaf != null && openChunkIndex == chunkIdx) {
             val available = (openChunkLength - offsetInChunk).coerceAtLeast(0L)
             if (available > 0L) {
                 val want = minOf(maxToRead.toLong(), available).toInt()
@@ -1136,100 +1141,45 @@ class RollingDiskPreloadDataSource(
             closeOpenChunkFile()
         }
 
-        // Acquire chunk handle (complete .bin, in-progress .part, or fallback to upstream).
-        val handle = session.acquireChunkForRead(chunkIdx, offsetInChunk) { closed }
-        when (handle) {
-            is RollingDiskPreloadSession.ChunkReadHandle.Complete -> {
-                val available = (handle.length - offsetInChunk).coerceAtLeast(0L)
-                if (available > 0L) {
-                    val n = runCatching {
-                        val raf = RandomAccessFile(handle.file, "r")
-                        openChunkRaf = raf
-                        openChunkIndex = chunkIdx
-                        openChunkIsPart = false
-                        openChunkEntry = null
-                        openChunkLength = handle.length
-                        raf.seek(offsetInChunk)
-                        raf.read(buffer, offset, minOf(maxToRead.toLong(), available).toInt())
-                    }.getOrDefault(-1)
-                    if (n > 0) return n
-                }
-                closeOpenChunkFile()
+        // Open completed `.bin` chunk if ready on disk.
+        val completeChunk = session.getCompleteChunkFile(chunkIdx, offsetInChunk)
+        if (completeChunk != null) {
+            val (binFile, chunkLen) = completeChunk
+            val available = (chunkLen - offsetInChunk).coerceAtLeast(0L)
+            if (available > 0L) {
+                val n = runCatching {
+                    val raf = RandomAccessFile(binFile, "r")
+                    openChunkRaf = raf
+                    openChunkIndex = chunkIdx
+                    openChunkLength = chunkLen
+                    raf.seek(offsetInChunk)
+                    raf.read(buffer, offset, minOf(maxToRead.toLong(), available).toInt())
+                }.getOrDefault(-1)
+                if (n > 0) return n
             }
-
-            is RollingDiskPreloadSession.ChunkReadHandle.InProgress -> {
-                val entry = handle.entry
-                val availableUntil = session.awaitInProgressBytes(entry, offsetInChunk) { closed }
-                if (availableUntil > offsetInChunk && !closed) {
-                    val readable = minOf(maxToRead.toLong(), availableUntil - offsetInChunk).toInt()
-                    val n = runCatching {
-                        val raf = if (openChunkRaf != null && openChunkIndex == chunkIdx && openChunkEntry === entry) {
-                            openChunkRaf!!
-                        } else {
-                            closeOpenChunkFile()
-                            val fileToOpen = if (entry.file.exists()) {
-                                entry.file
-                            } else {
-                                // Atomic rename to .bin just happened; re-acquire complete handle on retry.
-                                null
-                            }
-                            fileToOpen?.let { f ->
-                                RandomAccessFile(f, "r").also {
-                                    openChunkRaf = it
-                                    openChunkIndex = chunkIdx
-                                    openChunkIsPart = true
-                                    openChunkEntry = entry
-                                    openChunkLength = entry.expectedLength
-                                }
-                            }
-                        }
-                        if (raf != null) {
-                            raf.seek(offsetInChunk)
-                            raf.read(buffer, offset, readable)
-                        } else {
-                            -1
-                        }
-                    }.getOrDefault(-1)
-                    if (n > 0) return n
-                }
-                closeOpenChunkFile()
-                // One quick re-check in case chunk finished renaming to .bin while we awaited.
-                val retryHandle = session.acquireChunkForRead(chunkIdx, offsetInChunk) { closed }
-                if (retryHandle is RollingDiskPreloadSession.ChunkReadHandle.Complete) {
-                    val available = (retryHandle.length - offsetInChunk).coerceAtLeast(0L)
-                    if (available > 0L) {
-                        val n = runCatching {
-                            val raf = RandomAccessFile(retryHandle.file, "r")
-                            openChunkRaf = raf
-                            openChunkIndex = chunkIdx
-                            openChunkIsPart = false
-                            openChunkEntry = null
-                            openChunkLength = retryHandle.length
-                            raf.seek(offsetInChunk)
-                            raf.read(buffer, offset, minOf(maxToRead.toLong(), available).toInt())
-                        }.getOrDefault(-1)
-                        if (n > 0) return n
-                    }
-                    closeOpenChunkFile()
-                }
-            }
-
-            RollingDiskPreloadSession.ChunkReadHandle.FallbackToUpstream -> Unit
+            closeOpenChunkFile()
         }
 
         if (closed) return C.RESULT_END_OF_INPUT
 
-        // Seamless upstream fallback at exact currentPosition so playback never stalls.
-        val fallbackUri = resolvedUri ?: currentDataSpec?.uri ?: return C.RESULT_END_OF_INPUT
+        // Next chunk isn't completed on disk yet: open standard upstream stream at exact
+        // currentPosition using the original URI & open-ended length so every server/CDN accepts it.
+        val fallbackUri = currentDataSpec?.uri ?: resolvedUri ?: return C.RESULT_END_OF_INPUT
+        val fallbackLength = if (originalSpecLength == C.LENGTH_UNSET.toLong()) {
+            C.LENGTH_UNSET.toLong()
+        } else {
+            bytesRemaining
+        }
         val fallbackSpec = DataSpec.Builder()
             .setUri(fallbackUri)
             .setPosition(currentPosition)
-            .setLength(bytesRemaining)
+            .setLength(fallbackLength)
             .build()
         val delegate = upstreamFactory.createDataSource()
         delegate.open(fallbackSpec)
         upstreamDelegate = delegate
-        session.onReaderProgress(
+        lastReportedChunkIndex = chunkIdx
+        session.onReaderChunkChanged(
             readerId = readerId,
             position = currentPosition,
             bytesReadSinceOpen = bytesReadSinceOpen,
@@ -1245,7 +1195,6 @@ class RollingDiskPreloadDataSource(
     override fun close() {
         closed = true
         session.onReaderClosed(readerId)
-        session.wakeReaders()
         closeOpenChunkFile()
         closeUpstreamDelegate()
         if (opened) {
@@ -1259,8 +1208,6 @@ class RollingDiskPreloadDataSource(
         runCatching { openChunkRaf?.close() }
         openChunkRaf = null
         openChunkIndex = -1L
-        openChunkIsPart = false
-        openChunkEntry = null
         openChunkLength = 0L
     }
 

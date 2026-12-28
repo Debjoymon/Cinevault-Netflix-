@@ -332,7 +332,7 @@ fun ExoPlayerScreen(
 
     val activePlaybackUrl = sessionStreamUrlOverride ?: streamUrl
     val latestAutoClearPreloadOnExit by rememberUpdatedState(autoClearPreloadOnExit)
-    val rollingPreloadSession = remember(activePlaybackUrl, diskPreloadSize, parallelConnections, requestHeaders) {
+    val rollingPreloadSession = remember(activePlaybackUrl, diskPreloadSize, parallelConnections) {
         if (!diskPreloadSize.isEnabled) {
             null
         } else {
