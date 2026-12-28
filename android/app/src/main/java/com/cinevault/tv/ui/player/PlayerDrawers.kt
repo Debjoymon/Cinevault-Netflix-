@@ -75,7 +75,10 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineInfo
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineOverlayScrim
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -137,7 +140,7 @@ internal fun EpisodesDrawerDialog(
                 .width(drawerWidth)
                 .fillMaxHeight()
                 .focusGroup()
-                .background(Color(0xE8181818))
+                .background(CineOverlayScrim)
                 .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(horizontal = drawerPad, vertical = if (isCompact) 20.dp else 26.dp)
@@ -648,7 +651,7 @@ internal fun SourcesDrawerDialog(
                 .width(drawerWidth)
                 .fillMaxHeight()
                 .focusGroup()
-                .background(Color(0xE8181818))
+                .background(CineOverlayScrim)
                 .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(horizontal = drawerPad, vertical = if (isCompact) 20.dp else 26.dp)
@@ -929,7 +932,7 @@ internal fun SourceDrawerRowItem(
                 for (i in 0 until stream.videoFormatTags.size) {
                     val fmtTag = stream.videoFormatTags[i]
                     val isDv = fmtTag == "DV"
-                    val badgeAccent = if (isDv) Color(0xFFF5C518) else Color(0xFF9BE7FF)
+                    val badgeAccent = if (isDv) CineGold else CineInfo
                     Text(
                         text = fmtTag,
                         color = badgeAccent,

@@ -70,7 +70,10 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineLogoPlate
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceControl
+import com.cinevault.tv.ui.theme.CineSurfaceElevated
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
 
@@ -612,7 +615,7 @@ private fun CreditsRailTabItem(
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor = when {
         isFocused -> Color.White
-        isSelected -> Color(0xFF3E3E3E).copy(alpha = 0.85f)
+        isSelected -> CineSurfaceControl.copy(alpha = 0.85f)
         else -> Color.White.copy(alpha = 0.06f)
     }
     val fgColor = when {
@@ -765,7 +768,7 @@ private fun CreditsPersonCard(
         modifier = modifier
             .aspectRatio(3f / 4f)
             .clip(CREDITS_CARD_SHAPE)
-            .background(Color(0xFF1C1C1C))
+            .background(CineSurfaceElevated)
             .border(
                 width = if (isFocused) 2.5.dp else 1.dp,
                 color = if (isFocused) Color.White else Color.White.copy(alpha = 0.12f),
@@ -837,7 +840,7 @@ private fun CreditsPersonInitials(initials: String) {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF1C1C1C))
+            .background(CineSurfaceElevated)
             .padding(bottom = 24.dp)
     ) {
         Text(
@@ -970,7 +973,7 @@ private fun CreditsStudioCard(
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(6.dp))
-                .background(if (logoRequest != null) Color(0xFFEAECEF) else Color.White.copy(alpha = 0.06f))
+                .background(if (logoRequest != null) CineLogoPlate else Color.White.copy(alpha = 0.06f))
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             if (logoRequest != null) {

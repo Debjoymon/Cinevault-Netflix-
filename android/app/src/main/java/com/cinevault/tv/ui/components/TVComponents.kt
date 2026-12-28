@@ -107,15 +107,18 @@ import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineBackgroundDeep
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceElevated
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
 private val PosterFallbackGradient = Brush.linearGradient(
-    listOf(Color(0xFF181820), Color(0xFF0C0C11))
+    listOf(CineSurfaceElevated, CineBackgroundDeep)
 )
 
 /**
@@ -216,7 +219,7 @@ fun Modifier.tvTextFieldFocusEscape(
  */
 @Composable
 fun Modifier.tvDialogButtonFocusHighlight(
-    shape: Shape = RoundedCornerShape(50)
+    shape: Shape = CineShapes.Control
 ): Modifier {
     var isFocused by remember { mutableStateOf(false) }
     return this
@@ -337,7 +340,7 @@ fun CineTVButton(
     val container = if (isPrimary) accentColor else CineSurface
     val primaryContent = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
     val content = if (isPrimary) primaryContent else CineTextPrimary
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = CineShapes.Control
 
     CineInteractiveSurface(
         onClick = { if (enabled) onClick() },
@@ -413,7 +416,7 @@ fun CineChip(
     modifier: Modifier = Modifier,
     accentColor: Color = CineAccentRed
 ) {
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = CineShapes.Control
     val selectedContentColor = if (accentColor.luminance() > 0.5f) CineObsidian else Color.White
 
     CineInteractiveSurface(
@@ -1120,14 +1123,14 @@ fun MoviePosterCardTV(
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                             .height(4.dp)
-                            .clip(RoundedCornerShape(50))
+                            .clip(CineShapes.Capsule)
                             .background(Color.Black.copy(alpha = 0.72f))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressFraction.toFloat())
-                                .clip(RoundedCornerShape(50))
+                                .clip(CineShapes.Capsule)
                                 .background(CineAccentRed)
                         )
                     }

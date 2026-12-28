@@ -82,8 +82,12 @@ import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineInfo
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSuccess
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineWarning
 import java.util.Locale
 
 private val DetailHeroHorizontalScrim = Brush.horizontalGradient(
@@ -477,7 +481,7 @@ internal fun DetailHeroSection(
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = null,
-                                tint = Color(0xFFF5C518),
+                                tint = CineGold,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
@@ -511,14 +515,14 @@ internal fun DetailHeroSection(
                         DetailSpecIconBadge(
                             text = "DV",
                             icon = Icons.Default.AutoAwesome,
-                            accentColor = Color(0xFFF5C518)
+                            accentColor = CineGold
                         )
                     }
                     if (!hdrBadge.isNullOrBlank()) {
                         DetailSpecIconBadge(
                             text = hdrBadge,
                             icon = Icons.Default.HdrOn,
-                            accentColor = Color(0xFF9BE7FF)
+                            accentColor = CineInfo
                         )
                     }
                     if (!audioBadge.isNullOrBlank()) {
@@ -556,13 +560,13 @@ internal fun DetailHeroSection(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF46D369))
+                                    .background(CineSuccess)
                             )
                             SourcePreviewState.NONE -> Box(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFF5C518))
+                                    .background(CineGold)
                             )
                             SourcePreviewState.LOADING, SourcePreviewState.HIDDEN -> Unit
                         }
@@ -612,7 +616,7 @@ internal fun DetailHeroSection(
             } else if (loadError != null && onRetryLoad != null) {
                 Text(
                     text = loadError,
-                    color = Color(0xFFFFB74D),
+                    color = CineWarning,
                     fontSize = 12.5.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis

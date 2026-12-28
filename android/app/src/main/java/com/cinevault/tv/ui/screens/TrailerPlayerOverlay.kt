@@ -78,6 +78,7 @@ import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.player.NonInteractiveTrailerHost
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
@@ -775,7 +776,7 @@ private fun TrailerHudActionChip(
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(22.dp)
+    val shape = CineShapes.Control
     val bgColor = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f)
     val contentColor = if (isFocused) Color.Black else Color.White
 

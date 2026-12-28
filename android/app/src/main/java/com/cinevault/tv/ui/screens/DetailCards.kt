@@ -62,6 +62,10 @@ import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineSuccess
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
+import com.cinevault.tv.ui.theme.CineTextBody
+import com.cinevault.tv.ui.theme.CineTextMuted
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -138,8 +142,8 @@ internal fun MoreLikeThisCardTV(
         }
     }
 
-    val cardSurfaceColor = Color(0xFF2F2F2F)
-    val matchGreen = Color(0xFF46D369)
+    val cardSurfaceColor = CineSurfaceMuted
+    val matchGreen = CineSuccess
     val synopsisText = item.overview?.takeIf { it.isNotBlank() } ?: enrichment?.overview.orEmpty()
     val topRightText = enrichment?.runtimeOrSeasons ?: runtimeFallback ?: item.year.takeIf { it.isNotEmpty() }
     val matchPercent = item.voteAverage?.takeIf { it > 0.0 }?.let { (it * 10.0).toInt().coerceIn(50, 99) }
@@ -312,7 +316,7 @@ internal fun MoreLikeThisCardTV(
                     ) {
                         Text(
                             text = certBadge,
-                            color = Color(0xFFE5E5E5),
+                            color = CineTextBody,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -323,7 +327,7 @@ internal fun MoreLikeThisCardTV(
                         if (item.year.isNotEmpty()) {
                             Text(
                                 text = item.year,
-                                color = Color(0xFFE5E5E5),
+                                color = CineTextBody,
                                 fontSize = 12.sp,
                                 maxLines = 1
                             )
@@ -365,7 +369,7 @@ internal fun MoreLikeThisCardTV(
 
             Text(
                 text = synopsisText,
-                color = Color(0xFFD2D2D2),
+                color = CineTextMuted,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 minLines = 3,

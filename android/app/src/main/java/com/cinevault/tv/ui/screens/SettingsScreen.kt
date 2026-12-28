@@ -61,6 +61,7 @@ import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.player.isLibassAvailable
+import com.cinevault.tv.ui.theme.CineBackgroundDeep
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
@@ -328,7 +329,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .width(sidebarWidth)
                     .fillMaxHeight()
-                    .background(Color(0xFF0A0A0A))
+                    .background(CineBackgroundDeep)
                     .onFocusChanged {
                         isSidebarFocused = it.hasFocus
                         if (!it.hasFocus) focusedSidebarCategory = null

@@ -63,6 +63,14 @@ import com.cinevault.tv.ui.components.tvFocusHighlight
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineError
+import com.cinevault.tv.ui.theme.CineErrorContainer
+import com.cinevault.tv.ui.theme.CineErrorSoft
+import com.cinevault.tv.ui.theme.CineNeutralMuted
+import com.cinevault.tv.ui.theme.CineShapes
+import com.cinevault.tv.ui.theme.CineSuccess
+import com.cinevault.tv.ui.theme.CineSuccessContainer
+import com.cinevault.tv.ui.theme.CineSuccessSoft
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -204,14 +212,14 @@ internal fun LazyListScope.settingsAddonsSection(
             }
 
             val statusDotColor = when {
-                companionState.isRunning -> Color(0xFF4CAF50)
+                companionState.isRunning -> CineSuccess
                 companionState.isStarting -> CineAccentRed
-                companionState.errorMessage != null -> Color(0xFFCF6679)
-                else -> Color(0xFF757575)
+                companionState.errorMessage != null -> CineError
+                else -> CineNeutralMuted
             }
             val statusBgColor = when {
-                companionState.isRunning -> Color(0xFF1B3822)
-                companionState.errorMessage != null -> Color(0xFF33181E)
+                companionState.isRunning -> CineSuccessContainer
+                companionState.errorMessage != null -> CineErrorContainer
                 else -> CineSurface
             }
             Column(
@@ -234,7 +242,7 @@ internal fun LazyListScope.settingsAddonsSection(
                     )
                     Text(
                         text = statusText,
-                        color = if (companionState.errorMessage != null) Color(0xFFF28B9C) else if (companionState.isRunning) Color(0xFF81C784) else CineTextSecondary,
+                        color = if (companionState.errorMessage != null) CineErrorSoft else if (companionState.isRunning) CineSuccessSoft else CineTextSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
@@ -284,7 +292,7 @@ internal fun LazyListScope.settingsAddonsSection(
             }
 
             companionState.lastEventMessage?.let { evt ->
-                Text(evt, color = Color(0xFF4CAF50), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(evt, color = CineSuccess, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -501,12 +509,12 @@ private fun AddonFeedbackBanner(
         Icon(
             imageVector = if (isOk) Icons.Default.CheckCircle else Icons.Default.Warning,
             contentDescription = null,
-            tint = if (isOk) Color(0xFF4CAF50) else Color(0xFFCF6679),
+            tint = if (isOk) CineSuccess else CineError,
             modifier = Modifier.size(18.dp)
         )
         Text(
             text = message,
-            color = if (isOk) Color(0xFF4CAF50) else Color(0xFFCF6679),
+            color = if (isOk) CineSuccess else CineError,
             fontSize = 13.sp,
             modifier = Modifier
                 .weight(1f)
@@ -583,7 +591,7 @@ private fun InstalledAddonItemRow(
                 }
                 .tvFocusHighlight(
                     isFocused = switchFocused,
-                    shape = RoundedCornerShape(50),
+                    shape = CineShapes.Capsule,
                     glowColor = Color.White,
                     focusedScale = 1.05f,
                     focusedElevation = 12.dp,
@@ -594,7 +602,7 @@ private fun InstalledAddonItemRow(
                 .border(
                     width = if (switchFocused) 2.dp else 0.dp,
                     color = if (switchFocused) Color.White else Color.Transparent,
-                    shape = RoundedCornerShape(50)
+                    shape = CineShapes.Capsule
                 )
                 .onFocusChanged { switchFocused = it.hasFocus }
         )

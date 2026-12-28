@@ -86,16 +86,20 @@ import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineBackgroundDeep
+import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSurfaceControl
+import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val NetflixStarGold = Color(0xFFF5C518)
-private val NetflixSecondarySurface = Color(0x9E333333)
-private val NetflixSecondaryFocused = Color(0xE6505050)
-private val NetflixPlayDark = Color(0xFF0A0A0A)
+private val NetflixStarGold = CineGold
+private val NetflixSecondarySurface = CineSurfaceControl.copy(alpha = 0.62f)
+private val NetflixSecondaryFocused = CineSurfaceControlFocused.copy(alpha = 0.90f)
+private val NetflixPlayDark = CineBackgroundDeep
 private val HeroEaseOutExpo = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val HeroEaseOutCubic = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 

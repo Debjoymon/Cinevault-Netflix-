@@ -76,7 +76,12 @@ import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.tvFocusHighlight
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineOverlayScrim
+import com.cinevault.tv.ui.theme.CineOverlayScrimStrong
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceControl
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -362,7 +367,7 @@ internal fun TVSeekBarSection(
                     .height(barHeight)
                     .tvFocusHighlight(
                         isFocused = barFocused,
-                        shape = RoundedCornerShape(50),
+                        shape = CineShapes.Capsule,
                         glowColor = CineAccentRed,
                         focusedScale = 1.01f,
                         focusedElevation = 0.dp,
@@ -370,14 +375,14 @@ internal fun TVSeekBarSection(
                         isPill = true,
                         pulseGlow = false
                     )
-                    .clip(RoundedCornerShape(50))
+                    .clip(CineShapes.Capsule)
                     .background(Color.White.copy(alpha = 0.28f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(activeFraction)
-                        .clip(RoundedCornerShape(50))
+                        .clip(CineShapes.Capsule)
                         .background(CineAccentRed)
                 )
             }
@@ -397,7 +402,7 @@ internal fun TVSeekBarSection(
                         modifier = Modifier
                             .offset { IntOffset(previewOffsetXPx.roundToInt(), previewOffsetYPx) }
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xE6141416))
+                            .background(CineOverlayScrim)
                             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     )
@@ -464,7 +469,7 @@ internal fun UpNextTVCard(
         modifier = Modifier
             .widthIn(max = if (isCompact) 316.dp else 432.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xF2141416))
+            .background(CineOverlayScrimStrong)
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
             .pointerInput(Unit) { detectTapGestures { } }
     ) {
@@ -639,8 +644,8 @@ internal fun UpNextTVCard(
                 CineInteractiveSurface(
                     onClick = onCancel,
                     shape = RoundedCornerShape(8.dp),
-                    containerColor = Color(0xFF28282C),
-                    focusedContainerColor = Color(0xFF3A3A40),
+                    containerColor = CineSurfaceMuted,
+                    focusedContainerColor = CineSurfaceControl,
                     borderWidth = if (isCancelFocused) 2.dp else 1.dp,
                     borderColor = if (isCancelFocused) Color.White else Color.White.copy(alpha = 0.24f),
                     glowColor = Color.White,

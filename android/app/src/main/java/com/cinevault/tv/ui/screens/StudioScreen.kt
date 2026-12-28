@@ -81,6 +81,7 @@ import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineLogoPlate
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -431,7 +432,7 @@ fun StudioScreen(
                                 .height(54.dp)
                                 .width(108.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (logoRequest != null) Color(0xFFEAECEF) else Color.White.copy(alpha = 0.08f))
+                                .background(if (logoRequest != null) CineLogoPlate else Color.White.copy(alpha = 0.08f))
                                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {

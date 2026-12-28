@@ -70,6 +70,8 @@ import com.cinevault.tv.ui.components.CineTVDialogButton
 import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.cineProfileSwatch
 import com.cinevault.tv.ui.components.tvTextFieldFocusEscape
+import com.cinevault.tv.ui.theme.CineBackgroundDeep
+import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -124,7 +126,7 @@ fun ProfileScreen(
 
     val backdropBrush = remember {
         Brush.radialGradient(
-            colors = listOf(Color(0xFF14141A), Color(0xFF060608), CineObsidian),
+            colors = listOf(CineCard, CineBackgroundDeep, CineObsidian),
             radius = 1100f
         )
     }
@@ -224,7 +226,7 @@ fun ProfileScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF131318))
+                            .background(CineCard)
                             .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
                     ) {
                         Icon(
@@ -306,8 +308,8 @@ fun ProfileScreen(
                             ),
                             shape = RoundedCornerShape(4.dp),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color(0xFF0A0A0D),
-                                unfocusedContainerColor = Color(0xFF0A0A0D),
+                                focusedContainerColor = CineBackgroundDeep,
+                                unfocusedContainerColor = CineBackgroundDeep,
                                 focusedBorderColor = Color.White,
                                 unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
                                 focusedLabelColor = Color.White,

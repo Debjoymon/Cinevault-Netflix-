@@ -40,7 +40,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineBackgroundDeep
+import com.cinevault.tv.ui.theme.CineErrorContainer
+import com.cinevault.tv.ui.theme.CineErrorSoft
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSurfaceElevated
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.InterFontFamily
@@ -177,7 +182,7 @@ fun CineTVDialog(
     val shape = RoundedCornerShape(6.dp)
     val panelBrush = remember {
         Brush.verticalGradient(
-            colors = listOf(Color(0xFF17171C), Color(0xFF0E0E12))
+            colors = listOf(CineSurfaceElevated, CineBackgroundDeep)
         )
     }
     Dialog(
@@ -293,9 +298,9 @@ fun CineTVDialogButton(
     val shape = RoundedCornerShape(4.dp)
 
     val containerColor = when (role) {
-        CineTVButtonRole.PRIMARY -> Color(0xFF2B2B33)
-        CineTVButtonRole.SECONDARY -> Color(0xFF18181E)
-        CineTVButtonRole.DESTRUCTIVE -> Color(0xFF271214)
+        CineTVButtonRole.PRIMARY -> CineSurfaceMuted
+        CineTVButtonRole.SECONDARY -> CineSurfaceElevated
+        CineTVButtonRole.DESTRUCTIVE -> CineErrorContainer
         CineTVButtonRole.GHOST -> Color.Transparent
     }
     val focusedContainerColor = when (role) {
@@ -312,7 +317,7 @@ fun CineTVDialogButton(
     val textColor = when {
         isFocused && (role == CineTVButtonRole.PRIMARY || role == CineTVButtonRole.SECONDARY) -> CineObsidian
         isFocused -> Color.White
-        role == CineTVButtonRole.DESTRUCTIVE -> Color(0xFFFF7A81)
+        role == CineTVButtonRole.DESTRUCTIVE -> CineErrorSoft
         role == CineTVButtonRole.GHOST -> CineTextSecondary
         else -> CineTextPrimary
     }

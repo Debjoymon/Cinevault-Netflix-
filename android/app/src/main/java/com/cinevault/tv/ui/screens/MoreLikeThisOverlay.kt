@@ -69,6 +69,8 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -348,7 +350,7 @@ internal fun MoreLikeThisOverlay(
                         .padding(top = 34.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF3E3E3E).copy(alpha = 0.85f))
+                        .background(CineSurfaceControl.copy(alpha = 0.85f))
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Text(
@@ -401,7 +403,7 @@ internal fun MoreLikeThisOverlay(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFF202020))
+                                        .background(CineSurface)
                                         .padding(bottom = 14.dp)
                                 ) {
                                     Box(

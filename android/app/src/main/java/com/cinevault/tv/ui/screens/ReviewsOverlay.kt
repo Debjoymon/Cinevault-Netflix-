@@ -68,6 +68,10 @@ import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineSurfaceControl
+import com.cinevault.tv.ui.theme.CineSurfaceHover
+import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -92,7 +96,7 @@ private val ReviewsTopBottomScrim = Brush.verticalGradient(
 )
 
 private val REVIEWS_CARD_SHAPE = RoundedCornerShape(8.dp)
-private val REVIEWS_GOLD = Color(0xFFF5C518)
+private val REVIEWS_GOLD = CineGold
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -368,7 +372,7 @@ internal fun ReviewsOverlay(
                         .padding(top = 28.dp)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF3E3E3E).copy(alpha = 0.85f))
+                        .background(CineSurfaceControl.copy(alpha = 0.85f))
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Text(
@@ -491,7 +495,7 @@ private fun OverlayReviewCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .clip(REVIEWS_CARD_SHAPE)
-            .background(if (isFocused) Color(0xFF242424) else Color(0xFF161616))
+            .background(if (isFocused) CineSurfaceHover else CineSurfaceSubtle)
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
                 color = if (isFocused) Color.White else Color.White.copy(alpha = 0.10f),

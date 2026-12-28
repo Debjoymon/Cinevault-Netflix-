@@ -69,10 +69,21 @@ import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineErrorBorder
+import com.cinevault.tv.ui.theme.CineErrorContainer
+import com.cinevault.tv.ui.theme.CineErrorSoft
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSuccessBorder
+import com.cinevault.tv.ui.theme.CineSuccessContainer
+import com.cinevault.tv.ui.theme.CineSuccessSoft
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceHover
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import com.cinevault.tv.ui.theme.CineWarningBorder
+import com.cinevault.tv.ui.theme.CineWarningContainer
+import com.cinevault.tv.ui.theme.CineWarningSoft
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.delay
@@ -354,21 +365,21 @@ internal fun SettingsStatusChip(
 ) {
     val bgColor = when (tone) {
         SettingsStatusTone.NEUTRAL -> CineSurface
-        SettingsStatusTone.ACTIVE -> Color(0xFF1A3A24)
-        SettingsStatusTone.WARNING -> Color(0xFF3E2D12)
-        SettingsStatusTone.ERROR -> Color(0xFF3E181E)
+        SettingsStatusTone.ACTIVE -> CineSuccessContainer
+        SettingsStatusTone.WARNING -> CineWarningContainer
+        SettingsStatusTone.ERROR -> CineErrorContainer
     }
     val fgColor = when (tone) {
         SettingsStatusTone.NEUTRAL -> CineTextSecondary
-        SettingsStatusTone.ACTIVE -> Color(0xFF7BE09B)
-        SettingsStatusTone.WARNING -> Color(0xFFFFC861)
-        SettingsStatusTone.ERROR -> Color(0xFFFF8A96)
+        SettingsStatusTone.ACTIVE -> CineSuccessSoft
+        SettingsStatusTone.WARNING -> CineWarningSoft
+        SettingsStatusTone.ERROR -> CineErrorSoft
     }
     val borderColor = when (tone) {
         SettingsStatusTone.NEUTRAL -> CineBorder
-        SettingsStatusTone.ACTIVE -> Color(0xFF2E6B40)
-        SettingsStatusTone.WARNING -> Color(0xFF7A561E)
-        SettingsStatusTone.ERROR -> Color(0xFF7D2E38)
+        SettingsStatusTone.ACTIVE -> CineSuccessBorder
+        SettingsStatusTone.WARNING -> CineWarningBorder
+        SettingsStatusTone.ERROR -> CineErrorBorder
     }
     Box(
         contentAlignment = Alignment.Center,
@@ -407,7 +418,7 @@ internal fun SettingsRow(
     val localFocusRequester = remember { FocusRequester() }
     val shape = RoundedCornerShape(12.dp)
     val bgColor: Color by animateColorAsState(
-        targetValue = if (isFocused) Color(0xFF252525) else CineCard,
+        targetValue = if (isFocused) CineSurfaceHover else CineCard,
         animationSpec = tween(durationMillis = 120),
         label = "settingsRowBg"
     )
@@ -630,7 +641,7 @@ internal fun <T> SettingsChoiceDialog(
                             .clip(itemShape)
                             .background(
                                 when {
-                                    itemFocused -> Color(0xFF2B2B2B)
+                                    itemFocused -> CineSurfaceMuted
                                     isSelected -> CineSurface
                                     else -> CineCard
                                 }

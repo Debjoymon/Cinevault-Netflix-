@@ -120,8 +120,11 @@ import com.cinevault.tv.ui.screens.WatchScreen
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineVaultTVTheme
+import com.cinevault.tv.ui.theme.CineWarningStrong
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.ui.theme.TVViewportMetrics
 import com.cinevault.tv.util.PerfLogger
@@ -844,10 +847,10 @@ private fun OfflineStatusBanner() {
             modifier = Modifier
                 .fillMaxWidth()
                 .background(CineCard)
-                .border(1.dp, Color(0xFFFF9800).copy(alpha = 0.4f))
+                .border(1.dp, CineWarningStrong.copy(alpha = 0.4f))
                 .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
-            Icon(Icons.Default.WifiOff, contentDescription = null, tint = Color(0xFFFF9800), modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.WifiOff, contentDescription = null, tint = CineWarningStrong, modifier = Modifier.size(16.dp))
             Text(
                 text = "Offline Mode · Showing cached & Media3 downloaded content",
                 color = CineTextPrimary,
@@ -873,7 +876,7 @@ private fun CineTopNavBarTV(
 ) {
     val allowFocus = canFocus
     val inactiveTint = Color.White.copy(alpha = 0.90f)
-    val selectedPillColor = if (overHeroBackdrop) Color(0xDD2C2C2C) else Color(0xFF2C2C2C)
+    val selectedPillColor = if (overHeroBackdrop) CineSurfaceMuted.copy(alpha = 0.87f) else CineSurfaceMuted
     val avatarRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val centerTabs = remember {
@@ -973,7 +976,7 @@ private fun CineTopNavBarTV(
                         ProfileStore(context).load().firstOrNull { it.id == activeProfileId }
                     }
                     val avatarDefaultBrush = remember {
-                        Brush.linearGradient(listOf(Color(0xFF282832), Color(0xFF14141A)))
+                        Brush.linearGradient(listOf(CineSurfaceMuted, CineCard))
                     }
                     when {
                         settingsSelected -> Box(
@@ -1084,7 +1087,7 @@ private fun CineTopNavBarTV(
 
                     CineInteractiveSurface(
                         onClick = { onSelectTab(tab) },
-                        shape = RoundedCornerShape(50),
+                        shape = CineShapes.Control,
                         containerColor = if (selected) selectedPillColor else Color.Transparent,
                         focusedContainerColor = Color.White,
                         borderWidth = 0.dp,

@@ -18,4 +18,8 @@ public/
 public/assets/
 preview.mjs
 metadata.json
+.antigravity/
+.vscode/
+.env
+README.md
 

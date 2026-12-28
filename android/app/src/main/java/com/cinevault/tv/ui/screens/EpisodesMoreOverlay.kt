@@ -77,6 +77,9 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineSuccess
+import com.cinevault.tv.ui.theme.CineSurfaceControl
+import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.delay
 
@@ -751,8 +754,8 @@ private fun OverlayRailRow(
     var isFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
     val bgColor = when {
-        isFocused -> Color(0xFF4F4F4F).copy(alpha = 0.92f)
-        isSelected -> Color(0xFF3E3E3E).copy(alpha = 0.85f)
+        isFocused -> CineSurfaceControlFocused.copy(alpha = 0.92f)
+        isSelected -> CineSurfaceControl.copy(alpha = 0.85f)
         else -> Color.Transparent
     }
     Row(
@@ -920,7 +923,7 @@ private fun OverlayEpisodeRow(
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = "Watched",
-                        tint = Color(0xFF46D369),
+                        tint = CineSuccess,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(

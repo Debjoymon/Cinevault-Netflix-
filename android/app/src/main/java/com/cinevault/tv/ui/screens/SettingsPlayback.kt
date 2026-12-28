@@ -80,6 +80,7 @@ import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.launch
@@ -1128,7 +1129,7 @@ private fun SubtitleDialogChoiceRow(
             .clip(shape)
             .background(
                 when {
-                    focused -> Color(0xFF2B2B2B)
+                    focused -> CineSurfaceMuted
                     isSelected -> CineSurface
                     else -> CineCard
                 }

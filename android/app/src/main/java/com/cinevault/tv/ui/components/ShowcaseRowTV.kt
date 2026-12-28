@@ -101,6 +101,9 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineGold
+import com.cinevault.tv.ui.theme.CineSurfaceElevated
+import com.cinevault.tv.ui.theme.CineTextMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.InterFontFamily
@@ -1214,14 +1217,14 @@ fun Top10RankNumber(
     ) {
         Text(
             text = label,
-            color = Color(0xFF1A1A1A),
+            color = CineSurfaceElevated,
             style = baseStyle,
             maxLines = 1,
             softWrap = false
         )
         Text(
             text = label,
-            color = Color(0xFFD0D0D0),
+            color = CineTextMuted,
             style = strokeStyle,
             maxLines = 1,
             softWrap = false,
@@ -1430,7 +1433,7 @@ fun ShowcaseMetadataPanel(
                         Icon(
                             imageVector = Icons.Default.Star,
                             contentDescription = null,
-                            tint = Color(0xFFFFC107),
+                            tint = CineGold,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(

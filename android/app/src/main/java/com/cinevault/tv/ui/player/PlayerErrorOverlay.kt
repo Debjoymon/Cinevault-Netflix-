@@ -43,7 +43,9 @@ import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
+import com.cinevault.tv.ui.theme.CineError
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
@@ -86,9 +88,9 @@ internal fun AudioPlaybackErrorOverlay(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .widthIn(min = 320.dp, max = 560.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(CineShapes.Dialog)
                 .background(CineObsidian)
-                .border(1.dp, Color(0xFFCF6679).copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                .border(1.dp, CineError.copy(alpha = 0.65f), CineShapes.Dialog)
                 .padding(24.dp)
         ) {
             Row(
@@ -98,7 +100,7 @@ internal fun AudioPlaybackErrorOverlay(
                 Icon(
                     imageVector = Icons.Default.Warning,
                     contentDescription = null,
-                    tint = Color(0xFFCF6679),
+                    tint = CineError,
                     modifier = Modifier.size(28.dp)
                 )
                 Text(

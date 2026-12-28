@@ -119,6 +119,7 @@ import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import kotlinx.coroutines.delay
 
@@ -1307,9 +1308,9 @@ fun ExoPlayerScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(CineShapes.Control)
                         .background(CineObsidian.copy(alpha = 0.86f))
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), CineShapes.Control)
                         .padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }

@@ -55,6 +55,8 @@ import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceHover
+import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.launch
@@ -299,7 +301,7 @@ internal fun LazyListScope.settingsSourcesSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (summaryFocused) Color(0xFF252525) else CineCard)
+                .background(if (summaryFocused) CineSurfaceHover else CineCard)
                 .border(
                     width = if (summaryFocused) 2.dp else 1.dp,
                     color = if (summaryFocused) Color.White else CineBorder,
@@ -764,7 +766,7 @@ private fun SourceDialogChoiceRow(
             .clip(shape)
             .background(
                 when {
-                    focused -> Color(0xFF2B2B2B)
+                    focused -> CineSurfaceMuted
                     isSelected -> CineSurface
                     else -> CineCard
                 }

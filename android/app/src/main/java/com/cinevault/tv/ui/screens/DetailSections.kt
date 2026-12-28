@@ -45,13 +45,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.ui.components.CineTVButton
+import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-private val ImdbGold = Color(0xFFF5C518)
+private val ImdbGold = CineGold
 
 @Composable
 internal fun ReviewReaderDialog(

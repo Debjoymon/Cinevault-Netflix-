@@ -94,6 +94,8 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineTextMuted
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import kotlinx.coroutines.CancellationException
@@ -131,8 +133,8 @@ private val keyboardRows = listOf(
     listOf("5", "6", "7", "8", "9", "0")
 )
 
-private val KEY_BG_UNFOCUSED = Color(0xFF1F1F1F)
-private val KEY_TEXT_UNFOCUSED = Color(0xFFC4C4C4)
+private val KEY_BG_UNFOCUSED = CineSurface
+private val KEY_TEXT_UNFOCUSED = CineTextMuted
 private val KEY_DIVIDER = Color.Black
 private val SEARCH_CARD_CORNER = 6.dp
 private const val SEARCH_POSTER_W = 342

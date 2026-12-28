@@ -70,6 +70,10 @@ import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineSurfaceControl
+import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
+import com.cinevault.tv.ui.theme.CineSurfaceElevated
+import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
@@ -80,8 +84,8 @@ private enum class PersonCreditTab(val label: String) {
     DIRECTING("Directing")
 }
 
-private val PersonPortraitFallback = Color(0xFF1C1C1C)
-private val SkeletonSurface = Color(0xFF161616)
+private val PersonPortraitFallback = CineSurfaceElevated
+private val SkeletonSurface = CineSurfaceSubtle
 
 private val PersonBackdropLeftScrim = Brush.horizontalGradient(
     colorStops = arrayOf(
@@ -694,8 +698,8 @@ private fun PersonRailTabRow(
     var isFocused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
     val bgColor = when {
-        isFocused -> Color(0xFF4F4F4F).copy(alpha = 0.92f)
-        isSelected -> Color(0xFF3E3E3E).copy(alpha = 0.85f)
+        isFocused -> CineSurfaceControlFocused.copy(alpha = 0.92f)
+        isSelected -> CineSurfaceControl.copy(alpha = 0.85f)
         else -> Color.Transparent
     }
     Row(

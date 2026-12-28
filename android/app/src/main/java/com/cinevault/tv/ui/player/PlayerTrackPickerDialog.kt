@@ -85,8 +85,11 @@ import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
+import com.cinevault.tv.ui.theme.CineError
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurface
+import com.cinevault.tv.ui.theme.CineSurfaceElevated
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 
@@ -722,7 +725,7 @@ internal fun AudioSubtitleSwitcherDialog(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF202530))
+                        .background(CineSurfaceElevated)
                         .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
@@ -1274,7 +1277,7 @@ private fun SubtitleColorChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillShape = RoundedCornerShape(50)
+    val pillShape = CineShapes.Control
     val selectedContentColor = if (CineAccentRed.luminance() > 0.5f) CineObsidian else Color.White
 
     CineInteractiveSurface(
@@ -1388,7 +1391,7 @@ internal fun TrackRowItem(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        color = if (!isSupported) Color(0xFFCF6679) else CineTextSecondary,
+                        color = if (!isSupported) CineError else CineTextSecondary,
                         fontSize = 12.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1412,7 +1415,7 @@ internal fun TrackRowItem(
                 Icon(
                     imageVector = Icons.Default.Warning,
                     contentDescription = "Unsupported on this device",
-                    tint = Color(0xFFCF6679),
+                    tint = CineError,
                     modifier = Modifier.size(18.dp)
                 )
             } else if (isExternal) {

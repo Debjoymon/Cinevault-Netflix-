@@ -126,6 +126,7 @@ import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.viewmodel.HomeRow
@@ -1459,7 +1460,7 @@ private fun PlatformShowcaseStage(
                                 modifier = Modifier
                                     .width(if (selected) 20.dp else 7.dp)
                                     .height(3.dp)
-                                    .clip(RoundedCornerShape(50))
+                                    .clip(CineShapes.Capsule)
                                     .background(
                                         if (selected) Color.White else Color.White.copy(alpha = 0.32f)
                                     )

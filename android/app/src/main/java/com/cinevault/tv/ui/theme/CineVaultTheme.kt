@@ -1,10 +1,12 @@
 package com.cinevault.tv.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Typography as TvTypography
 import androidx.tv.material3.darkColorScheme
@@ -67,6 +69,49 @@ val CineTextPrimary = Color(0xFFFFFFFF)
 val CineTextSecondary = Color(0xFFB3B3B3)
 val CineBorder = Color(0x1FFFFFFF)
 
+// Elevated neutral obsidian surfaces
+val CineBackgroundDeep = Color(0xFF0A0A0A)
+val CineSurfaceSubtle = Color(0xFF161616)
+val CineSurfaceElevated = Color(0xFF1C1C1C)
+val CineSurfaceHover = Color(0xFF252525)
+val CineSurfaceMuted = Color(0xFF2B2B2B)
+val CineSurfaceControl = Color(0xFF3E3E3E)
+val CineSurfaceControlFocused = Color(0xFF4F4F4F)
+val CineOverlayScrim = Color(0xE8141414)
+val CineOverlayScrimStrong = Color(0xF2141414)
+val CineLogoPlate = Color(0xFFEAECEF)
+
+// Text ladder extensions
+val CineTextBody = Color(0xFFE5E5E5)
+val CineTextMuted = Color(0xFFD2D2D2)
+
+// Semantic status & cinema badge tokens
+val CineError = Color(0xFFCF6679)
+val CineErrorSoft = Color(0xFFFF8A96)
+val CineErrorContainer = Color(0xFF33181E)
+val CineErrorBorder = Color(0xFF7D2E38)
+val CineSuccess = Color(0xFF46D369)
+val CineSuccessSoft = Color(0xFF7BE09B)
+val CineSuccessContainer = Color(0xFF1A3A24)
+val CineSuccessBorder = Color(0xFF2E6B40)
+val CineWarning = Color(0xFFFFB74D)
+val CineWarningStrong = Color(0xFFFF9800)
+val CineWarningSoft = Color(0xFFFFC861)
+val CineWarningContainer = Color(0xFF3E2D12)
+val CineWarningBorder = Color(0xFF7A561E)
+val CineGold = Color(0xFFF5C518)
+val CineInfo = Color(0xFF9BE7FF)
+val CineNeutralMuted = Color(0xFF757575)
+
+// Cinema geometry shape tokens (8.dp control radius)
+object CineShapes {
+    val Badge = RoundedCornerShape(4.dp)
+    val Control = RoundedCornerShape(8.dp)
+    val Card = RoundedCornerShape(8.dp)
+    val Dialog = RoundedCornerShape(12.dp)
+    val Capsule = RoundedCornerShape(50)
+}
+
 private val CineVaultDarkScheme = darkColorScheme(
     primary = CineAccentRed,
     onPrimary = CineCrispWhite,
@@ -78,7 +123,7 @@ private val CineVaultDarkScheme = darkColorScheme(
     onSurface = CineTextPrimary,
     surfaceVariant = CineSurface,
     onSurfaceVariant = CineTextSecondary,
-    error = Color(0xFFCF6679)
+    error = CineError
 )
 
 private val CineVaultMaterial3DarkScheme = androidx.compose.material3.darkColorScheme(
@@ -92,7 +137,7 @@ private val CineVaultMaterial3DarkScheme = androidx.compose.material3.darkColorS
     onSurface = CineTextPrimary,
     surfaceVariant = CineSurface,
     onSurfaceVariant = CineTextSecondary,
-    error = Color(0xFFCF6679)
+    error = CineError
 )
 
 @Composable

@@ -39,10 +39,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cinevault.tv.R
+import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.InterFontFamily
 import kotlinx.coroutines.delay
 
-private val IntroRed = Color(0xFFE50914)
+private val IntroRed = CineAccentRed
 
 @Composable
 fun IntroScreen(onFinished: () -> Unit) {
