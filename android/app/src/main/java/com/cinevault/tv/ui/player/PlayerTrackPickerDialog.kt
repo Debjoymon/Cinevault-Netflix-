@@ -2,7 +2,6 @@ package com.cinevault.tv.ui.player
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.annotation.OptIn
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -53,7 +52,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -62,6 +60,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -79,7 +78,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
@@ -92,9 +90,7 @@ import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
-import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineInteractiveSurface
-import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVIconButton
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -106,6 +102,7 @@ import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+import kotlinx.coroutines.launch
 
 private val GlassDrawerBackground = Brush.verticalGradient(
     colorStops = arrayOf(
@@ -283,19 +280,24 @@ internal fun AudioSubtitleSwitcherDialog(
     val initialSubIsOff = initialEmbeddedSubId == null && initialExternalSubId == null
     val showPreferredChip = isPreferredFilterEnabled && (totalHiddenCount > 0 || showAllLanguagesOverride)
 
-    fun focusSubtitlesList() {
+    fun focusSubtitlesActionBar() {
         scope.launch {
-            if (showPreferredChip) {
-                requestFocusWithRetry(focusRequester = preferredFilterFocus, maxAttempts = 4)
-            } else {
+            val target = if (showPreferredChip) preferredFilterFocus else subtitleSettingsButtonFocus
+            if (!requestFocusWithRetry(focusRequester = target, maxAttempts = 6)) {
                 if (subtitleListState.firstVisibleItemIndex > 0) {
                     subtitleListState.scrollToItem(0)
                 }
-                val focused = requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
-                if (!focused) {
-                    requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 4)
-                }
+                requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
             }
+        }
+    }
+
+    fun focusSubtitlesFirstRow() {
+        scope.launch {
+            if (subtitleListState.firstVisibleItemIndex > 0) {
+                subtitleListState.scrollToItem(0)
+            }
+            requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
         }
     }
 
@@ -339,8 +341,10 @@ internal fun AudioSubtitleSwitcherDialog(
             val target = if (initialSubIsOff) firstSubtitleFocus else initialSelectedSubtitleFocus
             val focused = requestFocusWithRetry(focusRequester = target, maxAttempts = 8)
             if (!focused && !requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)) {
-                if (!requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 6)) {
-                    requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                if (!requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 6)) {
+                    if (!requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 6)) {
+                        requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                    }
                 }
             }
         }
@@ -349,7 +353,7 @@ internal fun AudioSubtitleSwitcherDialog(
     LaunchedEffect(showSubtitleSettings) {
         if (!showSubtitleSettings && shouldRestoreSettingsButtonFocus) {
             shouldRestoreSettingsButtonFocus = false
-            requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 8)
+            requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 10)
         }
     }
 
@@ -373,17 +377,17 @@ internal fun AudioSubtitleSwitcherDialog(
         val isCompact = maxWidth < 760.dp || maxHeight < 500.dp
         val outerPad = if (isCompact) 12.dp else 20.dp
         val targetDrawerWidth = if (showSubtitleSettings) {
-            (maxWidth * 0.52f).coerceIn(360.dp, 560.dp)
+            (maxWidth * 0.50f).coerceIn(340.dp, 540.dp)
         } else {
-            (maxWidth * 0.44f).coerceIn(320.dp, 460.dp)
+            (maxWidth * 0.40f).coerceIn(300.dp, 430.dp)
         }
         val drawerWidth by animateDpAsState(
             targetValue = targetDrawerWidth,
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             label = "glassDrawerWidth"
         )
-        val innerPadH = if (isCompact) 16.dp else 20.dp
-        val innerPadV = if (isCompact) 14.dp else 18.dp
+        val innerPadH = if (isCompact) 14.dp else 18.dp
+        val innerPadV = if (isCompact) 12.dp else 16.dp
 
         Column(
             modifier = Modifier
@@ -421,19 +425,19 @@ internal fun AudioSubtitleSwitcherDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
                             imageVector = if (activeTab == 1) Icons.Default.Audiotrack else Icons.Default.ClosedCaption,
                             contentDescription = null,
                             tint = CineAccentRed,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = if (activeTab == 1) "Audio" else "Subtitles",
                             color = CineTextPrimary,
-                            fontSize = if (isCompact) 16.sp else 18.sp,
+                            fontSize = if (isCompact) 11.5.sp else 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -442,13 +446,13 @@ internal fun AudioSubtitleSwitcherDialog(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (activeTab == 0 && onRefreshExternalSubtitles != null) {
                             CineTVIconButton(
                                 icon = Icons.Default.Refresh,
                                 contentDescription = "Refresh external subtitles",
-                                size = 34.dp,
+                                size = 28.dp,
                                 onClick = onRefreshExternalSubtitles,
                                 modifier = Modifier
                                     .focusRequester(refreshFocus)
@@ -460,7 +464,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                     }
                             )
                         }
-                        CineTVButton(
+                        GlassDrawerButton(
                             text = "Done",
                             isPrimary = true,
                             onClick = onDismiss,
@@ -476,18 +480,18 @@ internal fun AudioSubtitleSwitcherDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (isCompact) 10.dp else 12.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 10.dp))
 
                 // Segmented frosted-glass tab switcher: Subtitles (0) | Audio (1)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(GlassTabContainerShape)
                         .background(Color.White.copy(alpha = 0.06f))
                         .border(1.dp, Color.White.copy(alpha = 0.12f), GlassTabContainerShape)
-                        .padding(4.dp)
+                        .padding(3.dp)
                 ) {
                     GlassTrackTabButton(
                         label = "Subtitles",
@@ -513,7 +517,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                     }
                                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
                                         if (activeTab != 0) activeTab = 0
-                                        focusSubtitlesList()
+                                        focusSubtitlesActionBar()
                                         true
                                     }
                                     else -> false
@@ -553,7 +557,7 @@ internal fun AudioSubtitleSwitcherDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(if (isCompact) 10.dp else 12.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 10.dp))
 
                 // Active tab content (separate view per tab; no AnimatedContent/focusRestorer so D-pad stays rock-solid)
                 Box(
@@ -567,7 +571,7 @@ internal fun AudioSubtitleSwitcherDialog(
                             LazyColumn(
                                 state = audioListState,
                                 contentPadding = PaddingValues(vertical = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -576,19 +580,19 @@ internal fun AudioSubtitleSwitcherDialog(
                                     item(key = "sw_decoder_notice", contentType = "decoder_notice") {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(CineAccentRed.copy(alpha = 0.18f))
                                                 .border(1.dp, CineAccentRed.copy(alpha = 0.50f), RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Info,
                                                 contentDescription = null,
                                                 tint = CineAccentRed,
-                                                modifier = Modifier.size(16.dp)
+                                                modifier = Modifier.size(12.dp)
                                             )
                                             Text(
                                                 text = if (isFfmpegAudioDecoder) {
@@ -597,7 +601,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                                     "Using software audio decoder"
                                                 },
                                                 color = CineTextPrimary,
-                                                fontSize = 12.sp,
+                                                fontSize = 8.5.sp,
                                                 fontWeight = FontWeight.Medium
                                             )
                                         }
@@ -607,13 +611,13 @@ internal fun AudioSubtitleSwitcherDialog(
                                         Text(
                                             text = "FFmpeg decoder not bundled; using device decoder.",
                                             color = CineTextSecondary,
-                                            fontSize = 12.sp,
+                                            fontSize = 8.5.sp,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(GlassRowResting)
                                                 .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }
                                 }
@@ -627,9 +631,9 @@ internal fun AudioSubtitleSwitcherDialog(
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(GlassRowResting)
                                                 .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
-                                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                                .padding(horizontal = 12.dp, vertical = 9.dp)
                                         ) {
-                                            Text("Default stream audio", color = CineTextSecondary, fontSize = 14.sp)
+                                            Text("Default stream audio", color = CineTextSecondary, fontSize = 10.sp)
                                         }
                                     }
                                 } else {
@@ -664,7 +668,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             // Glass hairline + Decoder selector pinned cleanly at bottom of Audio tab
                             Box(
@@ -673,26 +677,26 @@ internal fun AudioSubtitleSwitcherDialog(
                                     .height(1.dp)
                                     .background(Color.White.copy(alpha = 0.14f))
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = "DECODER",
                                     color = CineTextSecondary,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 8.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp
+                                    letterSpacing = 0.6.sp
                                 )
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     val decoderModes = AudioDecoderMode.entries
                                     decoderModes.forEachIndexed { idx, mode ->
-                                        CineChip(
+                                        GlassDrawerChip(
                                             text = mode.shortLabel,
                                             isSelected = currentDecoderMode == mode,
                                             onClick = { onSelectDecoderMode(mode) },
@@ -711,14 +715,16 @@ internal fun AudioSubtitleSwitcherDialog(
                     } else {
                         // SUBTITLES TAB
                         Column(modifier = Modifier.fillMaxSize()) {
-                            if (showPreferredChip) {
-                                Row(
-                                    horizontalArrangement = Arrangement.End,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 8.dp)
-                                ) {
-                                    CineChip(
+                            // Top action row: Show All (when filtered) right next to Subtitle Style
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                if (showPreferredChip) {
+                                    GlassDrawerChip(
                                         text = if (showAllLanguagesOverride) "Preferred Only" else "Show All ($totalHiddenCount)",
                                         isSelected = showAllLanguagesOverride,
                                         onClick = { showAllLanguagesOverride = !showAllLanguagesOverride },
@@ -727,18 +733,13 @@ internal fun AudioSubtitleSwitcherDialog(
                                             .focusProperties {
                                                 up = subtitlesTabFocus
                                                 left = FocusRequester.Cancel
-                                                right = FocusRequester.Cancel
+                                                right = subtitleSettingsButtonFocus
                                             }
                                             .onPreviewKeyEvent { event ->
                                                 if (event.type == KeyEventType.KeyDown &&
                                                     event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
                                                 ) {
-                                                    scope.launch {
-                                                        if (subtitleListState.firstVisibleItemIndex > 0) {
-                                                            subtitleListState.scrollToItem(0)
-                                                        }
-                                                        requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
-                                                    }
+                                                    focusSubtitlesFirstRow()
                                                     true
                                                 } else {
                                                     false
@@ -746,13 +747,36 @@ internal fun AudioSubtitleSwitcherDialog(
                                             }
                                     )
                                 }
+                                GlassDrawerChip(
+                                    text = "Subtitle Style",
+                                    icon = Icons.Default.Tune,
+                                    isSelected = false,
+                                    onClick = { showSubtitleSettings = true },
+                                    modifier = Modifier
+                                        .focusRequester(subtitleSettingsButtonFocus)
+                                        .focusProperties {
+                                            up = subtitlesTabFocus
+                                            left = if (showPreferredChip) preferredFilterFocus else FocusRequester.Cancel
+                                            right = FocusRequester.Cancel
+                                        }
+                                        .onPreviewKeyEvent { event ->
+                                            if (event.type == KeyEventType.KeyDown &&
+                                                event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                            ) {
+                                                focusSubtitlesFirstRow()
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                )
                             }
 
                             val hasAnySubtitleRows = visibleEmbeddedSubtitles.isNotEmpty() || sortedExternalSubtitles.isNotEmpty()
                             LazyColumn(
                                 state = subtitleListState,
                                 contentPadding = PaddingValues(vertical = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -766,10 +790,10 @@ internal fun AudioSubtitleSwitcherDialog(
                                         modifier = Modifier
                                             .focusRequester(firstSubtitleFocus)
                                             .focusProperties {
-                                                up = if (showPreferredChip) preferredFilterFocus else subtitlesTabFocus
+                                                up = if (showPreferredChip) preferredFilterFocus else subtitleSettingsButtonFocus
                                                 left = FocusRequester.Cancel
                                                 right = FocusRequester.Cancel
-                                                if (!hasAnySubtitleRows) down = subtitleSettingsButtonFocus
+                                                if (!hasAnySubtitleRows) down = FocusRequester.Cancel
                                             }
                                     )
                                 }
@@ -779,22 +803,23 @@ internal fun AudioSubtitleSwitcherDialog(
                                         Text(
                                             text = "EMBEDDED",
                                             color = CineTextSecondary,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 8.sp,
                                             fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp,
-                                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                            letterSpacing = 0.6.sp,
+                                            modifier = Modifier.padding(top = 5.dp, bottom = 1.dp)
                                         )
                                     }
                                     itemsIndexed(
                                         items = visibleEmbeddedSubtitles,
                                         key = { _, track -> track.id },
-                                        contentType = { _, _ -> "subtitle_track" }
+                                        contentType = { _, _ -> "embedded_subtitle_track" }
                                     ) { idx, track ->
+                                        val isSelectedEmbedded = track.isSelected && selectedExternalId == null
                                         val isLastSubtitleRow = idx == visibleEmbeddedSubtitles.lastIndex && sortedExternalSubtitles.isEmpty()
                                         TrackRowItem(
                                             title = track.displayName,
                                             subtitle = track.detailBadge,
-                                            isSelected = track.isSelected,
+                                            isSelected = isSelectedEmbedded,
                                             onClick = { engine.selectSubtitleTrack(track) },
                                             modifier = Modifier
                                                 .then(
@@ -807,7 +832,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                                 .focusProperties {
                                                     left = FocusRequester.Cancel
                                                     right = FocusRequester.Cancel
-                                                    if (isLastSubtitleRow) down = subtitleSettingsButtonFocus
+                                                    if (isLastSubtitleRow) down = FocusRequester.Cancel
                                                 }
                                         )
                                     }
@@ -817,10 +842,10 @@ internal fun AudioSubtitleSwitcherDialog(
                                     Text(
                                         text = "EXTERNAL ADDONS",
                                         color = CineTextSecondary,
-                                        fontSize = 11.5.sp,
+                                        fontSize = 8.sp,
                                         fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.8.sp,
-                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                        letterSpacing = 0.6.sp,
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 1.dp)
                                     )
                                 }
 
@@ -828,20 +853,20 @@ internal fun AudioSubtitleSwitcherDialog(
                                     item(key = "addon_sub_loading", contentType = "track_empty") {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(GlassRowResting)
                                                 .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
-                                                .padding(12.dp)
+                                                .padding(9.dp)
                                         ) {
                                             CircularProgressIndicator(
                                                 color = CineAccentRed,
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(16.dp)
+                                                strokeWidth = 1.5.dp,
+                                                modifier = Modifier.size(12.dp)
                                             )
-                                            Text("Searching subtitle addons…", color = CineTextSecondary, fontSize = 12.sp)
+                                            Text("Searching subtitle addons…", color = CineTextSecondary, fontSize = 8.5.sp)
                                         }
                                     }
                                 } else if (sortedExternalSubtitles.isEmpty()) {
@@ -853,13 +878,13 @@ internal fun AudioSubtitleSwitcherDialog(
                                                 "No external subtitles found for this title."
                                             },
                                             color = CineTextSecondary,
-                                            fontSize = 12.sp,
+                                            fontSize = 8.5.sp,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(GlassRowResting)
                                                 .border(1.dp, GlassRowBorder, RoundedCornerShape(8.dp))
-                                                .padding(12.dp)
+                                                .padding(9.dp)
                                         )
                                     }
                                 } else {
@@ -895,106 +920,8 @@ internal fun AudioSubtitleSwitcherDialog(
                                                 .focusProperties {
                                                     left = FocusRequester.Cancel
                                                     right = FocusRequester.Cancel
-                                                    if (isLastExternalRow) down = subtitleSettingsButtonFocus
+                                                    if (isLastExternalRow) down = FocusRequester.Cancel
                                                 }
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            // Glass hairline above Subtitle Settings launcher
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(Color.White.copy(alpha = 0.14f))
-                            )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            val previewFontSp = (13f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(11f, 17f).sp
-                            val previewTextColor = subtitleStyleConfig.textPreset.toComposeColor(subtitleStyleConfig.textOpacityPercent)
-                            val previewBgColor = if (subtitleStyleConfig.backgroundOpacityPercent <= 0) {
-                                Color.Transparent
-                            } else {
-                                subtitleStyleConfig.backgroundPreset.toComposeColor(subtitleStyleConfig.backgroundOpacityPercent)
-                            }
-                            val previewWindowColor = if (subtitleStyleConfig.windowOpacityPercent <= 0) {
-                                Color.Transparent
-                            } else {
-                                subtitleStyleConfig.windowPreset.toComposeColor(subtitleStyleConfig.windowOpacityPercent)
-                            }
-                            val previewEdgeColor = subtitleStyleConfig.edgePreset.toComposeColor(
-                                subtitleStyleConfig.textOpacityPercent.coerceAtLeast(85)
-                            )
-                            val previewShadow = when (subtitleStyleConfig.edgeStyle) {
-                                SubtitleEdgeStyle.NONE -> null
-                                SubtitleEdgeStyle.OUTLINE -> Shadow(color = previewEdgeColor, offset = Offset(0f, 0f), blurRadius = 5f)
-                                SubtitleEdgeStyle.DROP_SHADOW -> Shadow(color = previewEdgeColor, offset = Offset(2.5f, 2.5f), blurRadius = 5f)
-                                SubtitleEdgeStyle.RAISED -> Shadow(color = previewEdgeColor, offset = Offset(-1.5f, -1.5f), blurRadius = 3f)
-                                SubtitleEdgeStyle.DEPRESSED -> Shadow(color = previewEdgeColor, offset = Offset(1.5f, 1.5f), blurRadius = 3f)
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                CineTVButton(
-                                    text = "Subtitle Style",
-                                    icon = Icons.Default.Tune,
-                                    onClick = { showSubtitleSettings = true },
-                                    modifier = Modifier
-                                        .focusRequester(subtitleSettingsButtonFocus)
-                                        .focusProperties {
-                                            left = FocusRequester.Cancel
-                                            right = FocusRequester.Cancel
-                                            down = FocusRequester.Cancel
-                                        }
-                                )
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(previewWindowColor)
-                                            .padding(
-                                                horizontal = if (subtitleStyleConfig.windowOpacityPercent > 0) 5.dp else 0.dp,
-                                                vertical = if (subtitleStyleConfig.windowOpacityPercent > 0) 2.dp else 0.dp
-                                            )
-                                    ) {
-                                        Text(
-                                            text = "Sample",
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = TextStyle(
-                                                color = previewTextColor,
-                                                fontSize = previewFontSp,
-                                                fontFamily = subtitleStyleConfig.fontOption.toComposeFontFamily(),
-                                                fontWeight = if (subtitleStyleConfig.fontOption == SubtitleFontOption.BOLD) {
-                                                    FontWeight.Bold
-                                                } else {
-                                                    FontWeight.SemiBold
-                                                },
-                                                shadow = previewShadow
-                                            ),
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(previewBgColor)
-                                                .padding(horizontal = 6.dp, vertical = 1.dp)
                                         )
                                     }
                                 }
@@ -1003,6 +930,106 @@ internal fun AudioSubtitleSwitcherDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GlassDrawerButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    isPrimary: Boolean = false
+) {
+    val container = if (isPrimary) CineAccentRed else CineSurface
+    val primaryContent = if (CineAccentRed.luminance() > 0.35f) CineObsidian else Color.White
+    val contentColor = if (isPrimary) primaryContent else CineTextPrimary
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = CineShapes.Control,
+        containerColor = container,
+        focusedContainerColor = if (isPrimary) CineAccentRed else CineSurface.copy(alpha = 0.98f),
+        borderWidth = 1.dp,
+        borderColor = if (isPrimary) Color.Transparent else CineBorder,
+        glowColor = Color.White,
+        focusedScale = 1.04f,
+        focusedElevation = 10.dp,
+        isPill = true,
+        pulseGlow = false,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = text,
+                color = contentColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlassDrawerChip(
+    text: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    accentColor: Color = CineAccentRed
+) {
+    val selectedContentColor = if (accentColor.luminance() > 0.35f) CineObsidian else Color.White
+    val contentColor = if (isSelected) selectedContentColor else CineTextPrimary
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        shape = CineShapes.Control,
+        containerColor = if (isSelected) accentColor else CineCard,
+        focusedContainerColor = if (isSelected) accentColor else CineSurface,
+        borderWidth = 1.dp,
+        borderColor = if (isSelected) accentColor else CineBorder,
+        glowColor = Color.White,
+        focusedScale = 1.04f,
+        focusedElevation = 10.dp,
+        isPill = true,
+        pulseGlow = false,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            Text(
+                text = text,
+                color = contentColor,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1060,21 +1087,21 @@ private fun GlassTrackTabButton(
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .padding(horizontal = 9.dp, vertical = 7.dp)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (isSelected && !isFocused) CineAccentRed else contentColor,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(12.dp)
                 )
                 Text(
                     text = label,
                     color = contentColor,
-                    fontSize = 13.5.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1083,13 +1110,13 @@ private fun GlassTrackTabButton(
                     Text(
                         text = countBadge,
                         color = if (isSelected) Color.White else Color.White.copy(alpha = 0.70f),
-                        fontSize = 11.sp,
+                        fontSize = 8.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (isSelected) CineAccentRed.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
             }
@@ -1117,14 +1144,32 @@ private fun SubtitleSettingsPanel(
     onDone: () -> Unit
 ) {
     val backButtonFocus = remember { FocusRequester() }
+    val resetButtonFocus = remember { FocusRequester() }
+    val doneButtonFocus = remember { FocusRequester() }
+    val firstPresetFocus = remember { FocusRequester() }
     val settingsListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var panelHasFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { backButtonFocus.requestFocus() }
+    fun focusFirstPresetRow() {
+        scope.launch {
+            if (settingsListState.firstVisibleItemIndex > 0) {
+                settingsListState.scrollToItem(0)
+            }
+            if (!requestFocusWithRetry(focusRequester = firstPresetFocus, maxAttempts = 8)) {
+                requestFocusWithRetry(focusRequester = backButtonFocus, maxAttempts = 4)
+            }
+        }
     }
 
-    val previewFontSp = (16f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(12f, 30f).sp
+    LaunchedEffect(Unit) {
+        val focused = requestFocusWithRetry(focusRequester = firstPresetFocus, maxAttempts = 10)
+        if (!focused) {
+            requestFocusWithRetry(focusRequester = backButtonFocus, maxAttempts = 8)
+        }
+    }
+
+    val previewFontSp = (15f * (subtitleStyleConfig.fontSizePercent / 100f)).coerceIn(11f, 28f).sp
     val previewTextColor = subtitleStyleConfig.textPreset.toComposeColor(subtitleStyleConfig.textOpacityPercent)
     val previewBgColor = if (subtitleStyleConfig.backgroundOpacityPercent <= 0) {
         Color.Transparent
@@ -1149,9 +1194,25 @@ private fun SubtitleSettingsPanel(
     val previewSidePad = (subtitleStyleConfig.horizontalMarginDp / 3f).coerceIn(4f, 40f).dp
 
     Column(
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .onFocusChanged { panelHasFocus = it.hasFocus }
+            .onPreviewKeyEvent { event ->
+                if (!panelHasFocus && event.type == KeyEventType.KeyDown) {
+                    val keyCode = event.nativeKeyEvent.keyCode
+                    if (keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP ||
+                        keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN ||
+                        keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT ||
+                        keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+                    ) {
+                        focusFirstPresetRow()
+                        return@onPreviewKeyEvent true
+                    }
+                }
+                false
+            }
     ) {
-        // Header row
+        // Header row with explicit deterministic D-pad routing across the preview banner
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1159,20 +1220,37 @@ private fun SubtitleSettingsPanel(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 CineTVIconButton(
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back to Subtitles",
-                    size = 38.dp,
+                    size = 30.dp,
                     onClick = onBack,
-                    modifier = Modifier.focusRequester(backButtonFocus)
+                    modifier = Modifier
+                        .focusRequester(backButtonFocus)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = if (!subtitleStyleConfig.isDefault) resetButtonFocus else doneButtonFocus
+                            down = firstPresetFocus
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                            ) {
+                                focusFirstPresetRow()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                 )
                 Column {
                     Text(
-                        text = "Subtitle Settings",
+                        text = "Subtitle Style",
                         color = CineTextPrimary,
-                        fontSize = if (isCompact) 16.sp else 18.sp,
+                        fontSize = if (isCompact) 11.5.sp else 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1180,7 +1258,7 @@ private fun SubtitleSettingsPanel(
                     Text(
                         text = "Changes preview live on video",
                         color = CineTextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 8.5.sp,
                         maxLines = 1
                     )
                 }
@@ -1188,30 +1266,66 @@ private fun SubtitleSettingsPanel(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 if (!subtitleStyleConfig.isDefault) {
-                    CineTVButton(
+                    GlassDrawerButton(
                         text = "Reset",
                         isPrimary = false,
-                        onClick = { subtitleSettings.resetStyleConfig() }
+                        onClick = { subtitleSettings.resetStyleConfig() },
+                        modifier = Modifier
+                            .focusRequester(resetButtonFocus)
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                left = backButtonFocus
+                                right = doneButtonFocus
+                                down = firstPresetFocus
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                ) {
+                                    focusFirstPresetRow()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                     )
                 }
-                CineTVButton(
+                GlassDrawerButton(
                     text = "Done",
                     isPrimary = true,
-                    onClick = onDone
+                    onClick = onDone,
+                    modifier = Modifier
+                        .focusRequester(doneButtonFocus)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = if (!subtitleStyleConfig.isDefault) resetButtonFocus else backButtonFocus
+                            right = FocusRequester.Cancel
+                            down = firstPresetFocus
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                            ) {
+                                focusFirstPresetRow()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 12.dp))
+        Spacer(modifier = Modifier.height(if (isCompact) 7.dp else 10.dp))
 
         // Live preview banner
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isCompact) 74.dp else 92.dp)
+                .height(if (isCompact) 66.dp else 82.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     Brush.verticalGradient(
@@ -1223,18 +1337,18 @@ private fun SubtitleSettingsPanel(
                     )
                 )
                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
-                .padding(horizontal = previewSidePad, vertical = 10.dp)
+                .padding(horizontal = previewSidePad, vertical = 8.dp)
         ) {
             Text(
                 text = "Pos ${subtitleStyleConfig.verticalPositionPercent}% · Margin ${subtitleStyleConfig.horizontalMarginDp}dp",
                 color = Color.White.copy(alpha = 0.65f),
-                fontSize = 12.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .clip(RoundedCornerShape(4.dp))
                     .background(Color.Black.copy(alpha = 0.45f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             )
 
             Box(
@@ -1244,8 +1358,8 @@ private fun SubtitleSettingsPanel(
                     .clip(RoundedCornerShape(6.dp))
                     .background(previewWindowColor)
                     .padding(
-                        horizontal = if (subtitleStyleConfig.windowOpacityPercent > 0) 10.dp else 0.dp,
-                        vertical = if (subtitleStyleConfig.windowOpacityPercent > 0) 4.dp else 0.dp
+                        horizontal = if (subtitleStyleConfig.windowOpacityPercent > 0) 8.dp else 0.dp,
+                        vertical = if (subtitleStyleConfig.windowOpacityPercent > 0) 3.dp else 0.dp
                     )
             ) {
                 Text(
@@ -1271,17 +1385,17 @@ private fun SubtitleSettingsPanel(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(previewBgColor)
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(if (isCompact) 8.dp else 12.dp))
+        Spacer(modifier = Modifier.height(if (isCompact) 7.dp else 10.dp))
 
         // Multi-row customization list (each setting in its own labeled section)
         LazyColumn(
             state = settingsListState,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -1292,11 +1406,17 @@ private fun SubtitleSettingsPanel(
                     title = "PRESETS",
                     value = SUBTITLE_STYLE_PRESETS.firstOrNull { it.id == activePresetId }?.label ?: "Custom"
                 ) {
-                    SUBTITLE_STYLE_PRESETS.forEach { preset ->
-                        CineChip(
+                    SUBTITLE_STYLE_PRESETS.forEachIndexed { idx, preset ->
+                        GlassDrawerChip(
                             text = preset.label,
                             isSelected = activePresetId == preset.id,
-                            onClick = { subtitleSettings.applyStyleConfig(preset.config) }
+                            onClick = { subtitleSettings.applyStyleConfig(preset.config) },
+                            modifier = Modifier
+                                .then(if (idx == 0) Modifier.focusRequester(firstPresetFocus) else Modifier)
+                                .focusProperties {
+                                    up = backButtonFocus
+                                    if (idx == 0) left = FocusRequester.Cancel
+                                }
                         )
                     }
                 }
@@ -1307,19 +1427,19 @@ private fun SubtitleSettingsPanel(
                     title = "TEXT SIZE",
                     value = "${subtitleStyleConfig.fontSizePercent}%"
                 ) {
-                    CineChip(
+                    GlassDrawerChip(
                         text = "−",
                         isSelected = false,
                         onClick = { subtitleSettings.setFontSizePercent(subtitleStyleConfig.fontSizePercent - 10) }
                     )
                     listOf(75, 100, 125, 150, 175, 200).forEach { size ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = "$size%",
                             isSelected = subtitleStyleConfig.fontSizePercent == size,
                             onClick = { subtitleSettings.setFontSizePercent(size) }
                         )
                     }
-                    CineChip(
+                    GlassDrawerChip(
                         text = "+",
                         isSelected = false,
                         onClick = { subtitleSettings.setFontSizePercent(subtitleStyleConfig.fontSizePercent + 10) }
@@ -1332,7 +1452,7 @@ private fun SubtitleSettingsPanel(
                     title = "VERTICAL POSITION",
                     value = "${subtitleStyleConfig.verticalPositionPercent}% from bottom"
                 ) {
-                    CineChip(
+                    GlassDrawerChip(
                         text = "Down −",
                         isSelected = false,
                         onClick = { subtitleSettings.setVerticalPositionPercent(subtitleStyleConfig.verticalPositionPercent - 4) }
@@ -1346,13 +1466,13 @@ private fun SubtitleSettingsPanel(
                         60 to "60%",
                         74 to "Top (74%)"
                     ).forEach { (pos, label) ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = label,
                             isSelected = subtitleStyleConfig.verticalPositionPercent == pos,
                             onClick = { subtitleSettings.setVerticalPositionPercent(pos) }
                         )
                     }
-                    CineChip(
+                    GlassDrawerChip(
                         text = "Up +",
                         isSelected = false,
                         onClick = { subtitleSettings.setVerticalPositionPercent(subtitleStyleConfig.verticalPositionPercent + 4) }
@@ -1371,7 +1491,7 @@ private fun SubtitleSettingsPanel(
                         64 to "Wide",
                         96 to "Theater"
                     ).forEach { (dp, label) ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = "$label (${dp}dp)",
                             isSelected = subtitleStyleConfig.horizontalMarginDp == dp,
                             onClick = { subtitleSettings.setHorizontalMarginDp(dp) }
@@ -1402,7 +1522,7 @@ private fun SubtitleSettingsPanel(
                     value = "${subtitleStyleConfig.textOpacityPercent}%"
                 ) {
                     listOf(50, 75, 85, 100).forEach { op ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = "$op%",
                             isSelected = subtitleStyleConfig.textOpacityPercent == op,
                             onClick = { subtitleSettings.setTextOpacityPercent(op) }
@@ -1442,7 +1562,7 @@ private fun SubtitleSettingsPanel(
                     }
                 ) {
                     listOf(0, 25, 50, 65, 80, 100).forEach { op ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = if (op == 0) "Off" else "$op%",
                             isSelected = subtitleStyleConfig.backgroundOpacityPercent == op,
                             onClick = { subtitleSettings.setBackgroundOpacityPercent(op) }
@@ -1457,7 +1577,7 @@ private fun SubtitleSettingsPanel(
                     value = subtitleStyleConfig.edgeStyle.label
                 ) {
                     SubtitleEdgeStyle.entries.forEach { edge ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = edge.label,
                             isSelected = subtitleStyleConfig.edgeStyle == edge,
                             onClick = { subtitleSettings.setEdgeStyle(edge) }
@@ -1494,7 +1614,7 @@ private fun SubtitleSettingsPanel(
                     }
                 ) {
                     listOf(0, 25, 50, 75).forEach { op ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = if (op == 0) "Off" else "$op%",
                             isSelected = subtitleStyleConfig.windowOpacityPercent == op,
                             onClick = { subtitleSettings.setWindowOpacityPercent(op) }
@@ -1527,7 +1647,7 @@ private fun SubtitleSettingsPanel(
                     value = subtitleStyleConfig.fontOption.label
                 ) {
                     SubtitleFontOption.entries.forEach { fontOpt ->
-                        CineChip(
+                        GlassDrawerChip(
                             text = fontOpt.label,
                             isSelected = subtitleStyleConfig.fontOption == fontOpt,
                             onClick = { subtitleSettings.setFontOption(fontOpt) }
@@ -1541,21 +1661,23 @@ private fun SubtitleSettingsPanel(
                     title = "EMBEDDED STYLING",
                     value = if (subtitleStyleConfig.useEmbeddedStyles) "Keep Original" else "Custom Override"
                 ) {
-                    CineChip(
+                    GlassDrawerChip(
                         text = "Custom Style",
                         isSelected = !subtitleStyleConfig.useEmbeddedStyles,
-                        onClick = { subtitleSettings.setUseEmbeddedStyles(false) }
+                        onClick = { subtitleSettings.setUseEmbeddedStyles(false) },
+                        modifier = Modifier.focusProperties { down = FocusRequester.Cancel }
                     )
-                    CineChip(
+                    GlassDrawerChip(
                         text = "Keep Original",
                         isSelected = subtitleStyleConfig.useEmbeddedStyles,
-                        onClick = { subtitleSettings.setUseEmbeddedStyles(true) }
+                        onClick = { subtitleSettings.setUseEmbeddedStyles(true) },
+                        modifier = Modifier.focusProperties { down = FocusRequester.Cancel }
                     )
                 }
             }
 
             item(key = "bottom_spacer") {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }
@@ -1569,13 +1691,13 @@ private fun SubtitleSettingRow(
     content: @Composable () -> Unit
 ) {
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(Color.White.copy(alpha = 0.06f))
             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 11.dp, vertical = 8.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1585,22 +1707,22 @@ private fun SubtitleSettingRow(
             Text(
                 text = title,
                 color = Color.White.copy(alpha = 0.90f),
-                fontSize = 12.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
             )
             Text(
                 text = value,
                 color = CineTextSecondary,
-                fontSize = 12.sp,
+                fontSize = 8.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             content()
@@ -1627,20 +1749,20 @@ private fun SubtitleColorChip(
         borderWidth = 1.dp,
         borderColor = if (isSelected) CineAccentRed else CineBorder,
         glowColor = Color.White,
-        focusedScale = 1.05f,
-        focusedElevation = 14.dp,
+        focusedScale = 1.04f,
+        focusedElevation = 10.dp,
         isPill = true,
         pulseGlow = false,
         modifier = modifier
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(12.dp)
+                    .size(9.dp)
                     .clip(CircleShape)
                     .background(swatchColor)
                     .border(
@@ -1656,7 +1778,7 @@ private fun SubtitleColorChip(
             Text(
                 text = label,
                 color = if (isSelected) selectedContentColor else CineTextPrimary,
-                fontSize = 13.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -1709,10 +1831,10 @@ internal fun TrackRowItem(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1722,7 +1844,7 @@ internal fun TrackRowItem(
                         !isSupported -> CineTextSecondary
                         else -> CineTextPrimary
                     },
-                    fontSize = 15.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1731,7 +1853,7 @@ internal fun TrackRowItem(
                     Text(
                         text = subtitle,
                         color = if (!isSupported) CineError else CineTextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 8.5.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1740,29 +1862,29 @@ internal fun TrackRowItem(
             if (isLoading) {
                 CircularProgressIndicator(
                     color = CineAccentRed,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(18.dp)
+                    strokeWidth = 1.5.dp,
+                    modifier = Modifier.size(14.dp)
                 )
             } else if (isSelected) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Selected",
                     tint = CineAccentRed,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             } else if (!isSupported) {
                 Icon(
                     imageVector = Icons.Default.Warning,
                     contentDescription = "Unsupported on this device",
                     tint = CineError,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             } else if (isExternal) {
                 Icon(
                     imageVector = Icons.Default.Download,
                     contentDescription = "External Subtitle",
                     tint = CineTextSecondary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
