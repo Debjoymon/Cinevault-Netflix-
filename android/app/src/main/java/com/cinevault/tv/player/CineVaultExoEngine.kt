@@ -1,57 +1,31 @@
 package com.cinevault.tv.player
 
-import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DecoderReuseEvaluation
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ExoTimeoutException
-import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.audio.AudioCapabilities
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.RenderersFactory
-import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
-import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
-import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
-import androidx.media3.exoplayer.video.VideoRendererEventListener
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.session.MediaSession
-import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.SubtitleTrackItem
 import io.github.peerless2012.ass.media.AssHandler
-import io.github.peerless2012.ass.media.factory.AssRenderersFactory
-import io.github.peerless2012.ass.media.kt.withAssMkvSupport
-import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,120 +38,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Request
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.IOException
-import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.ceil
-
-data class ExoTrackOption(
-    val id: String,
-    val groupIndex: Int,
-    val trackIndex: Int,
-    val displayName: String,
-    val languageCode: String?,
-    val languageName: String,
-    val detailBadge: String?,
-    val isSelected: Boolean,
-    val isSupported: Boolean = true
-)
-
-data class AudioPlaybackError(
-    val message: String,
-    val detail: String,
-    val failedTrackLabel: String? = null,
-    val isAudioTrackError: Boolean = false
-)
-
-data class ExoBufferConfig(
-    val minBufferMs: Int,
-    val maxBufferMs: Int,
-    val bufferForPlaybackMs: Int,
-    val bufferForPlaybackAfterRebufferMs: Int,
-    val backBufferMs: Int = 15_000,
-    val prioritizeTimeOverSizeThresholds: Boolean = false
-) {
-    init {
-        require(bufferForPlaybackMs >= 0) { "bufferForPlaybackMs must be non-negative" }
-        require(bufferForPlaybackAfterRebufferMs >= 0) { "bufferForPlaybackAfterRebufferMs must be non-negative" }
-        require(minBufferMs >= bufferForPlaybackMs) { "minBufferMs must be >= bufferForPlaybackMs" }
-        require(minBufferMs >= bufferForPlaybackAfterRebufferMs) { "minBufferMs must be >= bufferForPlaybackAfterRebufferMs" }
-        require(maxBufferMs >= minBufferMs) { "maxBufferMs must be >= minBufferMs" }
-    }
-
-    companion object {
-        fun forDevice(
-            context: Context,
-            preferStabilityAfterStall: Boolean = false,
-            rebufferCushionMs: Int? = null
-        ): ExoBufferConfig {
-            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            val isLowRam = activityManager?.isLowRamDevice == true
-            val maxHeapBytes = Runtime.getRuntime().maxMemory()
-            val constrainedMemory = isLowRam || maxHeapBytes <= 200L * 1024L * 1024L
-            val customRebuffer = rebufferCushionMs?.coerceIn(1_500, 30_000)
-            return if (constrainedMemory) {
-                val rebufferMs = when {
-                    customRebuffer != null && preferStabilityAfterStall -> maxOf(customRebuffer, 8_000)
-                    customRebuffer != null -> customRebuffer
-                    preferStabilityAfterStall -> 8_000
-                    else -> 5_000
-                }
-                ExoBufferConfig(
-                    minBufferMs = maxOf(120_000, rebufferMs),
-                    maxBufferMs = maxOf(240_000, rebufferMs),
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_150,
-                    bufferForPlaybackAfterRebufferMs = rebufferMs,
-                    backBufferMs = 3_000,
-                    prioritizeTimeOverSizeThresholds = false
-                )
-            } else {
-                val rebufferMs = when {
-                    customRebuffer != null && preferStabilityAfterStall -> maxOf(customRebuffer, 10_000)
-                    customRebuffer != null -> customRebuffer
-                    preferStabilityAfterStall -> 10_000
-                    else -> 6_000
-                }
-                ExoBufferConfig(
-                    minBufferMs = maxOf(240_000, rebufferMs),
-                    maxBufferMs = maxOf(480_000, rebufferMs),
-                    bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 1_250,
-                    bufferForPlaybackAfterRebufferMs = rebufferMs,
-                    backBufferMs = 5_000,
-                    prioritizeTimeOverSizeThresholds = false
-                )
-            }
-        }
-    }
-}
-
-@OptIn(UnstableApi::class)
-private class ResilientLoadErrorHandlingPolicy(
-    minRetryCount: Int = 8
-) : DefaultLoadErrorHandlingPolicy(minRetryCount) {
-    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-        val error = loadErrorInfo.exception
-        if (error is ParserException) {
-            return C.TIME_UNSET
-        }
-        if (error is HttpDataSource.InvalidResponseCodeException) {
-            return when (error.responseCode) {
-                401, 403, 404, 410 -> C.TIME_UNSET
-                408, 429, 500, 502, 503, 504 -> minOf(loadErrorInfo.errorCount * 1_000L, 4_000L)
-                else -> super.getRetryDelayMsFor(loadErrorInfo)
-            }
-        }
-        return minOf(loadErrorInfo.errorCount * 1_000L, 4_000L)
-    }
-}
 
 @OptIn(UnstableApi::class)
 class CineVaultExoEngine(
@@ -326,8 +191,7 @@ class CineVaultExoEngine(
     private val _selectedExternalSubtitleId = MutableStateFlow<String?>(initialSelectedExternalSubtitle?.id)
     val selectedExternalSubtitleId: StateFlow<String?> = _selectedExternalSubtitleId.asStateFlow()
 
-    private val clampedInitialSubtitleOffsetMs =
-        initialSubtitleOffsetMs.coerceIn(SUBTITLE_OFFSET_MIN_MS, SUBTITLE_OFFSET_MAX_MS)
+    private val clampedInitialSubtitleOffsetMs = clampSubtitleOffsetMs(initialSubtitleOffsetMs)
     private val subtitleOffsetUs = AtomicLong(clampedInitialSubtitleOffsetMs * 1_000L)
     private val _subtitleOffsetMs = MutableStateFlow(clampedInitialSubtitleOffsetMs)
     val subtitleOffsetMs: StateFlow<Long> = _subtitleOffsetMs.asStateFlow()
@@ -392,210 +256,29 @@ class CineVaultExoEngine(
     private var lastTextGroups: List<Tracks.Group> = emptyList()
 
     init {
-        val preferPlatformSoftwareAudio = preferSoftwareAudioCodec ||
-            audioDecoderMode == AudioDecoderMode.SOFTWARE_FIRST
-        val audioAwareMediaCodecSelector = if (preferPlatformSoftwareAudio) {
-            MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-                val defaultList = MediaCodecSelector.DEFAULT.getDecoderInfos(
-                    mimeType,
-                    requiresSecureDecoder,
-                    requiresTunnelingDecoder
-                )
-                if (!mimeType.startsWith("audio/", ignoreCase = true) || defaultList.size <= 1) {
-                    defaultList
-                } else {
-                    val softwareFirst = ArrayList<MediaCodecInfo>(defaultList.size)
-                    val hardwareFallback = ArrayList<MediaCodecInfo>(defaultList.size)
-                    for (info in defaultList) {
-                        val isSoftwareCodec = info.softwareOnly ||
-                            info.name.startsWith("c2.android.", ignoreCase = true) ||
-                            info.name.startsWith("omx.google.", ignoreCase = true) ||
-                            info.name.contains(".sw.", ignoreCase = true)
-                        if (isSoftwareCodec) {
-                            softwareFirst.add(info)
-                        } else {
-                            hardwareFallback.add(info)
-                        }
-                    }
-                    softwareFirst.addAll(hardwareFallback)
-                    softwareFirst
-                }
-            }
-        } else {
-            MediaCodecSelector.DEFAULT
-        }
-
-        val renderersFactory = object : DefaultRenderersFactory(context) {
-            override fun buildVideoRenderers(
-                context: Context,
-                extensionRendererMode: Int,
-                mediaCodecSelector: MediaCodecSelector,
-                enableDecoderFallback: Boolean,
-                eventHandler: Handler,
-                eventListener: VideoRendererEventListener,
-                allowedVideoJoiningTimeMs: Long,
-                out: ArrayList<Renderer>
-            ) {
-                if (!hdrToSdrMode.isSdrConversionEnabled) {
-                    super.buildVideoRenderers(
-                        context,
-                        extensionRendererMode,
-                        mediaCodecSelector,
-                        enableDecoderFallback,
-                        eventHandler,
-                        eventListener,
-                        allowedVideoJoiningTimeMs,
-                        out
-                    )
-                    return
-                }
-                val sdrCodecAdapterFactory = HdrToSdrCodecAdapterFactory(codecAdapterFactory)
-                val sdrVideoRenderer = HdrToSdrMediaCodecVideoRenderer(
-                    context = context,
-                    codecAdapterFactory = sdrCodecAdapterFactory,
-                    mediaCodecSelector = mediaCodecSelector,
-                    allowedJoiningTimeMs = allowedVideoJoiningTimeMs,
-                    enableDecoderFallback = enableDecoderFallback,
-                    eventHandler = eventHandler,
-                    eventListener = eventListener,
-                    maxDroppedFramesToNotify = MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
-                )
-                out.add(sdrVideoRenderer)
-            }
-
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean
-            ): AudioSink? {
-                if (audioPassthroughEnabled) {
-                    return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
-                }
-                // Omit Context so AudioCapabilitiesReceiver does not override the PCM-only capability set.
-                @Suppress("DEPRECATION")
-                return DefaultAudioSink.Builder()
-                    .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                    .setEnableFloatOutput(enableFloatOutput && !preferSafeStereoAudio)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams && !preferSafeStereoAudio)
-                    .build()
-            }
-
-            override fun buildTextRenderers(
-                context: Context,
-                output: TextOutput,
-                outputLooper: Looper,
-                extensionRendererMode: Int,
-                out: ArrayList<Renderer>
-            ) {
-                textOutputRef = output
-                textOutputHandler = Handler(outputLooper)
-                val baseTextRenderers = ArrayList<Renderer>()
-                super.buildTextRenderers(
-                    context,
-                    output,
-                    outputLooper,
-                    extensionRendererMode,
-                    baseTextRenderers
-                )
-                for (renderer in baseTextRenderers) {
-                    out.add(
-                        SubtitleOffsetRenderer(
-                            delegate = renderer,
-                            offsetUsProvider = { subtitleOffsetUs.get() },
-                            onOffsetChanged = { postClearTextOutput() }
-                        )
-                    )
-                }
-            }
-        }
-            .setExtensionRendererMode(audioDecoderMode.toExtensionRendererMode())
-            .setMediaCodecSelector(audioAwareMediaCodecSelector)
-            .setEnableDecoderFallback(true)
-            .apply {
-                if (disableAsyncMediaCodec) {
-                    forceDisableMediaCodecAsynchronousQueueing()
-                }
-            }
-
-        val preferredMimes = if (preferSafeStereoAudio) {
-            arrayOf(
-                MimeTypes.AUDIO_AAC,
-                MimeTypes.AUDIO_OPUS,
-                MimeTypes.AUDIO_MPEG,
-                MimeTypes.AUDIO_AC3,
-                MimeTypes.AUDIO_E_AC3
-            )
-        } else {
-            arrayOf(
-                MimeTypes.AUDIO_E_AC3_JOC,
-                MimeTypes.AUDIO_E_AC3,
-                MimeTypes.AUDIO_AC3,
-                MimeTypes.AUDIO_AAC
-            )
-        }
-        val trackSelector = DefaultTrackSelector(context).apply {
-            val paramsBuilder = buildUponParameters()
-                .setPreferredAudioMimeTypes(*preferredMimes)
-                .setConstrainAudioChannelCountToDeviceCapabilities(true)
-                .setExceedAudioConstraintsIfNecessary(true)
-                .setAllowVideoMixedMimeTypeAdaptiveness(true)
-                .setAllowVideoNonSeamlessAdaptiveness(true)
-                .setExceedVideoConstraintsIfNecessary(true)
-                .setTunnelingEnabled(false)
-            if (preferSafeStereoAudio) {
-                paramsBuilder.setMaxAudioChannelCount(2)
-            }
-            setParameters(paramsBuilder.build())
-        }
-
-        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val isLowRam = activityManager?.isLowRamDevice == true
-        val maxHeapBytes = Runtime.getRuntime().maxMemory()
-        val parallelRamActive = !bypassParallelRam &&
-            parallelRamSession != null &&
-            !parallelRamSession.isDisabled
-        // Reserve ~12–20 MB headroom when the parallel RAM Range pipeline is active so total
-        // RAM usage stays safely within heap bounds even on 70–100 GB 4K remuxes.
-        val targetBufferBytes = if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
-            if (parallelRamActive) {
-                (maxHeapBytes * 32L / 100L)
-                    .coerceIn(44L * 1024L * 1024L, 72L * 1024L * 1024L)
-                    .toInt()
-            } else {
-                (maxHeapBytes * 36L / 100L)
-                    .coerceIn(48L * 1024L * 1024L, 84L * 1024L * 1024L)
-                    .toInt()
-            }
-        } else if (parallelRamActive) {
-            (maxHeapBytes * 38L / 100L)
-                .coerceIn(88L * 1024L * 1024L, 180L * 1024L * 1024L)
-                .toInt()
-        } else {
-            (maxHeapBytes * 42L / 100L)
-                .coerceIn(96L * 1024L * 1024L, 200L * 1024L * 1024L)
-                .toInt()
-        }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                bufferConfig.minBufferMs,
-                bufferConfig.maxBufferMs,
-                bufferConfig.bufferForPlaybackMs,
-                bufferConfig.bufferForPlaybackAfterRebufferMs
-            )
-            .setTargetBufferBytes(targetBufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(bufferConfig.prioritizeTimeOverSizeThresholds)
-            .setBackBuffer(bufferConfig.backBufferMs, false)
-            .build()
-
-        val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
-            .setInitialBitrateEstimate(8_000_000L)
-            .build()
-
-        val dataSourceFactory = streamDataSourceManager.buildPlaybackDataSourceFactory(
-            bypassParallelRam = bypassParallelRam,
-            requestHeaders = requestHeaders,
-            parallelRamSession = if (bypassParallelRam) null else parallelRamSession,
+        val wired = buildWiredExoPlayer(
+            context = context,
+            streamDataSourceManager = streamDataSourceManager,
             primaryStreamUrl = currentStreamUrl,
+            requestHeaders = requestHeaders,
+            audioDecoderMode = audioDecoderMode,
+            audioPassthroughEnabled = audioPassthroughEnabled,
+            hdrToSdrMode = hdrToSdrMode,
+            disableVideoEffects = disableVideoEffects,
+            libassEnabled = libassEnabled,
+            libassRenderMode = libassRenderMode,
+            preferSafeStereoAudio = preferSafeStereoAudio,
+            preferSoftwareAudioCodec = preferSoftwareAudioCodec,
+            disableAsyncMediaCodec = disableAsyncMediaCodec,
+            bypassParallelRam = bypassParallelRam,
+            parallelRamSession = parallelRamSession,
+            bufferConfig = bufferConfig,
+            subtitleOffsetUsProvider = { subtitleOffsetUs.get() },
+            onTextOutputBound = { output, handler ->
+                textOutputRef = output
+                textOutputHandler = handler
+            },
+            onOffsetChanged = { postClearTextOutput() },
             onContentLengthResolved = { bytes ->
                 if (!isReleased && bytes > resolvedContentLengthBytes) {
                     val wasEmpty = resolvedContentLengthBytes <= 0L
@@ -610,95 +293,9 @@ class CineVaultExoEngine(
                 }
             }
         )
-
-        val loadErrorHandlingPolicy = ResilientLoadErrorHandlingPolicy(8)
-
-        val baseExtractorsFactory = DefaultExtractorsFactory()
-            .setTsExtractorFlags(
-                DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
-                    DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-            )
-            .setTsExtractorTimestampSearchBytes(2048 * 188)
-
-        var wiredAssHandler: AssHandler? = null
-        var wiredRenderersFactory: RenderersFactory = renderersFactory
-        var wiredMediaSourceFactory: DefaultMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, baseExtractorsFactory)
-            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-
-        if (libassEnabled) {
-            var candidateHandler: AssHandler? = null
-            try {
-                val handler = AssHandler(libassRenderMode.toAssRenderType()).also {
-                    candidateHandler = it
-                }
-                val candidateParserFactory = AssSubtitleParserFactory(handler)
-                val candidateExtractors = DefaultExtractorsFactory()
-                    .setTsExtractorFlags(
-                        DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
-                            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-                    )
-                    .setTsExtractorTimestampSearchBytes(2048 * 188)
-                    .withAssMkvSupport(candidateParserFactory, handler)
-                val candidateMediaSource = DefaultMediaSourceFactory(dataSourceFactory, candidateExtractors)
-                    .setSubtitleParserFactory(candidateParserFactory)
-                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                val candidateRenderers = SubtitleOffsetAssRenderersFactory(
-                    delegate = AssRenderersFactory(handler, renderersFactory),
-                    offsetUsProvider = { subtitleOffsetUs.get() }
-                )
-                wiredAssHandler = handler
-                wiredRenderersFactory = candidateRenderers
-                wiredMediaSourceFactory = candidateMediaSource
-            } catch (_: Throwable) {
-                candidateHandler?.let { AssMediaBridge.releaseHandler(it) }
-                wiredAssHandler = null
-                wiredRenderersFactory = renderersFactory
-                wiredMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, baseExtractorsFactory)
-                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-            }
-        }
-
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
-
-        exoPlayer = ExoPlayer.Builder(context, wiredRenderersFactory)
-            .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(wiredMediaSourceFactory)
-            .setLoadControl(loadControl)
-            .setBandwidthMeter(bandwidthMeter)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setSeekBackIncrementMs(10_000L)
-            .setSeekForwardIncrementMs(10_000L)
-            .setReleaseTimeoutMs(4_000L)
-            .setDetachSurfaceTimeoutMs(5_000L)
-            .build()
-
-        if (hdrToSdrMode.isSdrConversionEnabled && !disableVideoEffects) {
-            val sdrEffects = buildSdrVideoEffects(hdrToSdrMode)
-            if (sdrEffects.isNotEmpty()) {
-                runCatching {
-                    exoPlayer.setVideoEffects(sdrEffects)
-                }
-            }
-        }
-
-        val assInitialized = if (wiredAssHandler != null) {
-            val ok = AssMediaBridge.initHandler(wiredAssHandler, exoPlayer)
-            if (!ok) {
-                AssMediaBridge.releaseHandler(wiredAssHandler)
-            }
-            ok
-        } else {
-            false
-        }
-        assHandler = if (assInitialized) wiredAssHandler else null
-        usesLibassOverlay = assInitialized && libassRenderMode.usesOverlayView
+        exoPlayer = wired.exoPlayer
+        assHandler = wired.assHandler
+        usesLibassOverlay = wired.usesLibassOverlay
 
         applySavedLanguagePreferences()
         if (attachedExternalSubtitle != null) {
@@ -849,7 +446,7 @@ class CineVaultExoEngine(
                         exoPlayer.prepare()
                         exoPlayer.play()
                     }.onFailure {
-                        val msg = formatPlaybackErrorMessage(error)
+                        val msg = ExoTrackMetadataHelper.formatPlaybackErrorMessage(error)
                         onError?.invoke(msg)
                     }
                     return
@@ -867,7 +464,7 @@ class CineVaultExoEngine(
                         ExoTimeoutException.TIMEOUT_OPERATION_SET_FOREGROUND_MODE ->
                             "Player foreground transition timed out"
                         else ->
-                            formatCauseDetail(error.cause, error.localizedMessage)
+                            ExoTrackMetadataHelper.formatCauseDetail(error.cause, error.localizedMessage)
                                 ?: "Playback thread timed out waiting on the decoder"
                     }
                     val msg = "${error.errorCodeName}: $operationDetail"
@@ -903,7 +500,7 @@ class CineVaultExoEngine(
                     capturePlaybackPosition()
                     wasPlayingBeforeAudioError = true
                     val failedTrack = _audioTracks.value.firstOrNull { it.isSelected }?.displayName
-                    val codecName = audioCodecLabel(exoError?.rendererFormat?.sampleMimeType)
+                    val codecName = ExoTrackMetadataHelper.audioCodecLabel(exoError?.rendererFormat?.sampleMimeType)
                     if (onRecoverableAudioError?.invoke(isAudioTrackError, codecName) == true) {
                         return
                     }
@@ -917,7 +514,7 @@ class CineVaultExoEngine(
                         else ->
                             "This audio track could not be played with the current decoder."
                     }
-                    val detail = formatCauseDetail(error.cause, error.localizedMessage)
+                    val detail = ExoTrackMetadataHelper.formatCauseDetail(error.cause, error.localizedMessage)
                         ?: error.localizedMessage
                         ?: error.errorCodeName
                     _audioPlaybackError.value = AudioPlaybackError(
@@ -935,7 +532,7 @@ class CineVaultExoEngine(
                     containerProbeInFlight = true
                     _isBuffering.value = true
                     capturePlaybackPosition()
-                    val fallbackMsg = formatPlaybackErrorMessage(error)
+                    val fallbackMsg = ExoTrackMetadataHelper.formatPlaybackErrorMessage(error)
                     val probeUrl = currentStreamUrl
                     val probeHeaders = requestHeaders
                     scope.launch {
@@ -966,13 +563,13 @@ class CineVaultExoEngine(
                             }
                         }
 
-                        val friendlyError = buildContainerUnsupportedMessage(probe, fallbackMsg)
+                        val friendlyError = ExoTrackMetadataHelper.buildContainerUnsupportedMessage(probe, fallbackMsg)
                         onError?.invoke(friendlyError)
                     }
                     return
                 }
 
-                val msg = formatPlaybackErrorMessage(error)
+                val msg = ExoTrackMetadataHelper.formatPlaybackErrorMessage(error)
                 val isVideoEffectsError = error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
                 if (isVideoEffectsError && hdrToSdrMode.isSdrConversionEnabled && !disableVideoEffects && onVideoEffectsFallback != null) {
@@ -1018,7 +615,7 @@ class CineVaultExoEngine(
         externalSub: SubtitleTrackItem?,
         startPositionMs: Long
     ) {
-        val resolvedStreamMime = forcedMimeType ?: inferStreamMimeFromUrl(url)
+        val resolvedStreamMime = forcedMimeType ?: ExoTrackMetadataHelper.inferStreamMimeFromUrl(url)
         val builder = MediaItem.Builder()
             .setUri(Uri.parse(url))
             .apply {
@@ -1034,32 +631,12 @@ class CineVaultExoEngine(
             )
 
         if (externalSub != null) {
-            val matchingCachedUri = cachedExternalSubtitleUri?.takeIf { cached ->
-                cachedExternalSubtitleId == externalSub.id &&
-                    (!cached.startsWith("file:") || runCatching {
-                        Uri.parse(cached).path?.let { File(it).exists() } == true
-                    }.getOrDefault(false))
-            }
-            val hasMatchingCache = matchingCachedUri != null
-            val isRawZipUrl = !hasMatchingCache &&
-                externalSub.url.lowercase(Locale.US).substringBefore('?').endsWith(".zip")
-            if (!isRawZipUrl) {
-                val targetUri = matchingCachedUri ?: externalSub.url
-                val mimeType = if (hasMatchingCache && cachedExternalSubtitleMime != null) {
-                    cachedExternalSubtitleMime!!
-                } else {
-                    inferExternalSubtitleMime(externalSub)
-                }
-                val normLang = SubtitleLanguageHelper.normalizeCode(externalSub.language)
-                    ?: externalSub.language.lowercase(Locale.US)
-                val subLabel = "${SubtitleLanguageHelper.displayName(externalSub.language)} (${externalSub.addonName})"
-                val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(targetUri))
-                    .setId("$EXT_SUB_TRACK_ID_PREFIX${externalSub.id}")
-                    .setMimeType(mimeType)
-                    .setLanguage(normLang)
-                    .setLabel(subLabel)
-                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                    .build()
+            ExternalSubtitleLoader.buildSubtitleConfiguration(
+                externalSub = externalSub,
+                cachedId = cachedExternalSubtitleId,
+                cachedUri = cachedExternalSubtitleUri,
+                cachedMime = cachedExternalSubtitleMime
+            )?.let { subConfig ->
                 builder.setSubtitleConfigurations(listOf(subConfig))
             }
         }
@@ -1077,63 +654,6 @@ class CineVaultExoEngine(
         stalledAtStartSinceMs = 0L
         stallCheckBaselinePosMs = -1L
         noFrameSinceMs = 0L
-    }
-
-    private fun formatCauseDetail(cause: Throwable?, outerMessage: String?): String? {
-        var current = cause
-        var depth = 0
-        while (current != null && depth < 3) {
-            val cls = current.javaClass.simpleName.takeIf { it.isNotBlank() }
-            val msg = current.localizedMessage?.takeIf {
-                it.isNotBlank() && !it.equals(outerMessage, ignoreCase = true)
-            }
-            if (msg != null) {
-                return if (cls != null) "$cls: $msg" else msg
-            }
-            if (current.cause == null && cls != null) {
-                return cls
-            }
-            current = current.cause
-            depth += 1
-        }
-        return null
-    }
-
-    private fun inferStreamMimeFromUrl(url: String): String? {
-        val pathLower = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
-        return when {
-            pathLower.endsWith(".m3u8") || pathLower.endsWith(".m3u") -> MimeTypes.APPLICATION_M3U8
-            pathLower.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
-            else -> null
-        }
-    }
-
-    private fun buildContainerUnsupportedMessage(probe: StreamProbeResult?, fallbackMsg: String): String {
-        if (probe == null) return fallbackMsg
-        return when {
-            probe.statusCode >= 400 ->
-                "Source returned HTTP ${probe.statusCode}."
-            probe.looksLikeHtml ->
-                "This source returned a web page instead of video."
-            probe.isBinaryData ->
-                "Unsupported or unreadable binary stream format."
-            probe.textSnippet != null ->
-                "This source returned text instead of video: \"${probe.textSnippet}\"."
-            probe.detectedMimeType != null ->
-                "Stream manifest (${probe.contentType ?: probe.detectedMimeType}) could not be parsed."
-            !probe.contentType.isNullOrBlank() ->
-                "Unsupported video format (${probe.contentType})."
-            else ->
-                "Unsupported or unreadable stream format."
-        }
-    }
-
-    private fun formatPlaybackErrorMessage(error: PlaybackException): String {
-        val causeDetail = formatCauseDetail(error.cause, error.localizedMessage)
-        val detail = causeDetail
-            ?: error.localizedMessage?.takeIf { it.isNotBlank() }
-            ?: "ExoPlayer could not open this stream."
-        return "${error.errorCodeName}: $detail"
     }
 
     private fun startTicker() {
@@ -1523,7 +1043,7 @@ class CineVaultExoEngine(
 
     fun setPlaybackSpeed(speed: Float) {
         if (isReleased) return
-        val clamped = SUPPORTED_PLAYBACK_SPEEDS.minByOrNull { kotlin.math.abs(it - speed) } ?: 1.0f
+        val clamped = SUPPORTED_PLAYBACK_SPEEDS.minByOrNull { abs(it - speed) } ?: 1.0f
         exoPlayer.setPlaybackSpeed(clamped)
         _playbackSpeed.value = clamped
         showStatusBanner("Speed: ${formatPlaybackSpeed(clamped)}")
@@ -1533,7 +1053,7 @@ class CineVaultExoEngine(
     fun cyclePlaybackSpeed() {
         if (isReleased) return
         val cur = _playbackSpeed.value
-        val curIndex = SUPPORTED_PLAYBACK_SPEEDS.indexOfFirst { kotlin.math.abs(it - cur) < 0.05f }
+        val curIndex = SUPPORTED_PLAYBACK_SPEEDS.indexOfFirst { abs(it - cur) < 0.05f }
         val nextIndex = if (curIndex < 0) 1 else (curIndex + 1) % SUPPORTED_PLAYBACK_SPEEDS.size
         setPlaybackSpeed(SUPPORTED_PLAYBACK_SPEEDS[nextIndex])
     }
@@ -1691,7 +1211,12 @@ class CineVaultExoEngine(
                         ?: 0).toLong()
                     if (audBps > 0L) selectedAudioBitrateBps = audBps
                 }
-                val info = buildTrackInfo(fmt, "Audio Track ${audioList.size + 1}", isAudio = true, isSupported = supported)
+                val info = ExoTrackMetadataHelper.buildTrackInfo(
+                    fmt = fmt,
+                    fallback = "Audio Track ${audioList.size + 1}",
+                    isAudio = true,
+                    isSupported = supported
+                )
                 audioList.add(
                     ExoTrackOption(
                         id = "aud-$gIdx-$tIdx",
@@ -1724,40 +1249,12 @@ class CineVaultExoEngine(
             selectedVideoFormat = videoGroups.firstOrNull()?.takeIf { it.length > 0 }?.getTrackFormat(0)
         }
 
-        val techBadges = ArrayList<String>(5)
-        selectedVideoFormat?.let { vFmt ->
-            val w = vFmt.width
-            val h = vFmt.height
-            when {
-                w >= 3200 || h >= 1800 -> techBadges.add("4K")
-                w >= 1800 || h >= 1000 -> techBadges.add("1080p")
-                w >= 1200 || h >= 680 -> techBadges.add("720p")
-                h > 0 -> techBadges.add("${h}p")
-            }
-            val mime = vFmt.sampleMimeType.orEmpty().lowercase(Locale.US)
-            val codecs = vFmt.codecs.orEmpty().lowercase(Locale.US)
-            val transfer = vFmt.colorInfo?.colorTransfer
-            when {
-                mime == MimeTypes.VIDEO_DOLBY_VISION || codecs.startsWith("dvhe") || codecs.startsWith("dvh1") || codecs.startsWith("dav1") ->
-                    techBadges.add("Dolby Vision")
-                transfer == C.COLOR_TRANSFER_ST2084 ->
-                    techBadges.add("HDR10")
-                transfer == C.COLOR_TRANSFER_HLG ->
-                    techBadges.add("HLG")
-            }
-            when (mime) {
-                MimeTypes.VIDEO_AV1 -> techBadges.add("AV1")
-                MimeTypes.VIDEO_H265 -> if ("Dolby Vision" !in techBadges) techBadges.add("HEVC")
-            }
-        }
         val videoBitrateBps = resolveVideoBitrateBps(selectedVideoFormat, selectedAudioBitrateBps)
-        if (videoBitrateBps > 0L) {
-            techBadges.add(formatVideoBitrate(videoBitrateBps))
-        }
-        audioList.firstOrNull { it.isSelected }?.detailBadge?.takeIf { it.isNotBlank() }?.let { audBadge ->
-            techBadges.add(audBadge)
-        }
-        _playbackTechBadges.value = techBadges
+        _playbackTechBadges.value = ExoTrackMetadataHelper.buildPlaybackTechBadges(
+            selectedVideoFormat = selectedVideoFormat,
+            videoBitrateBps = videoBitrateBps,
+            selectedAudioBadge = audioList.firstOrNull { it.isSelected }?.detailBadge
+        )
 
         val subList = mutableListOf<ExoTrackOption>()
         var anyTextSelected = false
@@ -1770,13 +1267,17 @@ class CineVaultExoEngine(
                 val fmt = group.getTrackFormat(tIdx)
                 val selected = group.isTrackSelected(tIdx)
                 if (selected) anyTextSelected = true
-                if (fmt.id?.startsWith(EXT_SUB_TRACK_ID_PREFIX) == true) {
+                if (fmt.id?.startsWith(ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX) == true) {
                     sideloadedGroup = group
                     sideloadedTrackIdx = tIdx
                     sideloadedSelected = selected
                     continue
                 }
-                val info = buildTrackInfo(fmt, "Subtitle ${subList.size + 1}", isAudio = false)
+                val info = ExoTrackMetadataHelper.buildTrackInfo(
+                    fmt = fmt,
+                    fallback = "Subtitle ${subList.size + 1}",
+                    isAudio = false
+                )
                 subList.add(
                     ExoTrackOption(
                         id = "sub-$gIdx-$tIdx",
@@ -1833,27 +1334,11 @@ class CineVaultExoEngine(
         val totalBytes = resolvedContentLengthBytes.takeIf { it > 0L }
             ?: knownStreamSizeBytes.takeIf { it > 0L }
             ?: return 0L
-        val overallBps = ((totalBytes.toDouble() * 8.0) / (durMs / 1000.0)).toLong()
-        if (overallBps !in 100_000L..350_000_000L) return 0L
-        val estimatedVideoBps = if (selectedAudioBitrateBps in 1L..(overallBps / 2L)) {
-            overallBps - selectedAudioBitrateBps
-        } else {
-            overallBps
-        }
-        return if (estimatedVideoBps in 100_000L..350_000_000L) estimatedVideoBps else 0L
-    }
-
-    private fun formatVideoBitrate(bps: Long): String {
-        return if (bps >= 1_000_000L) {
-            val mbps = bps / 1_000_000.0
-            if (mbps >= 100.0) {
-                String.format(Locale.US, "%.0f Mbps", mbps)
-            } else {
-                String.format(Locale.US, "%.1f Mbps", mbps)
-            }
-        } else {
-            "${bps / 1_000L} kbps"
-        }
+        return ExoTrackMetadataHelper.resolveEstimatedVideoBitrateBps(
+            totalBytes = totalBytes,
+            durationMs = durMs,
+            selectedAudioBitrateBps = selectedAudioBitrateBps
+        )
     }
 
     private fun maybeAutoSelectPreferredExternalSubtitle() {
@@ -1901,134 +1386,14 @@ class CineVaultExoEngine(
         }
     }
 
-    private data class TrackDisplayInfo(
-        val displayName: String,
-        val languageName: String,
-        val detailBadge: String?
-    )
-
-    private fun buildTrackInfo(
-        fmt: Format,
-        fallback: String,
-        isAudio: Boolean,
-        isSupported: Boolean = true
-    ): TrackDisplayInfo {
-        val langCode = fmt.language?.takeIf { it.isNotBlank() && it != "und" }
-        val resolvedLang = langCode?.let { code ->
-            Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH)
-                .takeIf { it.isNotBlank() }
-                ?.replaceFirstChar { it.titlecase(Locale.ENGLISH) }
-                ?: code.uppercase(Locale.US)
-        }
-
-        val rawLabel = fmt.label?.takeIf { it.isNotBlank() }
-        val languageName = resolvedLang ?: rawLabel ?: fallback
-
-        if (isAudio) {
-            val baseLang = resolvedLang ?: rawLabel ?: "Unknown"
-            val codecLabel = audioCodecLabel(fmt.sampleMimeType)
-            val channelLabel = audioChannelLayoutLabel(fmt.channelCount)
-            val formatSummary = listOfNotNull(codecLabel, channelLabel).joinToString(" ")
-            val displayName = if (formatSummary.isNotEmpty()) "$baseLang · $formatSummary" else baseLang
-
-            val badges = mutableListOf<String>()
-            if (rawLabel != null &&
-                !rawLabel.equals(baseLang, ignoreCase = true) &&
-                !rawLabel.equals(formatSummary, ignoreCase = true)
-            ) {
-                badges.add(rawLabel)
-            }
-            if (fmt.bitrate > 0) {
-                badges.add("${fmt.bitrate / 1000} kbps")
-            }
-            if ((fmt.roleFlags and C.ROLE_FLAG_COMMENTARY) != 0) {
-                badges.add("Commentary")
-            }
-            if (!isSupported) {
-                badges.add("Unsupported")
-            }
-            return TrackDisplayInfo(
-                displayName = displayName,
-                languageName = languageName,
-                detailBadge = badges.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-            )
-        }
-
-        val displayName = when {
-            rawLabel != null && resolvedLang != null && !rawLabel.equals(resolvedLang, ignoreCase = true) ->
-                "$resolvedLang · $rawLabel"
-            rawLabel != null -> rawLabel
-            resolvedLang != null -> resolvedLang
-            else -> fallback
-        }
-
-        val badges = mutableListOf<String>()
-        subtitleCodecLabel(fmt.sampleMimeType)?.let { badges.add(it) }
-        if ((fmt.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) {
-            badges.add("Forced")
-        }
-        if ((fmt.roleFlags and (C.ROLE_FLAG_CAPTION or C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND)) != 0) {
-            badges.add("SDH")
-        }
-        if ((fmt.roleFlags and C.ROLE_FLAG_COMMENTARY) != 0) {
-            badges.add("Commentary")
-        }
-
-        return TrackDisplayInfo(
-            displayName = displayName,
-            languageName = languageName,
-            detailBadge = badges.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-        )
-    }
-
-    private fun audioCodecLabel(mime: String?): String? = when (mime) {
-        MimeTypes.AUDIO_AAC -> "AAC"
-        MimeTypes.AUDIO_AC3 -> "AC-3"
-        MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
-        MimeTypes.AUDIO_E_AC3_JOC -> "E-AC-3 Atmos"
-        MimeTypes.AUDIO_DTS -> "DTS"
-        MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
-        MimeTypes.AUDIO_DTS_EXPRESS -> "DTS Express"
-        MimeTypes.AUDIO_TRUEHD -> "TrueHD"
-        MimeTypes.AUDIO_OPUS -> "Opus"
-        MimeTypes.AUDIO_FLAC -> "FLAC"
-        MimeTypes.AUDIO_MPEG -> "MP3"
-        MimeTypes.AUDIO_VORBIS -> "Vorbis"
-        MimeTypes.AUDIO_RAW -> "PCM"
-        null -> null
-        else -> when {
-            mime.contains("dts.uhd", ignoreCase = true) -> "DTS:X"
-            mime.startsWith("audio/") -> mime.removePrefix("audio/").uppercase(Locale.US)
-            else -> mime.uppercase(Locale.US)
-        }
-    }
-
-    private fun audioChannelLayoutLabel(channelCount: Int): String? = when {
-        channelCount <= 0 -> null
-        channelCount == 1 -> "Mono"
-        channelCount == 2 -> "Stereo"
-        channelCount == 3 -> "2.1"
-        channelCount == 6 -> "5.1"
-        channelCount == 7 -> "6.1"
-        channelCount == 8 -> "7.1"
-        else -> "${channelCount}ch"
-    }
-
-    private fun subtitleCodecLabel(mime: String?): String? = when (mime) {
-        MimeTypes.APPLICATION_SUBRIP -> "SRT"
-        MimeTypes.TEXT_VTT -> "VTT"
-        MimeTypes.TEXT_SSA -> "ASS/SSA"
-        MimeTypes.APPLICATION_PGS -> "PGS"
-        MimeTypes.APPLICATION_CEA608, MimeTypes.APPLICATION_CEA708 -> "CC"
-        else -> null
-    }
-
     fun selectAudioTrack(option: ExoTrackOption) {
         if (isReleased) return
         val group = lastAudioGroups.getOrNull(option.groupIndex) ?: return
         if (!option.isSupported || !group.isTrackSupported(option.trackIndex)) {
             capturePlaybackPosition()
-            val codec = audioCodecLabel(group.getTrackFormat(option.trackIndex).sampleMimeType) ?: "Audio"
+            val codec = ExoTrackMetadataHelper.audioCodecLabel(
+                group.getTrackFormat(option.trackIndex).sampleMimeType
+            ) ?: "Audio"
             val detail = when {
                 !isFfmpegExtensionAvailable() ->
                     "The FFmpeg software decoder extension is not bundled in this build."
@@ -2074,7 +1439,7 @@ class CineVaultExoEngine(
 
     fun setSubtitleOffsetMs(offsetMs: Long) {
         if (isReleased) return
-        val clamped = offsetMs.coerceIn(SUBTITLE_OFFSET_MIN_MS, SUBTITLE_OFFSET_MAX_MS)
+        val clamped = clampSubtitleOffsetMs(offsetMs)
         if (clamped == _subtitleOffsetMs.value) return
         subtitleOffsetUs.set(clamped * 1_000L)
         _subtitleOffsetMs.value = clamped
@@ -2155,7 +1520,7 @@ class CineVaultExoEngine(
 
         externalSubLoadJob = scope.launch {
             val resolved = withContext(Dispatchers.IO) {
-                runCatching { resolveAndCacheExternalSubtitle(sub) }
+                runCatching { ExternalSubtitleLoader.resolveAndCache(appContext, sub) }
             }
             if (isReleased || _selectedExternalSubtitleId.value != sub.id) return@launch
             _isLoadingExternalSubtitle.value = false
@@ -2206,107 +1571,6 @@ class CineVaultExoEngine(
         }
     }
 
-    private fun inferExternalSubtitleMime(sub: SubtitleTrackItem): String {
-        val hint = sub.formatHint?.lowercase(Locale.US)
-        val lower = "${sub.url.substringBefore('?')} ${sub.label.orEmpty()}".lowercase(Locale.US)
-        return when {
-            hint == "vtt" || lower.contains(".vtt") -> MimeTypes.TEXT_VTT
-            hint == "ass" || hint == "ssa" || lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
-            else -> MimeTypes.APPLICATION_SUBRIP
-        }
-    }
-
-    private fun resolveAndCacheExternalSubtitle(sub: SubtitleTrackItem): Pair<String, String> {
-        val httpClient = CineVaultApplication.instance.baseOkHttpClient.newBuilder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
-            .build()
-        val req = Request.Builder()
-            .url(sub.url)
-            .header("User-Agent", "CineVaultTV/1.0")
-            .build()
-
-        val (rawBytes, contentType, contentDisp) = httpClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) {
-                throw IOException("HTTP ${res.code}")
-            }
-            val body = res.body ?: throw IOException("Empty subtitle file")
-            val bytes = readBytesLimited(body.byteStream(), MAX_SUBTITLE_DOWNLOAD_BYTES)
-            if (bytes.isEmpty()) throw IOException("Empty subtitle file")
-            Triple(
-                bytes,
-                res.header("Content-Type")?.lowercase(Locale.US).orEmpty(),
-                res.header("Content-Disposition")?.lowercase(Locale.US).orEmpty()
-            )
-        }
-
-        var payloadBytes = rawBytes
-        var extractedEntryName = ""
-        if (rawBytes.size >= 4 &&
-            rawBytes[0] == 0x50.toByte() &&
-            rawBytes[1] == 0x4B.toByte() &&
-            rawBytes[2] == 0x03.toByte() &&
-            rawBytes[3] == 0x04.toByte()
-        ) {
-            ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
-                var bestBytes: ByteArray? = null
-                var bestName = ""
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val nameLower = entry.name.lowercase(Locale.US)
-                        if (nameLower.endsWith(".ass") ||
-                            nameLower.endsWith(".ssa") ||
-                            nameLower.endsWith(".vtt") ||
-                            nameLower.endsWith(".srt")
-                        ) {
-                            bestBytes = readBytesLimited(zis, MAX_SUBTITLE_DOWNLOAD_BYTES)
-                            bestName = nameLower
-                            break
-                        } else if (bestBytes == null) {
-                            bestBytes = readBytesLimited(zis, MAX_SUBTITLE_DOWNLOAD_BYTES)
-                            bestName = nameLower
-                        }
-                    }
-                    zis.closeEntry()
-                    entry = zis.nextEntry
-                }
-                if (bestBytes != null && bestBytes.isNotEmpty()) {
-                    payloadBytes = bestBytes
-                    extractedEntryName = bestName
-                }
-            }
-        }
-
-        val headSample = payloadBytes.copyOfRange(0, minOf(payloadBytes.size, 1024))
-            .toString(Charsets.UTF_8)
-            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
-        val hints = "$extractedEntryName $contentType $contentDisp ${sub.formatHint.orEmpty()} ${sub.url}".lowercase(Locale.US)
-        val (ext, mimeType) = when {
-            headSample.startsWith("WEBVTT", ignoreCase = true) ||
-                hints.contains("text/vtt") ||
-                hints.contains(".vtt") -> "vtt" to MimeTypes.TEXT_VTT
-            headSample.contains("[Script Info]", ignoreCase = true) ||
-                headSample.contains("[V4+ Styles]", ignoreCase = true) ||
-                hints.contains("text/x-ssa") ||
-                hints.contains(".ass") ||
-                hints.contains(".ssa") -> "ass" to MimeTypes.TEXT_SSA
-            else -> "srt" to MimeTypes.APPLICATION_SUBRIP
-        }
-
-        val cacheDir = File(appContext.cacheDir, "cinevault_ext_subs").apply { mkdirs() }
-        cacheDir.listFiles()?.let { files ->
-            if (files.size > 16) {
-                files.sortedBy { it.lastModified() }.dropLast(12).forEach { runCatching { it.delete() } }
-            }
-        }
-        val fileKey = UUID.nameUUIDFromBytes(sub.url.toByteArray()).toString()
-        val outFile = File(cacheDir, "$fileKey.$ext")
-        outFile.writeBytes(payloadBytes)
-        return Uri.fromFile(outFile).toString() to mimeType
-    }
-
     private fun persistCurrentProgress(force: Boolean) {
         val dur = _durationSeconds.value
         val cur = _currentTimeSeconds.value
@@ -2315,22 +1579,6 @@ class CineVaultExoEngine(
             lastSavedProgressTime = cur
             onSaveProgress?.invoke(cur, dur)
         }
-    }
-
-    private fun readBytesLimited(input: InputStream, maxBytes: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val read = input.read(buffer)
-            if (read <= 0) break
-            total += read
-            if (total > maxBytes) {
-                throw IOException("Subtitle file too large")
-            }
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
     }
 
     fun release() {
@@ -2364,31 +1612,7 @@ class CineVaultExoEngine(
         private const val START_STALL_TIMEOUT_MS = 4_000L
         private const val MID_BUFFER_STALL_TIMEOUT_MS = 18_000L
         private const val MAX_MID_BUFFER_RECOVERIES = 2
-        private const val MAX_SUBTITLE_DOWNLOAD_BYTES = 5 * 1024 * 1024
-        private const val EXT_SUB_TRACK_ID_PREFIX = "cinevault_ext:"
         private const val PREF_AUDIO_LANG = "preferred_audio_lang"
         private const val PREF_SUB_LANG = "preferred_sub_lang"
-    }
-}
-
-fun formatPlaybackSpeed(speed: Float): String = when {
-    kotlin.math.abs(speed - 0.75f) < 0.05f -> "0.75x"
-    kotlin.math.abs(speed - 1.0f) < 0.05f -> "1x"
-    kotlin.math.abs(speed - 1.25f) < 0.05f -> "1.25x"
-    kotlin.math.abs(speed - 1.5f) < 0.05f -> "1.5x"
-    kotlin.math.abs(speed - 2.0f) < 0.05f -> "2x"
-    else -> "${speed}x"
-}
-
-fun formatMediaTime(seconds: Double): String {
-    if (!seconds.isFinite() || seconds < 0.0) return "0:00"
-    val total = seconds.toInt()
-    val hrs = total / 3600
-    val mins = (total % 3600) / 60
-    val secs = total % 60
-    return if (hrs > 0) {
-        String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
-    } else {
-        String.format(Locale.US, "%d:%02d", mins, secs)
     }
 }

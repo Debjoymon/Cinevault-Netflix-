@@ -1,0 +1,215 @@
+package com.cinevault.tv.player
+
+import com.cinevault.tv.model.ParsedStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SourceFilterEngineTest {
+
+    private fun makeStream(
+        id: String = "s1",
+        addonName: String = "Torrentio",
+        title: String = "Movie 2024 1080p",
+        subtitle: String = "",
+        url: String? = "https://cdn.example.com/movie.mkv",
+        resolution: String? = null,
+        codec: String? = null,
+        videoFormatTags: List<String> = emptyList(),
+        audioTags: List<String> = emptyList(),
+        sizeLabel: String? = null,
+        sizeBytes: Long = 0L
+    ): ParsedStream = ParsedStream(
+        id = id,
+        addonName = addonName,
+        title = title,
+        subtitle = subtitle,
+        url = url,
+        externalUrl = null,
+        infoHash = null,
+        fileIdx = null,
+        resolution = resolution,
+        codec = codec,
+        videoFormatTags = videoFormatTags,
+        audioTags = audioTags,
+        sizeLabel = sizeLabel,
+        sizeBytes = sizeBytes,
+        isHLS = false,
+        isTorrent = false,
+        incompatibilityReason = null
+    )
+
+    @Test
+    fun excludeTagFromPrefKey_handlesCaseWhitespaceAndUnknown() {
+        assertEquals(SourceExcludeTag.DV, SourceExcludeTag.fromPrefKey("dv"))
+        assertEquals(SourceExcludeTag.HDR10_PLUS, SourceExcludeTag.fromPrefKey("  HDR10PLUS "))
+        assertEquals(SourceExcludeTag.RES_4K, SourceExcludeTag.fromPrefKey("4K"))
+        assertEquals(SourceExcludeTag.HEVC, SourceExcludeTag.fromPrefKey("hevc"))
+        assertNull(SourceExcludeTag.fromPrefKey("unknown_tag"))
+    }
+
+    @Test
+    fun sortPriorityFromPref_fallsBackToBiggestSize() {
+        assertEquals(SourceSortPriority.BIGGEST_SIZE, SourceSortPriority.fromPref("biggest_size"))
+        assertEquals(SourceSortPriority.HIGHEST_QUALITY, SourceSortPriority.fromPref("highest_quality"))
+        assertEquals(SourceSortPriority.SMALLEST_SIZE, SourceSortPriority.fromPref("smallest_size"))
+        assertEquals(SourceSortPriority.BIGGEST_SIZE, SourceSortPriority.fromPref(null))
+        assertEquals(SourceSortPriority.BIGGEST_SIZE, SourceSortPriority.fromPref("invalid"))
+    }
+
+    @Test
+    fun parseSizeString_supportsBinaryDecimalCommaAndInvalidInputs() {
+        assertEquals(1_099_511_627_776L, SourceFilterEngine.parseSizeString("1 TiB"))
+        assertEquals(2_000_000_000_000L, SourceFilterEngine.parseSizeString("2 TB"))
+        assertEquals((1.5 * 1_073_741_824.0).toLong(), SourceFilterEngine.parseSizeString("1.5 GiB"))
+        assertEquals(2_500_000_000L, SourceFilterEngine.parseSizeString("Size: 2,5 GB"))
+        assertEquals(700L * 1_048_576L, SourceFilterEngine.parseSizeString("700 MiB"))
+        assertEquals(500_000_000L, SourceFilterEngine.parseSizeString("500 MB"))
+        assertEquals(10_240L, SourceFilterEngine.parseSizeString("10 KiB"))
+        assertEquals(10_000L, SourceFilterEngine.parseSizeString("10 KB"))
+        assertEquals(0L, SourceFilterEngine.parseSizeString("0 GB"))
+        assertEquals(0L, SourceFilterEngine.parseSizeString("no size here"))
+    }
+
+    @Test
+    fun parseSizeBytes_followsPriorityOrder() {
+        val withExplicitBytes = makeStream(sizeBytes = 42_000L, sizeLabel = "10 GB", title = "20 GB")
+        assertEquals(42_000L, SourceFilterEngine.parseSizeBytes(withExplicitBytes))
+
+        val withLabel = makeStream(sizeBytes = 0L, sizeLabel = "4 GB", title = "20 GB")
+        assertEquals(4_000_000_000L, SourceFilterEngine.parseSizeBytes(withLabel))
+
+        val withMetaFallback = makeStream(sizeBytes = 0L, sizeLabel = null, title = "Remux 12.5 GB")
+        assertEquals(12_500_000_000L, SourceFilterEngine.parseSizeBytes(withMetaFallback))
+    }
+
+    @Test
+    fun resolutionRank_ordersDescendingQuality() {
+        assertEquals(0, SourceFilterEngine.resolutionRank(makeStream(resolution = "4K")))
+        assertEquals(1, SourceFilterEngine.resolutionRank(makeStream(resolution = "1080p")))
+        assertEquals(2, SourceFilterEngine.resolutionRank(makeStream(resolution = "720p")))
+        assertEquals(3, SourceFilterEngine.resolutionRank(makeStream(resolution = "480p")))
+        assertEquals(4, SourceFilterEngine.resolutionRank(makeStream(resolution = null)))
+    }
+
+    @Test
+    fun extractVideoFormatTags_detectsDvAndHighestHdrTierWithoutFalsePositives() {
+        assertEquals(listOf("DV", "HDR10+"), SourceFilterEngine.extractVideoFormatTags("movie.2160p.dolby vision.hdr10+"))
+        assertEquals(listOf("DV", "HDR10"), SourceFilterEngine.extractVideoFormatTags("movie dovi hdr10 remux"))
+        assertEquals(listOf("HDR"), SourceFilterEngine.extractVideoFormatTags("movie 2160p hlg"))
+        assertEquals(listOf("HDR"), SourceFilterEngine.extractVideoFormatTags("movie hdr"))
+        assertEquals(emptyList<String>(), SourceFilterEngine.extractVideoFormatTags("movie adventure dvdrip x264"))
+    }
+
+    @Test
+    fun extractAudioLanguages_combinesTagsRegexFlagsAndIndianGuard() {
+        val stream = makeStream(
+            title = "Movie 🇬🇧 🇯🇵",
+            subtitle = "🇮🇳 Multi",
+            audioTags = listOf("English"),
+            url = "https://cdn.example.com/Movie.Tamil.2024.mkv"
+        )
+        val langs = SourceFilterEngine.extractAudioLanguages(stream)
+        assertTrue(langs.contains("English"))
+        assertTrue(langs.contains("Japanese"))
+        assertTrue(langs.contains("Multi"))
+        assertTrue(langs.contains("Tamil"))
+        assertFalse("🇮🇳 should not imply Hindi when Tamil is present", langs.contains("Hindi"))
+
+        val hindiFlagStream = makeStream(title = "Bollywood 🇮🇳 1080p")
+        assertTrue(SourceFilterEngine.extractAudioLanguages(hindiFlagStream).contains("Hindi"))
+    }
+
+    @Test
+    fun matchesTag_respectsHdrHierarchyResolutionsCodecsRemuxAndCam() {
+        val hdr10Plus = makeStream(title = "Film", videoFormatTags = listOf("HDR10+"))
+        assertTrue(SourceFilterEngine.matchesTag(hdr10Plus, SourceExcludeTag.HDR10_PLUS))
+        assertTrue(SourceFilterEngine.matchesTag(hdr10Plus, SourceExcludeTag.HDR10))
+        assertTrue(SourceFilterEngine.matchesTag(hdr10Plus, SourceExcludeTag.HDR))
+        assertFalse(SourceFilterEngine.matchesTag(hdr10Plus, SourceExcludeTag.DV))
+
+        val remuxAv1 = makeStream(title = "Film.2160p.BDREMUX.AV1", codec = "AV1", resolution = "4K")
+        assertTrue(SourceFilterEngine.matchesTag(remuxAv1, SourceExcludeTag.RES_4K))
+        assertTrue(SourceFilterEngine.matchesTag(remuxAv1, SourceExcludeTag.AV1))
+        assertTrue(SourceFilterEngine.matchesTag(remuxAv1, SourceExcludeTag.REMUX))
+        assertFalse(SourceFilterEngine.matchesTag(remuxAv1, SourceExcludeTag.HEVC))
+
+        val cam = makeStream(title = "Film 2026 HDCAM x265")
+        assertTrue(SourceFilterEngine.matchesTag(cam, SourceExcludeTag.CAM))
+        assertTrue(SourceFilterEngine.matchesTag(cam, SourceExcludeTag.HEVC))
+    }
+
+    @Test
+    fun extractSourceName_trimsAndDefaultsToUnknown() {
+        assertEquals("Comet", SourceFilterEngine.extractSourceName(makeStream(addonName = "  Comet  ")))
+        assertEquals("Unknown", SourceFilterEngine.extractSourceName(makeStream(addonName = "   ")))
+    }
+
+    @Test
+    fun filterAndSort_handlesEmptyInputAndExclusions() {
+        val empty = SourceFilterEngine.filterAndSort(emptyList(), SourceFilterConfig())
+        assertEquals(emptyList<ParsedStream>(), empty.matched)
+        assertEquals(0, empty.excludedCount)
+
+        val streams = listOf(
+            makeStream(id = "keep", addonName = "Torrentio", title = "Movie 1080p", resolution = "1080p", sizeBytes = 5_000L),
+            makeStream(id = "drop_src", addonName = "MediaFusion", title = "Movie 4K", resolution = "4K", sizeBytes = 9_000L),
+            makeStream(id = "drop_tag", addonName = "Comet", title = "Movie DV 4K", resolution = "4K", videoFormatTags = listOf("DV"), sizeBytes = 8_000L)
+        )
+        val result = SourceFilterEngine.filterAndSort(
+            streams,
+            SourceFilterConfig(
+                excludedTags = setOf(SourceExcludeTag.DV),
+                excludedSources = setOf("mediafusion")
+            )
+        )
+        assertEquals(listOf("keep"), result.matched.map { it.id })
+        assertEquals(2, result.excludedCount)
+    }
+
+    @Test
+    fun filterAndSort_ordersByBiggestSizeHighestQualityAndSmallestSize() {
+        val small1080 = makeStream(id = "s_1080", resolution = "1080p", sizeBytes = 2_000L)
+        val big1080 = makeStream(id = "b_1080", resolution = "1080p", sizeBytes = 20_000L)
+        val mid4k = makeStream(id = "m_4k", resolution = "4K", sizeBytes = 10_000L)
+        val zero4k = makeStream(id = "z_4k", resolution = "4K", sizeBytes = 0L)
+        val input = listOf(small1080, big1080, mid4k, zero4k)
+
+        val biggest = SourceFilterEngine.filterAndSort(
+            input,
+            SourceFilterConfig(sortPriority = SourceSortPriority.BIGGEST_SIZE)
+        )
+        assertEquals(listOf("b_1080", "m_4k", "s_1080", "z_4k"), biggest.matched.map { it.id })
+
+        val highestQuality = SourceFilterEngine.filterAndSort(
+            input,
+            SourceFilterConfig(sortPriority = SourceSortPriority.HIGHEST_QUALITY)
+        )
+        assertEquals(listOf("m_4k", "z_4k", "b_1080", "s_1080"), highestQuality.matched.map { it.id })
+
+        val smallest = SourceFilterEngine.filterAndSort(
+            input,
+            SourceFilterConfig(sortPriority = SourceSortPriority.SMALLEST_SIZE)
+        )
+        assertEquals(listOf("s_1080", "m_4k", "b_1080", "z_4k"), smallest.matched.map { it.id })
+    }
+
+    @Test
+    fun filterAndSort_tieBreaksByPreferredLanguageAndOriginalIndex() {
+        val other = makeStream(id = "other", title = "Movie French", resolution = "1080p", sizeBytes = 5_000L)
+        val regexEnglish = makeStream(id = "eng_regex", title = "Movie ENG 1080p", resolution = "1080p", sizeBytes = 5_000L)
+        val tagHindi = makeStream(id = "hin_tag", title = "Movie", resolution = "1080p", audioTags = listOf("Hindi"), sizeBytes = 5_000L)
+        val firstEnglish = makeStream(id = "eng_first", title = "Movie English", resolution = "1080p", sizeBytes = 5_000L)
+
+        val result = SourceFilterEngine.filterAndSort(
+            listOf(other, regexEnglish, tagHindi, firstEnglish),
+            SourceFilterConfig(
+                preferredLanguages = listOf("Hindi", "English"),
+                sortPriority = SourceSortPriority.BIGGEST_SIZE
+            )
+        )
+        assertEquals(listOf("hin_tag", "eng_regex", "eng_first", "other"), result.matched.map { it.id })
+    }
+}

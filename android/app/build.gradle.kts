@@ -97,6 +97,10 @@ android {
         abortOnError = false
         disable += "NullSafeMutableLiveData"
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 baselineProfile {
@@ -175,4 +179,5 @@ dependencies {
     baselineProfile(project(":benchmark"))
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

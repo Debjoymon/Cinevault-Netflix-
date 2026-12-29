@@ -17,6 +17,16 @@ const val SUBTITLE_OFFSET_MIN_MS = -30_000L
 const val SUBTITLE_OFFSET_MAX_MS = 30_000L
 const val SUBTITLE_OFFSET_STEP_MS = 500L
 
+fun clampSubtitleOffsetMs(offsetMs: Long): Long =
+    offsetMs.coerceIn(SUBTITLE_OFFSET_MIN_MS, SUBTITLE_OFFSET_MAX_MS)
+
+fun computeShiftedSubtitlePositionUs(positionUs: Long, offsetUs: Long): Long =
+    if (positionUs == C.TIME_UNSET || offsetUs == 0L) {
+        positionUs
+    } else {
+        (positionUs - offsetUs).coerceAtLeast(0L)
+    }
+
 fun formatSubtitleOffsetSeconds(offsetMs: Long): String = when {
     offsetMs == 0L -> "0.0s"
     offsetMs > 0L -> String.format(Locale.US, "+%.1fs", offsetMs / 1000.0)
@@ -38,11 +48,7 @@ class SubtitleOffsetRenderer(
             lastAppliedOffsetUs = currentOffsetUs
             onOffsetChanged?.invoke()
         }
-        val shiftedPositionUs = if (positionUs == C.TIME_UNSET || currentOffsetUs == 0L) {
-            positionUs
-        } else {
-            (positionUs - currentOffsetUs).coerceAtLeast(0L)
-        }
+        val shiftedPositionUs = computeShiftedSubtitlePositionUs(positionUs, currentOffsetUs)
         super.render(shiftedPositionUs, elapsedRealtimeUs)
     }
 }

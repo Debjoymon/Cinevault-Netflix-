@@ -91,6 +91,9 @@ jobs:
             echo "ANDROID_KEY_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
           fi
 
+      - name: Run JVM Unit Tests
+        run: gradle -p android :app:testReleaseUnitTest --no-daemon -PrequireFfmpegDecoder=true --stacktrace --max-workers=2
+
       - name: Build Signed & Minified Android TV Release APK
         run: gradle -p android assembleRelease --no-daemon -PrequireFfmpegDecoder=true --stacktrace --max-workers=2
 
