@@ -612,32 +612,6 @@ class TMDBService(
         return reqBuilder.build()
     }
 
-    private suspend fun tmdbGetRaw(
-        endpoint: String,
-        params: Map<String, String> = emptyMap(),
-        bypassHttpCache: Boolean = false
-    ): String = withContext(Dispatchers.IO) {
-        val call = client.newCall(buildTmdbRequest(endpoint, params, bypassHttpCache))
-        val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                runCatching { call.cancel() }
-            }
-        }
-        try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    if (response.code == 401) {
-                        throw IOException("Invalid TMDB API key or token (HTTP 401).")
-                    }
-                    throw IOException("TMDB error HTTP ${response.code}")
-                }
-                response.body?.string() ?: throw IOException("Empty TMDB response")
-            }
-        } finally {
-            cancelHandle?.dispose()
-        }
-    }
-
     @OptIn(ExperimentalSerializationApi::class)
     private suspend inline fun <reified T> tmdbGet(
         endpoint: String,

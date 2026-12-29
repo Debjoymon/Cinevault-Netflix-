@@ -37,7 +37,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -72,12 +71,10 @@ import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineGold
-import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceHover
 import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.DisplayFontFamily
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Locale
 

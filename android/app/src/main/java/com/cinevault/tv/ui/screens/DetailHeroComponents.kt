@@ -57,7 +57,6 @@ import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineObsidian
-import com.cinevault.tv.ui.theme.CineOnAccent
 import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -137,43 +136,16 @@ internal fun resolveDetailActionAccent(accentColor: Color?): Color {
     if (accentColor == null) return CineAccentRed
     val chroma = maxOf(accentColor.red, accentColor.green, accentColor.blue) -
         minOf(accentColor.red, accentColor.green, accentColor.blue)
-    if (chroma < 0.10f) return CineAccentRed
-    return if (accentColor.luminance() < 0.16f) {
-        lightenToMinLuminance(accentColor, 0.16f)
-    } else {
-        accentColor
-    }
-}
-
-private fun resolvePrimaryPlayAccent(accentColor: Color?): Color {
-    if (accentColor == null) return CineAccentRed
     val hsv = FloatArray(3)
     AndroidColor.colorToHSV(accentColor.toArgb(), hsv)
-    val hue = hsv[0]
-    val sat = hsv[1]
-    val value = hsv[2]
-
-    val adjusted = if (sat < 0.22f) {
-        // Dull or near-achromatic accent: lift into a bright, clearly visible tint on dark backgrounds
-        val liftedSat = (sat * 0.85f).coerceIn(0f, 0.18f)
-        val liftedVal = value.coerceAtLeast(0.78f)
-        Color(AndroidColor.HSVToColor(floatArrayOf(hue, liftedSat, liftedVal)))
+    if (chroma < 0.08f || hsv[1] < 0.12f) return CineAccentRed
+    val liftedSat = hsv[1].coerceIn(0.58f, 0.92f)
+    val liftedVal = hsv[2].coerceIn(0.84f, 0.98f)
+    val lifted = Color(AndroidColor.HSVToColor(floatArrayOf(hsv[0], liftedSat, liftedVal)))
+    return if (lifted.luminance() < 0.22f) {
+        lightenToMinLuminance(lifted, 0.22f)
     } else {
-        // Chromatic accent: gently lift dull saturation and dark value so the button pops cleanly
-        val liftedSat = if (sat < 0.45f) (sat + 0.14f).coerceAtMost(0.55f) else sat
-        val liftedVal = value.coerceAtLeast(0.72f)
-        Color(AndroidColor.HSVToColor(floatArrayOf(hue, liftedSat, liftedVal)))
-    }
-
-    val minLuminance = when {
-        sat < 0.22f -> 0.48f
-        sat < 0.45f -> 0.24f
-        else -> 0.18f
-    }
-    return if (adjusted.luminance() >= minLuminance) {
-        adjusted
-    } else {
-        lightenToMinLuminance(adjusted, minLuminance)
+        lifted
     }
 }
 
@@ -212,17 +184,13 @@ internal fun DetailActionButton(
     isPrimary: Boolean = false
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val resolvedAccent = if (isPrimary) {
-        resolvePrimaryPlayAccent(accentColor)
-    } else {
-        resolveDetailActionAccent(accentColor)
-    }
+    val resolvedAccent = resolveDetailActionAccent(accentColor)
     val animatedAccent by animateColorAsState(
         targetValue = resolvedAccent,
         animationSpec = tween(durationMillis = 220),
         label = "detailActionAccent"
     )
-    val primaryFg = choosePlayButtonForeground(resolvedAccent)
+    val focusedPrimaryFg = choosePlayButtonForeground(resolvedAccent)
     val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.02f else 1.0f,
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
@@ -235,6 +203,7 @@ internal fun DetailActionButton(
     )
     val scrimBgColor by animateColorAsState(
         targetValue = when {
+            isPrimary && !isFocused -> Color(0xFF1A1D24).copy(alpha = 0.42f)
             isFocused && !isPrimary -> CineObsidian.copy(alpha = 0.44f)
             else -> Color.Transparent
         },
@@ -243,7 +212,8 @@ internal fun DetailActionButton(
     )
     val bgColor by animateColorAsState(
         targetValue = when {
-            isPrimary -> resolvedAccent
+            isPrimary && isFocused -> resolvedAccent
+            isPrimary -> Color.White.copy(alpha = 0.18f)
             isFocused -> resolvedAccent.copy(alpha = 0.24f)
             else -> Color.Transparent
         },
@@ -253,6 +223,7 @@ internal fun DetailActionButton(
     val borderColor by animateColorAsState(
         targetValue = when {
             isFocused && isPrimary -> Color.White
+            isPrimary -> Color.White.copy(alpha = 0.24f)
             isFocused -> resolvedAccent.copy(alpha = 0.86f)
             else -> Color.Transparent
         },
@@ -261,14 +232,19 @@ internal fun DetailActionButton(
     )
     val fgColor by animateColorAsState(
         targetValue = when {
-            isPrimary -> primaryFg
+            isPrimary && isFocused -> focusedPrimaryFg
+            isPrimary -> Color.White.copy(alpha = 0.92f)
             isFocused -> Color.White
             else -> Color.White.copy(alpha = 0.68f)
         },
         animationSpec = tween(durationMillis = 110),
         label = "detailActionFg"
     )
-    val borderWidth = if (isFocused) 1.5.dp else 0.dp
+    val borderWidth = when {
+        isFocused -> 1.5.dp
+        isPrimary -> 1.dp
+        else -> 0.dp
+    }
     val shape = CineShapes.Control
 
     Row(
@@ -330,7 +306,7 @@ internal fun DetailActionButton(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(
-                    color = if (isPrimary && primaryFg == Color.Black) {
+                    color = if (isPrimary && isFocused && focusedPrimaryFg == Color.Black) {
                         Color.Black.copy(alpha = 0.16f)
                     } else {
                         Color.White.copy(alpha = 0.20f)
@@ -351,7 +327,11 @@ internal fun DetailActionButton(
             text = text,
             color = fgColor,
             fontSize = 15.5.sp,
-            fontWeight = if (isFocused || isPrimary) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = when {
+                isFocused -> FontWeight.Bold
+                isPrimary -> FontWeight.SemiBold
+                else -> FontWeight.Medium
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -367,22 +347,25 @@ internal fun DetailHeroCircleButton(
     modifier: Modifier = Modifier,
     size: Dp = 42.dp,
     subtle: Boolean = false,
-    ghostResting: Boolean = false
+    ghostResting: Boolean = false,
+    accentColor: Color? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val resolvedAccent = resolveDetailActionAccent(accentColor)
+    val focusedFg = choosePlayButtonForeground(resolvedAccent)
     val restingBg = when {
-        isActive -> CineAccentRed
+        isActive -> Color.White.copy(alpha = 0.20f)
         ghostResting -> Color.Transparent
         else -> Color.Black.copy(alpha = 0.42f)
     }
     val restingFg = when {
-        isActive -> CineOnAccent
+        isActive -> Color.White
         subtle -> Color.White.copy(alpha = 0.72f)
         ghostResting -> Color.White.copy(alpha = 0.86f)
         else -> Color.White.copy(alpha = 0.94f)
     }
     val restingBorder = when {
-        isActive -> CineAccentRed
+        isActive -> Color.White.copy(alpha = 0.34f)
         ghostResting -> Color.Transparent
         subtle -> Color.White.copy(alpha = 0.34f)
         else -> Color.White.copy(alpha = 0.54f)
@@ -392,8 +375,13 @@ internal fun DetailHeroCircleButton(
         onClick = onClick,
         shape = CircleShape,
         containerColor = restingBg,
-        focusedContainerColor = if (isActive) CineAccentRed else Color.White.copy(alpha = 0.22f),
-        borderWidth = if (isFocused) 2.5.dp else if (ghostResting && !isActive) 0.dp else 1.5.dp,
+        focusedContainerColor = resolvedAccent,
+        borderWidth = when {
+            isFocused -> 2.dp
+            isActive -> 1.dp
+            ghostResting -> 0.dp
+            else -> 1.5.dp
+        },
         borderColor = if (isFocused) Color.White else restingBorder,
         glowColor = Color.Transparent,
         focusedScale = 1.06f,
@@ -407,7 +395,7 @@ internal fun DetailHeroCircleButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = if (isFocused && !isActive) Color.White else restingFg,
+                tint = if (isFocused) focusedFg else restingFg,
                 modifier = Modifier.size(21.dp)
             )
         }

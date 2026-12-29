@@ -51,7 +51,6 @@ import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.CrewMember
-import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
@@ -1265,7 +1264,7 @@ fun DetailScreen(
                     .allowRgb565(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .size(960, 320)
+                    .size(1200, 420)
                     .precision(Precision.INEXACT)
                     .build()
             }

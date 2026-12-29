@@ -14,8 +14,8 @@ android {
         applicationId = "com.cinevault.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -134,7 +134,6 @@ dependencies {
     implementation("androidx.media3:media3-effect:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
-    implementation("androidx.media3:media3-database:$media3Version")
     implementation("androidx.media3:media3-decoder:$media3Version")
 
     // Native libass ASS/SSA subtitle renderer for Media3

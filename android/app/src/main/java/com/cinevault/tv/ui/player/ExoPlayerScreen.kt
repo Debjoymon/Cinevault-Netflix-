@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
@@ -63,6 +62,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -145,6 +145,8 @@ fun ExoPlayerScreen(
     resumeTimeSeconds: Double?,
     nextEpisodeLabel: String?,
     externalSubtitles: List<SubtitleTrackItem>,
+    subtitleOffsetMs: Long = 0L,
+    onSubtitleOffsetChange: ((Long) -> Unit)? = null,
     onSaveProgress: (Double, Double) -> Unit,
     onPlayNextEpisode: (() -> Unit)?,
     onCloseWithError: (String?) -> Unit,
@@ -234,6 +236,12 @@ fun ExoPlayerScreen(
     var pendingCachedExternalSubId by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingCachedExternalSubUri by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingCachedExternalSubMime by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var currentSubtitleOffsetMs by remember(title, isSeries, currentSeason, currentEpisode) {
+        mutableLongStateOf(subtitleOffsetMs)
+    }
+    LaunchedEffect(subtitleOffsetMs) {
+        currentSubtitleOffsetMs = subtitleOffsetMs
+    }
 
     val previousEngineRef = remember { arrayOfNulls<CineVaultExoEngine>(1) }
     val playerViewRef = remember { arrayOfNulls<PlayerView>(1) }
@@ -402,6 +410,11 @@ fun ExoPlayerScreen(
             initialCachedExternalSubtitleId = pendingCachedExternalSubId,
             initialCachedExternalSubtitleUri = pendingCachedExternalSubUri,
             initialCachedExternalSubtitleMime = pendingCachedExternalSubMime,
+            initialSubtitleOffsetMs = if (onSubtitleOffsetChange != null) subtitleOffsetMs else currentSubtitleOffsetMs,
+            onSubtitleOffsetChanged = { newOffsetMs ->
+                currentSubtitleOffsetMs = newOffsetMs
+                onSubtitleOffsetChange?.invoke(newOffsetMs)
+            },
             preferredSubtitleLanguages = subtitleSettings.preferredLanguages.value,
             subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value,
             initialShowControls = initialShowControls,
@@ -719,6 +732,12 @@ fun ExoPlayerScreen(
 
     LaunchedEffect(engine, externalSubtitles) {
         engine.updateExternalSubtitles(externalSubtitles)
+    }
+
+    LaunchedEffect(engine, subtitleOffsetMs) {
+        if (onSubtitleOffsetChange != null) {
+            engine.setSubtitleOffsetMs(subtitleOffsetMs)
+        }
     }
 
     LaunchedEffect(speedMeterEnabled, engine) {
@@ -1867,6 +1886,7 @@ fun ExoPlayerScreen(
                             text = "Skip Recap",
                             icon = Icons.Default.SkipNext,
                             isPrimary = false,
+                            glowColor = Color.Transparent,
                             onClick = { engine.skipRecap() }
                         )
                     }

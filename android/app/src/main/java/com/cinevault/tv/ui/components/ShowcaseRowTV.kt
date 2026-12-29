@@ -261,25 +261,6 @@ fun showcaseCardOffsetPx(
     }
 }
 
-/**
- * Exact continuous top-offset (relative to the stage's top padding) for a row at signed
- * index distance [dv] = (rowIndex - verticalPos). Guarantees zero gap/jump while the
- * outgoing row's metadata collapses and the incoming row's metadata expands.
- */
-fun showcaseRowOffsetPx(
-    dv: Float,
-    collapsedH: Float,
-    metaH: Float,
-    spacing: Float
-): Float {
-    val slot = collapsedH + spacing
-    return when {
-        dv <= 0f -> dv * slot
-        dv < 1f -> dv * (slot + metaH)
-        else -> dv * slot + metaH
-    }
-}
-
 private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)

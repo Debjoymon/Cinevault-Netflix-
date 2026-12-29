@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -17,6 +18,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderCounters
@@ -35,6 +37,7 @@ import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -70,6 +73,7 @@ import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -201,6 +205,8 @@ class CineVaultExoEngine(
     initialCachedExternalSubtitleId: String? = null,
     initialCachedExternalSubtitleUri: String? = null,
     initialCachedExternalSubtitleMime: String? = null,
+    initialSubtitleOffsetMs: Long = 0L,
+    private val onSubtitleOffsetChanged: ((Long) -> Unit)? = null,
     private val preferredSubtitleLanguages: List<String> = emptyList(),
     private val subtitlesOffByDefault: Boolean = false,
     initialShowControls: Boolean = true,
@@ -319,6 +325,17 @@ class CineVaultExoEngine(
 
     private val _selectedExternalSubtitleId = MutableStateFlow<String?>(initialSelectedExternalSubtitle?.id)
     val selectedExternalSubtitleId: StateFlow<String?> = _selectedExternalSubtitleId.asStateFlow()
+
+    private val clampedInitialSubtitleOffsetMs =
+        initialSubtitleOffsetMs.coerceIn(SUBTITLE_OFFSET_MIN_MS, SUBTITLE_OFFSET_MAX_MS)
+    private val subtitleOffsetUs = AtomicLong(clampedInitialSubtitleOffsetMs * 1_000L)
+    private val _subtitleOffsetMs = MutableStateFlow(clampedInitialSubtitleOffsetMs)
+    val subtitleOffsetMs: StateFlow<Long> = _subtitleOffsetMs.asStateFlow()
+
+    @Volatile
+    private var textOutputRef: TextOutput? = null
+    @Volatile
+    private var textOutputHandler: Handler? = null
 
     private val _isLoadingExternalSubtitle = MutableStateFlow(false)
     val isLoadingExternalSubtitle: StateFlow<Boolean> = _isLoadingExternalSubtitle.asStateFlow()
@@ -462,6 +479,34 @@ class CineVaultExoEngine(
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams && !preferSafeStereoAudio)
                     .build()
             }
+
+            override fun buildTextRenderers(
+                context: Context,
+                output: TextOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>
+            ) {
+                textOutputRef = output
+                textOutputHandler = Handler(outputLooper)
+                val baseTextRenderers = ArrayList<Renderer>()
+                super.buildTextRenderers(
+                    context,
+                    output,
+                    outputLooper,
+                    extensionRendererMode,
+                    baseTextRenderers
+                )
+                for (renderer in baseTextRenderers) {
+                    out.add(
+                        SubtitleOffsetRenderer(
+                            delegate = renderer,
+                            offsetUsProvider = { subtitleOffsetUs.get() },
+                            onOffsetChanged = { postClearTextOutput() }
+                        )
+                    )
+                }
+            }
         }
             .setExtensionRendererMode(audioDecoderMode.toExtensionRendererMode())
             .setMediaCodecSelector(audioAwareMediaCodecSelector)
@@ -599,7 +644,10 @@ class CineVaultExoEngine(
                 val candidateMediaSource = DefaultMediaSourceFactory(dataSourceFactory, candidateExtractors)
                     .setSubtitleParserFactory(candidateParserFactory)
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                val candidateRenderers = AssRenderersFactory(handler, renderersFactory)
+                val candidateRenderers = SubtitleOffsetAssRenderersFactory(
+                    delegate = AssRenderersFactory(handler, renderersFactory),
+                    offsetUsProvider = { subtitleOffsetUs.get() }
+                )
                 wiredAssHandler = handler
                 wiredRenderersFactory = candidateRenderers
                 wiredMediaSourceFactory = candidateMediaSource
@@ -2024,6 +2072,48 @@ class CineVaultExoEngine(
         showStatusBanner("Audio: ${option.displayName}")
     }
 
+    fun setSubtitleOffsetMs(offsetMs: Long) {
+        if (isReleased) return
+        val clamped = offsetMs.coerceIn(SUBTITLE_OFFSET_MIN_MS, SUBTITLE_OFFSET_MAX_MS)
+        if (clamped == _subtitleOffsetMs.value) return
+        subtitleOffsetUs.set(clamped * 1_000L)
+        _subtitleOffsetMs.value = clamped
+        onSubtitleOffsetChanged?.invoke(clamped)
+        clearStaleSubtitleCues()
+    }
+
+    fun adjustSubtitleOffsetMs(deltaMs: Long) {
+        setSubtitleOffsetMs(_subtitleOffsetMs.value + deltaMs)
+    }
+
+    fun resetSubtitleOffset() {
+        setSubtitleOffsetMs(0L)
+    }
+
+    private fun postClearTextOutput() {
+        val output = textOutputRef ?: return
+        val handler = textOutputHandler ?: return
+        handler.post {
+            if (!isReleased) {
+                @Suppress("DEPRECATION")
+                output.onCues(CueGroup.EMPTY_TIME_ZERO.cues)
+                output.onCues(CueGroup.EMPTY_TIME_ZERO)
+            }
+        }
+    }
+
+    private fun clearStaleSubtitleCues() {
+        postClearTextOutput()
+        val handler = assHandler
+        if (handler != null) {
+            val shiftedMediaTimeUs = (currentPositionMs() * 1_000L) - subtitleOffsetUs.get()
+            runCatching {
+                handler.videoTime = shiftedMediaTimeUs
+                handler.videoTimeCallback?.invoke(shiftedMediaTimeUs)
+            }
+        }
+    }
+
     fun selectSubtitleTrack(option: ExoTrackOption?) {
         if (isReleased) return
         didUserOverrideSubtitleInSession = true
@@ -2260,6 +2350,8 @@ class CineVaultExoEngine(
         runCatching { exoPlayer.removeAnalyticsListener(analyticsListener) }
         runCatching { mediaSession?.release() }
         runCatching { exoPlayer.release() }
+        textOutputRef = null
+        textOutputHandler = null
         assHandler?.let { AssMediaBridge.releaseHandler(it) }
     }
 

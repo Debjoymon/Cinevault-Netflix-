@@ -18,7 +18,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,7 +35,6 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
@@ -685,72 +683,6 @@ object AddonService {
         }
     }
 
-    fun prefetchStreams(
-        mediaType: MediaType,
-        imdbId: String,
-        season: Int?,
-        episode: Int?,
-        addons: List<InstalledAddon>,
-        mediaKey: String? = null
-    ) {
-        if (imdbId.isBlank()) return
-        if (addons.none { it.enabled && it.supportsStreams }) return
-        observeStreams(
-            mediaType = mediaType,
-            imdbId = imdbId,
-            season = season,
-            episode = episode,
-            addons = addons,
-            forceRefresh = false,
-            mediaKey = mediaKey
-        )
-    }
-
-    suspend fun fetchStreamsCached(
-        mediaType: MediaType,
-        imdbId: String,
-        season: Int?,
-        episode: Int?,
-        addons: List<InstalledAddon>,
-        forceRefresh: Boolean = false,
-        mediaKey: String? = null
-    ): FetchStreamsResult {
-        if (imdbId.isBlank()) {
-            return FetchStreamsResult(streams = emptyList(), subtitles = emptyList(), errors = emptyList())
-        }
-        val finalState = observeStreams(
-            mediaType = mediaType,
-            imdbId = imdbId,
-            season = season,
-            episode = episode,
-            addons = addons,
-            forceRefresh = forceRefresh,
-            mediaKey = mediaKey
-        ).first { it.isComplete }
-        val subs = getCachedStreams(mediaType, imdbId, season, episode, addons)?.subtitles.orEmpty()
-        return FetchStreamsResult(streams = finalState.streams, subtitles = subs, errors = finalState.errors)
-    }
-
-    fun clearPrefetchCache() {
-        val toCancel = synchronized(cacheLock) {
-            activeMediaKeys = emptySet()
-            streamsCache.clear()
-            subtitleCache.clear()
-            val cancelled = mutableListOf<Job>()
-            inFlightFetches.values.forEach { entry ->
-                synchronized(entry.sessionLock) {
-                    cancelled.addAll(entry.jobs)
-                    entry.jobs.clear()
-                }
-            }
-            inFlightSubtitles.values.forEach { it.job?.let(cancelled::add) }
-            inFlightFetches.clear()
-            inFlightSubtitles.clear()
-            cancelled
-        }
-        toCancel.forEach { it.cancel() }
-    }
-
     private val LANG_PAIRS = listOf(
         "dual audio" to "Dual Audio",
         "dual-audio" to "Dual Audio",
@@ -1112,39 +1044,6 @@ object AddonService {
             emptyList()
         }
     }
-
-    suspend fun fetchStreams(
-        mediaType: MediaType,
-        imdbId: String,
-        season: Int?,
-        episode: Int?,
-        addons: List<InstalledAddon>
-    ): FetchStreamsResult {
-        val state = observeStreams(
-            mediaType = mediaType,
-            imdbId = imdbId,
-            season = season,
-            episode = episode,
-            addons = addons,
-            forceRefresh = true
-        ).first { it.isComplete }
-        return FetchStreamsResult(streams = state.streams, subtitles = emptyList(), errors = state.errors)
-    }
-
-    suspend fun fetchSubtitles(
-        mediaType: MediaType,
-        imdbId: String,
-        season: Int?,
-        episode: Int?,
-        addons: List<InstalledAddon>
-    ): List<SubtitleTrackItem> = observeSubtitles(
-        mediaType = mediaType,
-        imdbId = imdbId,
-        season = season,
-        episode = episode,
-        addons = addons,
-        forceRefresh = true
-    ).first { it.isComplete }.subtitles
 
     private fun resolveSubtitleUrl(baseUrl: String, rawUrl: String): String {
         val lower = rawUrl.lowercase(Locale.US)

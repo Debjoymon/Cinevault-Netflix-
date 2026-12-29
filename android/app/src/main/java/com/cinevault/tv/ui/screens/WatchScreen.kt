@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -202,6 +203,11 @@ fun WatchScreen(
     var activeStreamSeason by remember(target.id) { mutableIntStateOf(selectedSeason) }
     var activeStreamEpisode by remember(target.id) { mutableIntStateOf(selectedEpisode) }
     var activeStreamEpisodeTitle by remember(target.id) { mutableStateOf(target.episodeTitle) }
+    val subtitleSyncSeasonKey = if (target.mediaType == MediaType.TV) activeStreamSeason else 0
+    val subtitleSyncEpisodeKey = if (target.mediaType == MediaType.TV) activeStreamEpisode else 0
+    var subtitleOffsetMs by remember(target.id, subtitleSyncSeasonKey, subtitleSyncEpisodeKey) {
+        mutableLongStateOf(0L)
+    }
     var resumeSecondsForPlayer by remember(target.id) { mutableStateOf(initialResumeSeconds) }
     var showPlayer by remember(target.id) { mutableStateOf(initialAutoStream != null) }
     var playbackError by remember(target.id) { mutableStateOf<String?>(null) }
@@ -778,6 +784,8 @@ fun WatchScreen(
                     nextEpisodeStillUrl = nextEpisodeItem?.stillURL,
                     nextEpisodeOverview = nextEpisodeItem?.overview?.takeIf { it.isNotBlank() },
                     externalSubtitles = subtitles,
+                    subtitleOffsetMs = subtitleOffsetMs,
+                    onSubtitleOffsetChange = { subtitleOffsetMs = it },
                     backdropUrl = resolvedBackdropUrl,
                     logoUrl = target.logoURL,
                     synopsis = activeEpisodeSynopsis,

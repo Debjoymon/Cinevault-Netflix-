@@ -196,6 +196,7 @@ internal fun EpisodesDrawerDialog(
                 CineTVButton(
                     text = "Done",
                     isPrimary = true,
+                    glowColor = Color.Transparent,
                     onClick = onDismiss,
                     modifier = Modifier.focusRequester(doneFocus)
                 )
@@ -318,7 +319,7 @@ internal fun EpisodeDrawerRowItem(
         focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.22f) else CineSurface,
         borderWidth = borderWidth,
         borderColor = borderColor,
-        glowColor = Color.White,
+        glowColor = Color.Transparent,
         focusedScale = 1.02f,
         focusedElevation = 0.dp,
         cornerRadius = 8.dp,
@@ -813,6 +814,7 @@ internal fun SourcesDrawerDialog(
                 CineTVButton(
                     text = "Done",
                     isPrimary = true,
+                    glowColor = Color.Transparent,
                     onClick = onDismiss,
                     modifier = Modifier.focusRequester(doneFocus)
                 )
@@ -941,6 +943,7 @@ internal fun SourcesDrawerDialog(
                     CineTVButton(
                         text = "Show all",
                         isPrimary = false,
+                        glowColor = Color.Transparent,
                         onClick = onShowAllSources
                     )
                 }
@@ -970,6 +973,7 @@ internal fun SourcesDrawerDialog(
                     CineTVButton(
                         text = "Retry",
                         isPrimary = false,
+                        glowColor = Color.Transparent,
                         onClick = onRetryFailedAddons
                     )
                 }
@@ -1045,6 +1049,7 @@ internal fun SourcesDrawerDialog(
                             CineTVButton(
                                 text = "Reset Filters",
                                 isPrimary = true,
+                                glowColor = Color.Transparent,
                                 onClick = {
                                     onFilterSelectionChange(SourceDrawerFilterSelection())
                                 }

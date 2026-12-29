@@ -57,6 +57,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -74,6 +77,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +86,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
@@ -88,7 +94,6 @@ import com.cinevault.tv.R
 import com.cinevault.tv.data.TrailerSource
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.PosterFallbackBox
-import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineInfo
@@ -226,7 +231,7 @@ internal fun DetailHeroSection(
     modifier: Modifier = Modifier
 ) {
     val animatedAmbientGlow by animateColorAsState(
-        targetValue = ambientGlowColor ?: Color.Transparent,
+        targetValue = ambientGlowColor?.let { resolveDetailActionAccent(it) } ?: Color.Transparent,
         animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
         label = "detailAmbientCinemaGlow"
     )
@@ -403,19 +408,62 @@ internal fun DetailHeroSection(
                 }
         )
 
-        val isUltraCompactHero = heroHeight <= 500.dp
-        val isShortHero = heroHeight <= 580.dp
-        val heroActionBtnHeight = when {
-            isUltraCompactHero -> 32.dp
-            isShortHero -> 35.dp
-            else -> 42.dp
+        val heroBottomPad = when {
+            heroHeight <= 520.dp -> 14.dp
+            heroHeight <= 600.dp -> 18.dp
+            else -> vPad
         }
-        val heroCircleBtnSize = if (isShortHero) 34.dp else 38.dp
-        val heroBottomPad = if (isUltraCompactHero) 16.dp else vPad
+        val availableHeroHeight = (heroHeight - topSafePad - heroBottomPad).coerceAtLeast(320.dp)
+        val isShortHero = availableHeroHeight <= 535.dp
+        val logoMaxH = when {
+            availableHeroHeight <= 455.dp -> 62.dp
+            availableHeroHeight <= 535.dp -> 82.dp
+            availableHeroHeight <= 610.dp -> 100.dp
+            else -> 124.dp
+        }
+        val heroActionBtnHeight = when {
+            availableHeroHeight <= 455.dp -> 30.dp
+            availableHeroHeight < 485.dp -> 31.dp
+            availableHeroHeight <= 535.dp -> 33.dp
+            availableHeroHeight <= 610.dp -> 36.dp
+            else -> 40.dp
+        }
+        val actionRowGap = when {
+            availableHeroHeight <= 455.dp -> 2.dp
+            availableHeroHeight <= 535.dp -> 2.5.dp
+            availableHeroHeight <= 610.dp -> 3.dp
+            else -> 4.dp
+        }
+        val heroCircleBtnSize = when {
+            availableHeroHeight <= 455.dp -> 30.dp
+            availableHeroHeight <= 535.dp -> 34.dp
+            availableHeroHeight <= 610.dp -> 36.dp
+            else -> 38.dp
+        }
         val sectionGap = when {
-            isUltraCompactHero -> 4.dp
-            isShortHero -> 5.dp
-            else -> 9.dp
+            availableHeroHeight <= 455.dp -> 3.dp
+            availableHeroHeight <= 535.dp -> 4.dp
+            availableHeroHeight <= 610.dp -> 5.dp
+            else -> 7.dp
+        }
+        val metaGap = when {
+            availableHeroHeight <= 455.dp -> 2.dp
+            availableHeroHeight <= 535.dp -> 3.dp
+            availableHeroHeight <= 610.dp -> 4.dp
+            else -> 5.dp
+        }
+        val synopsisMaxLines = if (availableHeroHeight >= 635.dp) 3 else 2
+        val synopsisFontSize = when {
+            availableHeroHeight <= 455.dp -> 12.5.sp
+            availableHeroHeight <= 535.dp -> 13.sp
+            availableHeroHeight <= 610.dp -> 13.5.sp
+            else -> 14.sp
+        }
+        val synopsisLineHeight = when {
+            availableHeroHeight <= 455.dp -> 16.sp
+            availableHeroHeight <= 535.dp -> 17.5.sp
+            availableHeroHeight <= 610.dp -> 18.sp
+            else -> 19.5.sp
         }
 
         Column(
@@ -423,7 +471,7 @@ internal fun DetailHeroSection(
                 .align(Alignment.TopStart)
                 .fillMaxHeight()
                 .fillMaxWidth(0.54f)
-                .widthIn(max = 530.dp)
+                .widthIn(max = 560.dp)
                 .padding(
                     start = hPad,
                     end = 20.dp,
@@ -435,6 +483,9 @@ internal fun DetailHeroSection(
             // Flexible top spacer centers hero content when space allows, but shrinks to 0dp
             // before ever allowing the eyebrow/title to clip past topSafePad.
             Spacer(modifier = Modifier.weight(0.45f))
+
+            var logoBottomY by remember { mutableFloatStateOf(0f) }
+            var iconRowTopY by remember { mutableFloatStateOf(0f) }
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(sectionGap),
@@ -461,22 +512,29 @@ internal fun DetailHeroSection(
                 )
             }
 
-            // Title logo with crisp fallback (stays at 100% alpha, scales slightly smaller during cinematic fade)
-            val logoMaxH = when {
-                isUltraCompactHero -> 42.dp
-                isShortHero -> 54.dp
-                else -> 82.dp
-            }
+            // Title logo with crisp fallback (~1.5x larger, aspect ratio preserved, stays at 100% alpha during cinematic fade)
             Box(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
+                    .fillMaxWidth()
                     .heightIn(max = logoMaxH)
+                    .zIndex(1f)
+                    .onGloballyPositioned { coords ->
+                        logoBottomY = coords.positionInRoot().y + coords.size.height
+                    }
                     .graphicsLayer {
-                        val s = 1f - 0.14f * cinematicFadeProvider()
+                        val p = cinematicFadeProvider().coerceIn(0f, 1f)
+                        val s = 1f - 0.14f * p
+                        val gapPx = 10.dp.toPx()
+                        val targetDropPx = if (iconRowTopY > logoBottomY) {
+                            (iconRowTopY - logoBottomY - gapPx).coerceAtLeast(0f)
+                        } else {
+                            0f
+                        }
+                        translationY = targetDropPx * p
                         scaleX = s
                         scaleY = s
-                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        transformOrigin = TransformOrigin(0f, 1f)
                     }
             ) {
                 if (logoRequest != null) {
@@ -509,7 +567,7 @@ internal fun DetailHeroSection(
 
             // Metadata Block (Line 1: Year • Genre • Runtime • ★; Line 2: Cert, 4K/HD, DV, HDR, Audio & Languages badges)
             Column(
-                verticalArrangement = Arrangement.spacedBy(if (isShortHero) 4.dp else 6.dp),
+                verticalArrangement = Arrangement.spacedBy(metaGap),
                 modifier = Modifier.graphicsLayer { alpha = 1f - cinematicFadeProvider() }
             ) {
                 Row(
@@ -631,7 +689,7 @@ internal fun DetailHeroSection(
                     }
                 }
 
-                if (contentWarnings.isNotEmpty() && !isUltraCompactHero) {
+                if (contentWarnings.isNotEmpty()) {
                     Text(
                         text = contentWarnings.joinToString(", "),
                         color = Color.White.copy(alpha = 0.72f),
@@ -697,9 +755,9 @@ internal fun DetailHeroSection(
                 Text(
                     text = resolvedOverview,
                     color = Color.White.copy(alpha = 0.92f),
-                    fontSize = if (isShortHero) 13.5.sp else 14.5.sp,
-                    lineHeight = if (isShortHero) 18.sp else 20.5.sp,
-                    maxLines = if (isShortHero) 2 else 3,
+                    fontSize = synopsisFontSize,
+                    lineHeight = synopsisLineHeight,
+                    maxLines = synopsisMaxLines,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.graphicsLayer { alpha = 1f - cinematicFadeProvider() }
                 )
@@ -740,6 +798,9 @@ internal fun DetailHeroSection(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .padding(top = if (isShortHero) 2.dp else 4.dp)
+                    .onGloballyPositioned { coords ->
+                        iconRowTopY = coords.positionInRoot().y
+                    }
                     .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
                     .focusRestorer()
             ) {
@@ -749,6 +810,7 @@ internal fun DetailHeroSection(
                     isActive = inWatchlist,
                     ghostResting = true,
                     size = heroCircleBtnSize,
+                    accentColor = ambientGlowColor,
                     onClick = onToggleWatchlist,
                     modifier = Modifier
                         .focusRequester(addFocusRequester)
@@ -767,6 +829,7 @@ internal fun DetailHeroSection(
                     isActive = isLiked,
                     ghostResting = true,
                     size = heroCircleBtnSize,
+                    accentColor = ambientGlowColor,
                     onClick = onToggleFavorite,
                     modifier = Modifier
                         .focusRequester(likeFocusRequester)
@@ -785,6 +848,7 @@ internal fun DetailHeroSection(
                     isActive = isWatched,
                     ghostResting = true,
                     size = heroCircleBtnSize,
+                    accentColor = ambientGlowColor,
                     onClick = onToggleWatched,
                     modifier = Modifier
                         .focusRequester(watchedFocusRequester)
@@ -805,6 +869,7 @@ internal fun DetailHeroSection(
                         subtle = true,
                         ghostResting = true,
                         size = heroCircleBtnSize,
+                        accentColor = ambientGlowColor,
                         onClick = onToggleMute,
                         modifier = Modifier
                             .focusRequester(muteFocusRequester)
@@ -840,7 +905,7 @@ internal fun DetailHeroSection(
                                 .fillMaxWidth(resumeProgressFraction)
                                 .height(3.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(CineAccentRed)
+                                .background(Color.White.copy(alpha = 0.85f))
                         )
                     }
                     if (!remainingTimeText.isNullOrBlank()) {
@@ -855,9 +920,9 @@ internal fun DetailHeroSection(
                 }
             }
 
-            // Hybrid poster-dominant focus menu: solid accent on Play, tinted glass + border + rail on secondary items
+            // Hybrid poster-dominant focus menu: accent only on the focused item; Play rests in neutral translucent grey
             Column(
-                verticalArrangement = Arrangement.spacedBy(if (isShortHero) 2.5.dp else 4.dp),
+                verticalArrangement = Arrangement.spacedBy(actionRowGap),
                 modifier = Modifier.padding(top = 2.dp)
             ) {
                 DetailActionButton(

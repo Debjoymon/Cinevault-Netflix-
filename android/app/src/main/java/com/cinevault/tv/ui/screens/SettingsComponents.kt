@@ -29,11 +29,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -125,7 +125,7 @@ internal enum class SettingsCategory(
         railTitle = "Playback",
         title = "Playback & Subtitles",
         description = "Configure HDR conversion, disk preload buffer, speed meter, audio decoder, and subtitles.",
-        icon = Icons.Default.Audiotrack
+        icon = Icons.Default.PlayArrow
     ),
     SOURCES(
         railTitle = "Sources",
@@ -229,7 +229,8 @@ internal fun SettingsCategoryRow(
                 text = subtitle,
                 color = CineTextSecondary,
                 fontSize = 12.sp,
-                maxLines = 1,
+                lineHeight = 15.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }

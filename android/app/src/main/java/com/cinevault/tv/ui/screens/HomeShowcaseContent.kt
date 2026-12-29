@@ -2,40 +2,17 @@
 
 package com.cinevault.tv.ui.screens
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -51,39 +28,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImagePainter
-import coil.compose.rememberAsyncImagePainter
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.MediaItem
@@ -92,22 +57,18 @@ import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.ui.components.CinematicHeroBanner
 import com.cinevault.tv.ui.components.ContinueWatchingRowTV
 import com.cinevault.tv.ui.components.PLATFORM_ROW_TITLE_HEIGHT
-import com.cinevault.tv.ui.components.PosterFallbackBox
 import com.cinevault.tv.ui.components.SHOWCASE_META_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_SPACING
 import com.cinevault.tv.ui.components.SHOWCASE_ROW_TITLE_HEIGHT
 import com.cinevault.tv.ui.components.SHOWCASE_SPRING
-import com.cinevault.tv.ui.components.ShowcaseCardChipsRow
 import com.cinevault.tv.ui.components.ShowcaseRowTV
 import com.cinevault.tv.ui.components.StreamingPlatformRowTV
 import com.cinevault.tv.ui.components.rememberHeroAutoRotate
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
-import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -115,7 +76,6 @@ import com.cinevault.tv.viewmodel.HomeCategory
 import com.cinevault.tv.viewmodel.HomeRow
 import com.cinevault.tv.viewmodel.HomeShowcaseState
 import com.cinevault.tv.viewmodel.HomeViewModel
-import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -541,18 +501,29 @@ internal fun TVShowcaseHomeContent(
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val horizontalPadding = viewport.horizontalPadding
         val topPadding = statusBarTop + viewport.topNavHeight + (if (viewport.isCompactHeight) 22.dp else 36.dp)
+        val heroTopClearance = statusBarTop +
+            (if (viewport.isCompactHeight) 10.dp else 16.dp) +
+            viewport.topNavHeight +
+            (if (viewport.isCompactHeight) 8.dp else 10.dp)
         val viewportWidth = maxWidth
         val viewportHeight = maxHeight
         // Full-bleed edge-to-edge hero backdrop spans top of screen down behind the peeking first row.
         val heroCanvasHeight = (viewportHeight * 0.78f).coerceIn(290.dp, 640.dp)
+        val cardHeight = (viewportHeight * 0.42f).coerceIn(148.dp, 260.dp)
+        val continueCardHeight = (cardHeight * 0.58f).coerceIn(104.dp, 146.dp)
+        val continueCardWidth = (continueCardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.42f)
         // First content row peeks cleanly in the lower third over the hero's bottom fade.
         val firstRowIsContinue = rows.firstOrNull()?.isContinueWatching == true
-        val heroRowStartY = (viewportHeight * if (firstRowIsContinue) 0.61f else 0.67f)
-            .coerceIn(248.dp, 500.dp)
+        val continueRowTotalHeight = SHOWCASE_ROW_TITLE_HEIGHT + continueCardHeight
+        val continueBottomClearance = if (viewport.isCompactHeight) 18.dp else 24.dp
+        val maxStartForContinueFit = (viewportHeight - continueRowTotalHeight - continueBottomClearance)
+            .coerceAtLeast(248.dp)
+        val heroRowStartY = if (firstRowIsContinue) {
+            minOf(viewportHeight * 0.65f, maxStartForContinueFit).coerceIn(248.dp, 500.dp)
+        } else {
+            (viewportHeight * 0.67f).coerceIn(248.dp, 500.dp)
+        }
         val heroShiftPx = with(density) { (heroRowStartY - topPadding).coerceAtLeast(0.dp).toPx() }
-        val cardHeight = (viewportHeight * 0.42f).coerceIn(148.dp, 260.dp)
-        val continueCardHeight = (cardHeight * 0.62f).coerceIn(112.dp, 150.dp)
-        val continueCardWidth = (continueCardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.42f)
         val platformTileHeight = continueCardHeight
         val platformTileWidth = continueCardWidth
         val expandedWidth = (cardHeight * (16f / 9f)).coerceAtMost(viewportWidth * 0.49f)
@@ -783,8 +754,8 @@ internal fun TVShowcaseHomeContent(
                     focusedButtonIndex = heroButtonIndex,
                     isHeroFocused = isContentFocused && isHeroActive,
                     horizontalPadding = horizontalPadding,
-                    topClearance = topPadding,
-                    contentBottomInset = (heroCanvasHeight - heroRowStartY + 18.dp).coerceAtLeast(24.dp),
+                    topClearance = heroTopClearance,
+                    contentBottomInset = (heroCanvasHeight - heroRowStartY + 14.dp).coerceAtLeast(20.dp),
                     isCompactHeight = viewport.isCompactHeight,
                     onClickPlay = {
                         runCatching { stageFocusRequester.requestFocus() }
@@ -984,12 +955,12 @@ internal fun TVShowcaseHomeContent(
                 }
             }
 
-            // Soft 56dp bottom fade so peeking lower rows dissolve cleanly into obsidian.
+            // Soft bottom fade so peeking lower rows dissolve cleanly into obsidian without clipping Continue Watching.
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(if (isHeroActive && firstRowIsContinue) 28.dp else 56.dp)
                     .background(StageBottomFadeBrush)
             )
         }

@@ -66,7 +66,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Movie
@@ -308,29 +307,6 @@ fun Modifier.tvTextFieldFocusEscape(
 }
 
 /**
- * Adds a crisp white TV D-pad focus outline and subtle contrast wash to Material3 dialog buttons
- * without altering their resting visual design.
- */
-@Composable
-fun Modifier.tvDialogButtonFocusHighlight(
-    shape: Shape = CineShapes.Control
-): Modifier {
-    var isFocused by remember { mutableStateOf(false) }
-    return this
-        .onFocusChanged { isFocused = it.hasFocus }
-        .then(
-            if (isFocused) {
-                Modifier
-                    .clip(shape)
-                    .background(Color.White.copy(alpha = 0.16f), shape)
-                    .border(2.dp, Color.White, shape)
-            } else {
-                Modifier
-            }
-        )
-}
-
-/**
  * Universal interactive surface supporting mouse clicks, touch taps, long-press,
  * and Android TV D-pad focus + Enter/DPAD_CENTER events.
  */
@@ -451,6 +427,7 @@ fun CineTVButton(
     icon: ImageVector? = null,
     isPrimary: Boolean = false,
     accentColor: Color = CineAccentRed,
+    glowColor: Color = Color.White,
     enabled: Boolean = true
 ) {
     val container = if (isPrimary) accentColor else CineSurface
@@ -466,7 +443,7 @@ fun CineTVButton(
         focusedContainerColor = if (isPrimary) accentColor else CineSurface.copy(alpha = 0.98f),
         borderWidth = 1.dp,
         borderColor = if (isPrimary) Color.Transparent else CineBorder,
-        glowColor = Color.White,
+        glowColor = glowColor,
         focusedScale = 1.05f,
         focusedElevation = 16.dp,
         isPill = true,
@@ -1009,18 +986,6 @@ fun PosterFallbackBox(
                 )
             }
         }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-val TVStartBringIntoViewSpec = object : BringIntoViewSpec {
-    override fun calculateScrollDistance(
-        offset: Float,
-        size: Float,
-        containerSize: Float
-    ): Float {
-        val targetPadding = 42f
-        return offset - targetPadding
     }
 }
 

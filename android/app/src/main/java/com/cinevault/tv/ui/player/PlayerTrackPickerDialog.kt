@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -76,12 +77,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.player.AudioDecoderMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.SUBTITLE_BG_COLOR_PRESETS
 import com.cinevault.tv.player.SUBTITLE_EDGE_COLOR_PRESETS
+import com.cinevault.tv.player.SUBTITLE_OFFSET_STEP_MS
 import com.cinevault.tv.player.SUBTITLE_STYLE_PRESETS
 import com.cinevault.tv.player.SUBTITLE_TEXT_COLOR_PRESETS
 import com.cinevault.tv.player.SubtitleEdgeStyle
@@ -89,6 +92,7 @@ import com.cinevault.tv.player.SubtitleFontOption
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.SubtitleStyleConfig
+import com.cinevault.tv.player.formatSubtitleOffsetSeconds
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVIconButton
@@ -158,6 +162,7 @@ internal fun AudioSubtitleSwitcherDialog(
     val externalSubtitles by engine.externalSubtitles.collectAsState()
     val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
     val selectedExternalId by engine.selectedExternalSubtitleId.collectAsState()
+    val subtitleOffsetMs by engine.subtitleOffsetMs.collectAsState()
     val isLoadingExternalSubtitle by engine.isLoadingExternalSubtitle.collectAsState()
     val isSoftwareAudioDecoder by engine.isSoftwareAudioDecoder.collectAsState()
     val isFfmpegAudioDecoder by engine.isFfmpegAudioDecoder.collectAsState()
@@ -226,6 +231,9 @@ internal fun AudioSubtitleSwitcherDialog(
     val firstSubtitleFocus = remember { FocusRequester() }
     val initialSelectedSubtitleFocus = remember { FocusRequester() }
     val subtitleSettingsButtonFocus = remember { FocusRequester() }
+    val syncMinusFocus = remember { FocusRequester() }
+    val syncPlusFocus = remember { FocusRequester() }
+    val syncResetFocus = remember { FocusRequester() }
     val firstDecoderFocus = remember { FocusRequester() }
 
     fun closeSubtitleSettings() {
@@ -284,10 +292,12 @@ internal fun AudioSubtitleSwitcherDialog(
         scope.launch {
             val target = if (showPreferredChip) preferredFilterFocus else subtitleSettingsButtonFocus
             if (!requestFocusWithRetry(focusRequester = target, maxAttempts = 6)) {
-                if (subtitleListState.firstVisibleItemIndex > 0) {
-                    subtitleListState.scrollToItem(0)
+                if (!requestFocusWithRetry(focusRequester = syncMinusFocus, maxAttempts = 6)) {
+                    if (subtitleListState.firstVisibleItemIndex > 0) {
+                        subtitleListState.scrollToItem(0)
+                    }
+                    requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
                 }
-                requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
             }
         }
     }
@@ -341,9 +351,11 @@ internal fun AudioSubtitleSwitcherDialog(
             val target = if (initialSubIsOff) firstSubtitleFocus else initialSelectedSubtitleFocus
             val focused = requestFocusWithRetry(focusRequester = target, maxAttempts = 8)
             if (!focused && !requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)) {
-                if (!requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 6)) {
-                    if (!requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 6)) {
-                        requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                if (!requestFocusWithRetry(focusRequester = syncMinusFocus, maxAttempts = 6)) {
+                    if (!requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 6)) {
+                        if (!requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 6)) {
+                            requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                        }
                     }
                 }
             }
@@ -734,16 +746,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                                 up = subtitlesTabFocus
                                                 left = FocusRequester.Cancel
                                                 right = subtitleSettingsButtonFocus
-                                            }
-                                            .onPreviewKeyEvent { event ->
-                                                if (event.type == KeyEventType.KeyDown &&
-                                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
-                                                ) {
-                                                    focusSubtitlesFirstRow()
-                                                    true
-                                                } else {
-                                                    false
-                                                }
+                                                down = syncMinusFocus
                                             }
                                     )
                                 }
@@ -758,18 +761,117 @@ internal fun AudioSubtitleSwitcherDialog(
                                             up = subtitlesTabFocus
                                             left = if (showPreferredChip) preferredFilterFocus else FocusRequester.Cancel
                                             right = FocusRequester.Cancel
-                                        }
-                                        .onPreviewKeyEvent { event ->
-                                            if (event.type == KeyEventType.KeyDown &&
-                                                event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
-                                            ) {
-                                                focusSubtitlesFirstRow()
-                                                true
-                                            } else {
-                                                false
-                                            }
+                                            down = syncMinusFocus
                                         }
                                 )
+                            }
+
+                            // Subtitle Sync row (-30.0s to +30.0s in 0.5s steps; positive = later, negative = earlier)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(GlassRowResting)
+                                    .border(1.dp, GlassRowBorder, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Sync",
+                                    color = CineTextSecondary,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    GlassDrawerChip(
+                                        text = "-0.5s",
+                                        isSelected = false,
+                                        horizontalPadding = 8.dp,
+                                        verticalPadding = 5.dp,
+                                        onClick = { engine.adjustSubtitleOffsetMs(-SUBTITLE_OFFSET_STEP_MS) },
+                                        modifier = Modifier
+                                            .focusRequester(syncMinusFocus)
+                                            .focusProperties {
+                                                up = if (showPreferredChip) preferredFilterFocus else subtitleSettingsButtonFocus
+                                                left = FocusRequester.Cancel
+                                                right = syncPlusFocus
+                                            }
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.type == KeyEventType.KeyDown &&
+                                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                                ) {
+                                                    focusSubtitlesFirstRow()
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                    )
+                                    Text(
+                                        text = formatSubtitleOffsetSeconds(subtitleOffsetMs),
+                                        color = if (subtitleOffsetMs != 0L) CineAccentRed else CineTextPrimary,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        modifier = Modifier.widthIn(min = 42.dp)
+                                    )
+                                    GlassDrawerChip(
+                                        text = "+0.5s",
+                                        isSelected = false,
+                                        horizontalPadding = 8.dp,
+                                        verticalPadding = 5.dp,
+                                        onClick = { engine.adjustSubtitleOffsetMs(SUBTITLE_OFFSET_STEP_MS) },
+                                        modifier = Modifier
+                                            .focusRequester(syncPlusFocus)
+                                            .focusProperties {
+                                                up = subtitleSettingsButtonFocus
+                                                left = syncMinusFocus
+                                                right = syncResetFocus
+                                            }
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.type == KeyEventType.KeyDown &&
+                                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                                ) {
+                                                    focusSubtitlesFirstRow()
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                    )
+                                    GlassDrawerChip(
+                                        text = "Reset",
+                                        isSelected = false,
+                                        horizontalPadding = 8.dp,
+                                        verticalPadding = 5.dp,
+                                        onClick = { engine.resetSubtitleOffset() },
+                                        modifier = Modifier
+                                            .focusRequester(syncResetFocus)
+                                            .focusProperties {
+                                                up = subtitleSettingsButtonFocus
+                                                left = syncPlusFocus
+                                                right = FocusRequester.Cancel
+                                            }
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.type == KeyEventType.KeyDown &&
+                                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                                ) {
+                                                    focusSubtitlesFirstRow()
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                    )
+                                }
                             }
 
                             val hasAnySubtitleRows = visibleEmbeddedSubtitles.isNotEmpty() || sortedExternalSubtitles.isNotEmpty()
@@ -790,7 +892,7 @@ internal fun AudioSubtitleSwitcherDialog(
                                         modifier = Modifier
                                             .focusRequester(firstSubtitleFocus)
                                             .focusProperties {
-                                                up = if (showPreferredChip) preferredFilterFocus else subtitleSettingsButtonFocus
+                                                up = syncMinusFocus
                                                 left = FocusRequester.Cancel
                                                 right = FocusRequester.Cancel
                                                 if (!hasAnySubtitleRows) down = FocusRequester.Cancel
@@ -953,9 +1055,9 @@ private fun GlassDrawerButton(
         focusedContainerColor = if (isPrimary) CineAccentRed else CineSurface.copy(alpha = 0.98f),
         borderWidth = 1.dp,
         borderColor = if (isPrimary) Color.Transparent else CineBorder,
-        glowColor = Color.White,
+        glowColor = Color.Transparent,
         focusedScale = 1.04f,
-        focusedElevation = 10.dp,
+        focusedElevation = 0.dp,
         isPill = true,
         pulseGlow = false,
         modifier = modifier
@@ -991,7 +1093,9 @@ private fun GlassDrawerChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    accentColor: Color = CineAccentRed
+    accentColor: Color = CineAccentRed,
+    horizontalPadding: Dp = 10.dp,
+    verticalPadding: Dp = 6.dp
 ) {
     val selectedContentColor = if (accentColor.luminance() > 0.35f) CineObsidian else Color.White
     val contentColor = if (isSelected) selectedContentColor else CineTextPrimary
@@ -1003,9 +1107,9 @@ private fun GlassDrawerChip(
         focusedContainerColor = if (isSelected) accentColor else CineSurface,
         borderWidth = 1.dp,
         borderColor = if (isSelected) accentColor else CineBorder,
-        glowColor = Color.White,
+        glowColor = Color.Transparent,
         focusedScale = 1.04f,
-        focusedElevation = 10.dp,
+        focusedElevation = 0.dp,
         isPill = true,
         pulseGlow = false,
         modifier = modifier
@@ -1013,7 +1117,7 @@ private fun GlassDrawerChip(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding)
         ) {
             if (icon != null) {
                 Icon(
@@ -1748,9 +1852,9 @@ private fun SubtitleColorChip(
         focusedContainerColor = if (isSelected) CineAccentRed else CineSurface,
         borderWidth = 1.dp,
         borderColor = if (isSelected) CineAccentRed else CineBorder,
-        glowColor = Color.White,
+        glowColor = Color.Transparent,
         focusedScale = 1.04f,
-        focusedElevation = 10.dp,
+        focusedElevation = 0.dp,
         isPill = true,
         pulseGlow = false,
         modifier = modifier
@@ -1821,7 +1925,7 @@ internal fun TrackRowItem(
         focusedContainerColor = if (isSelected) CineAccentRed.copy(alpha = 0.36f) else GlassRowFocused,
         borderWidth = borderWidth,
         borderColor = borderColor,
-        glowColor = Color.White,
+        glowColor = Color.Transparent,
         focusedScale = 1.02f,
         focusedElevation = 0.dp,
         cornerRadius = 8.dp,

@@ -25,6 +25,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -259,11 +260,23 @@ fun CinematicHeroBanner(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .background(CineObsidian)
             .clipToBounds()
     ) {
+        val heroHeight = maxHeight
+        val buttonRowReserve = when {
+            hasResume && isCompactHeight -> 70.dp
+            hasResume -> 78.dp
+            isCompactHeight -> 48.dp
+            else -> 56.dp
+        }
+        val editorialAvailableHeight = (heroHeight - topClearance - contentBottomInset - buttonRowReserve)
+            .coerceAtLeast(110.dp)
+        val isTightEditorial = isCompactHeight || editorialAvailableHeight < 210.dp
+        val isVeryTightEditorial = editorialAvailableHeight < 168.dp
+
         // Layer 1: Full-HD backdrop with cinematic depth-bloom dissolve & gentle Ken Burns motion
         AnimatedContent(
             targetState = item,
@@ -416,7 +429,6 @@ fun CinematicHeroBanner(
         Box(modifier = Modifier.fillMaxSize().background(NetflixVerticalScrim))
 
         // Layer 3: Choreographed editorial title, logo & metadata with crisp upward glide-in
-        val buttonRowReserve = if (hasResume) 80.dp else 62.dp
         AnimatedContent(
             targetState = item,
             contentKey = { "${it.resolvedMediaType.rawValue}:${it.id}" },
@@ -479,15 +491,25 @@ fun CinematicHeroBanner(
             val runtimeOrSeasons = (credits.runtimeOrSeasons ?: meta.runtimeOrSeasons)?.takeIf { it.isNotBlank() }
             val vote = currentItem.voteAverage?.takeIf { it > 0.0 }
             val ratingLabel = vote?.let { String.format(Locale.US, "%.1f", it) }
-            val synopsis = (meta.overview ?: currentItem.overview).orEmpty().trim()
+            val synopsis = (meta.overview?.takeIf { it.isNotBlank() }
+                ?: currentItem.overview?.takeIf { it.isNotBlank() }).orEmpty().trim()
             val starring = credits.starring.ifEmpty { meta.starring }.take(3)
             val resolvedEyebrow = eyebrowLabel.ifBlank {
                 if (currentItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM"
             }
-            val logoMaxHeight = if (isCompactHeight) 52.dp else 76.dp
+            val logoMaxHeight = when {
+                isVeryTightEditorial -> 42.dp
+                isTightEditorial -> 54.dp
+                else -> 72.dp
+            }
+            val itemSpacing = when {
+                isVeryTightEditorial -> 5.dp
+                isTightEditorial -> 6.dp
+                else -> 8.dp
+            }
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 9.dp),
+                verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 // Minimalist brand eyebrow (matches DetailHeroSection.kt)
@@ -532,7 +554,8 @@ fun CinematicHeroBanner(
                     if (!isLogoReady) {
                         NetflixHeroFallbackTitle(
                             title = currentItem.displayTitle,
-                            isCompact = isCompactHeight
+                            isTight = isTightEditorial,
+                            isVeryTight = isVeryTightEditorial
                         )
                     }
                     if (logoPainter != null && logoPainter.state !is AsyncImagePainter.State.Error) {
@@ -611,15 +634,23 @@ fun CinematicHeroBanner(
                     Text(
                         text = synopsis,
                         color = Color.White.copy(alpha = 0.86f),
-                        fontSize = if (isCompactHeight) 13.sp else 14.5.sp,
-                        lineHeight = if (isCompactHeight) 18.sp else 20.sp,
+                        fontSize = when {
+                            isVeryTightEditorial -> 12.5.sp
+                            isTightEditorial -> 13.5.sp
+                            else -> 14.5.sp
+                        },
+                        lineHeight = when {
+                            isVeryTightEditorial -> 16.5.sp
+                            isTightEditorial -> 18.5.sp
+                            else -> 20.sp
+                        },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Subtle single-line cast credit when resolved
-                if (starring.isNotEmpty() && !isCompactHeight) {
+                // Subtle single-line cast credit when resolved and vertical room permits
+                if (starring.isNotEmpty() && !isTightEditorial && editorialAvailableHeight >= 220.dp) {
                     Text(
                         text = "Starring ${starring.joinToString(", ")}",
                         color = Color.White.copy(alpha = 0.62f),
@@ -743,13 +774,22 @@ fun CinematicHeroBanner(
 @Composable
 private fun NetflixHeroFallbackTitle(
     title: String,
-    isCompact: Boolean
+    isTight: Boolean,
+    isVeryTight: Boolean
 ) {
     Text(
         text = title,
         color = Color.White,
-        fontSize = if (isCompact) 30.sp else 42.sp,
-        lineHeight = if (isCompact) 34.sp else 46.sp,
+        fontSize = when {
+            isVeryTight -> 26.sp
+            isTight -> 32.sp
+            else -> 42.sp
+        },
+        lineHeight = when {
+            isVeryTight -> 29.sp
+            isTight -> 35.sp
+            else -> 46.sp
+        },
         fontWeight = FontWeight.Black,
         fontFamily = DisplayFontFamily,
         letterSpacing = (-0.8).sp,

@@ -39,7 +39,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -218,11 +217,16 @@ fun SettingsScreen(
             SettingsCategory.PLAYBACK -> {
                 val subLangPart = when {
                     preferredSubLanguages.isNotEmpty() -> {
-                        val langs = preferredSubLanguages.joinToString(", ") { SubtitleLanguageHelper.displayName(it) }
+                        val firstLang = SubtitleLanguageHelper.displayName(preferredSubLanguages.first())
+                        val langs = if (preferredSubLanguages.size > 1) {
+                            "$firstLang +${preferredSubLanguages.size - 1}"
+                        } else {
+                            firstLang
+                        }
                         if (onlyShowPreferredSubtitles) "$langs (Only)" else langs
                     }
                     subtitlesOffByDefault -> "Subs Off"
-                    else -> if (libassEnabled) "libass ${libassRenderMode.shortLabel}" else "Standard subs"
+                    else -> if (libassEnabled) "libass" else "Standard subs"
                 }
                 val videoPart = if (hdrToSdrMode.isSdrConversionEnabled) "${hdrToSdrMode.shortLabel} · " else ""
                 "$videoPart${audioDecoderMode.shortLabel} · $subLangPart"
@@ -488,7 +492,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(1.dp)
-                                .background(CineBorder.copy(alpha = 0.7f))
+                                .background(CineBorder)
                         )
                     }
                 }

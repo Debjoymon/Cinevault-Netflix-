@@ -1013,12 +1013,12 @@ private fun CineTopNavBarTV(
                 CineInteractiveSurface(
                     onClick = { onSelectTab(TopTab.SETTINGS) },
                     shape = RoundedCornerShape(6.dp),
-                    containerColor = if (settingsSelected) Color.White else Color.Transparent,
-                    focusedContainerColor = if (settingsSelected) Color.White else Color.Transparent,
-                    borderWidth = if (avatarFocused) 2.dp else 0.dp,
-                    borderColor = if (avatarFocused) (if (settingsSelected) CineAccentRed else Color.White) else Color.Transparent,
+                    containerColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    borderWidth = if (avatarFocused || settingsSelected) 2.dp else 0.dp,
+                    borderColor = if (avatarFocused || settingsSelected) Color.White else Color.Transparent,
                     focusedBorderWidth = 2.dp,
-                    focusedBorderColor = if (settingsSelected) CineAccentRed else Color.White,
+                    focusedBorderColor = Color.White,
                     glowColor = Color.Transparent,
                     focusedScale = 1.06f,
                     focusedElevation = 0.dp,
@@ -1044,19 +1044,6 @@ private fun CineTopNavBarTV(
                         Brush.linearGradient(listOf(CineSurfaceMuted, CineCard))
                     }
                     when {
-                        settingsSelected -> Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.White)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = TopTab.SETTINGS.label,
-                                tint = CineObsidian,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                         activeProfile != null -> CineProfileAvatar(
                             name = activeProfile.name,
                             colorIndex = activeProfile.color,
