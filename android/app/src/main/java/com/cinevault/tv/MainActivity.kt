@@ -603,13 +603,13 @@ fun CineVaultTVRoot(
                                         else -> TopTab.valueOf(slot)
                                     }
                                     val tabStateKey = "root_tab_${slotTab.name}"
-                                    val nonHomeTopInset = (if (viewportMetrics.isCompactHeight) 10.dp else 16.dp) +
-                                        viewportMetrics.topNavHeight +
-                                        viewportMetrics.topNavBottomSpacing
-                                    val slotContainerModifier = if (slot == "HOME_FEED") {
-                                        Modifier.fillMaxSize()
-                                    } else {
-                                        Modifier
+                                    val nonHomeTopInset = viewportMetrics.topNavTotalHeight
+                                    val slotContainerModifier = when (slot) {
+                                        "HOME_FEED" -> Modifier.fillMaxSize()
+                                        TopTab.CATEGORIES.name -> Modifier
+                                            .fillMaxSize()
+                                            .statusBarsPadding()
+                                        else -> Modifier
                                             .fillMaxSize()
                                             .statusBarsPadding()
                                             .padding(top = nonHomeTopInset)
@@ -671,6 +671,7 @@ fun CineVaultTVRoot(
                                                     },
                                                     focusContentTrigger = browseFocusTrigger,
                                                     isRouteActive = isRouteActive && slot == tabSlot,
+                                                    topNavBarHeight = nonHomeTopInset,
                                                     onFocusRestored = { suppressTopNavDuringBackRestore = false }
                                                 )
                                                 TopTab.LIBRARY.name -> LibraryScreen(
@@ -726,7 +727,26 @@ fun CineVaultTVRoot(
                             }
                     }
 
-                    is TVRoute.Browse -> Column(modifier = Modifier.fillMaxSize()) {
+                    is TVRoute.Browse -> Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                        ) {
+                            BrowseScreen(
+                                onOpenDetail = ::openDetail,
+                                onOpenWatch = { navigate(TVRoute.Watch(it)) },
+                                onMoveToTopNav = {
+                                    runCatching {
+                                        navTabFocusRequesters.getValue(TopTab.CATEGORIES).requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                },
+                                focusContentTrigger = browseFocusTrigger,
+                                isRouteActive = isRouteActive,
+                                topNavBarHeight = viewportMetrics.topNavTotalHeight
+                            )
+                        }
                         CineTopNavBarTV(
                             activeTab = TopTab.CATEGORIES,
                             overHeroBackdrop = false,
@@ -742,22 +762,9 @@ fun CineVaultTVRoot(
                             onMoveDown = {
                                 browseFocusTrigger++
                                 true
-                            }
+                            },
+                            modifier = Modifier.align(Alignment.TopCenter)
                         )
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            BrowseScreen(
-                                onOpenDetail = ::openDetail,
-                                onOpenWatch = { navigate(TVRoute.Watch(it)) },
-                                onMoveToTopNav = {
-                                    runCatching {
-                                        navTabFocusRequesters.getValue(TopTab.CATEGORIES).requestFocus()
-                                        true
-                                    }.getOrDefault(false)
-                                },
-                                focusContentTrigger = browseFocusTrigger,
-                                isRouteActive = isRouteActive
-                            )
-                        }
                     }
 
                     is TVRoute.Detail -> DetailScreen(
@@ -931,7 +938,7 @@ private fun CineTopNavBarTV(
 
     val viewport = LocalTVViewport.current
     val navScrimHeight = (viewport.topNavHeight + 68.dp).coerceIn(104.dp, 136.dp)
-    val navTopPad = if (viewport.isCompactHeight) 10.dp else 16.dp
+    val navTopPad = viewport.topNavTopPadding
     val barBackgroundModifier = if (overHeroBackdrop) {
         Modifier
             .height(navScrimHeight)

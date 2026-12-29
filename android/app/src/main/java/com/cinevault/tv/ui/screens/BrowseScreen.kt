@@ -4,9 +4,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,7 +69,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.imageLoader
@@ -85,7 +92,6 @@ import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PagedMediaSnapshot
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.PosterQuickMenuDialog
-import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.cineShimmer
 import com.cinevault.tv.ui.components.prefetchPosterCards
@@ -105,6 +111,7 @@ import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -193,7 +200,55 @@ private val browseSorts = listOf(
     "newest" to "Newest"
 )
 
-@OptIn(ExperimentalComposeUiApi::class)
+internal fun shouldAnimateBrowseGridToTop(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int
+): Boolean = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
+
+internal fun computeAdaptiveGridColumns(
+    availableWidthPx: Float,
+    minCellWidthPx: Float,
+    spacingPx: Float
+): Int {
+    if (availableWidthPx <= 0f || minCellWidthPx <= 0f) return 1
+    val safeSpacing = spacingPx.coerceAtLeast(0f)
+    return ((availableWidthPx + safeSpacing) / (minCellWidthPx + safeSpacing))
+        .toInt()
+        .coerceAtLeast(1)
+}
+
+internal fun isBrowseFirstPosterRow(
+    gridItemIndex: Int,
+    visibleItemRow: Int?,
+    fallbackColumns: Int
+): Boolean {
+    if (gridItemIndex <= 0) return false
+    if (visibleItemRow != null && visibleItemRow >= 0) return visibleItemRow == 1
+    return gridItemIndex in 1..fallbackColumns.coerceAtLeast(1)
+}
+
+internal fun calculateBrowseBringIntoViewDistance(
+    offset: Float,
+    size: Float,
+    containerSize: Float,
+    topClearancePx: Float,
+    bottomPaddingPx: Float
+): Float {
+    if (containerSize <= 0f) return 0f
+    val safeTop = topClearancePx.coerceIn(0f, (containerSize * 0.45f).coerceAtLeast(0f))
+    val safeBottom = bottomPaddingPx.coerceIn(0f, (containerSize * 0.15f).coerceAtLeast(0f))
+    val safeEnd = (containerSize - safeBottom).coerceAtLeast(safeTop)
+    val trailingEdge = offset + size
+    if (offset >= safeTop && trailingEdge <= safeEnd) return 0f
+    return when {
+        size >= (safeEnd - safeTop) -> offset - safeTop
+        offset < safeTop -> offset - safeTop
+        trailingEdge > safeEnd -> trailingEdge - safeEnd
+        else -> 0f
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowseScreen(
     onOpenDetail: (MediaItem) -> Unit,
@@ -201,6 +256,7 @@ fun BrowseScreen(
     onMoveToTopNav: () -> Boolean = { false },
     focusContentTrigger: Int = 0,
     isRouteActive: Boolean = true,
+    topNavBarHeight: Dp = 0.dp,
     onFocusRestored: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -262,6 +318,59 @@ fun BrowseScreen(
     val targetCardFocus = remember { FocusRequester() }
     val focusGuard = remember { PendingFocusRestoreGuard(lastFocusedCardKey) }
     var hasRestoredCardFocus by remember { mutableStateOf(false) }
+    val viewport = LocalTVViewport.current
+    val density = LocalDensity.current
+    var scrollToTopJob by remember { mutableStateOf<Job?>(null) }
+    var pinScrollToTop by remember { mutableStateOf(false) }
+
+    val fallbackFirstRowColumns = remember(viewport.screenWidth, viewport.horizontalPadding, viewport.gridCardMinWidth, viewport.gridSpacing, density) {
+        with(density) {
+            val availablePx = (viewport.screenWidth - viewport.horizontalPadding * 2).toPx()
+            computeAdaptiveGridColumns(
+                availableWidthPx = availablePx,
+                minCellWidthPx = viewport.gridCardMinWidth.toPx(),
+                spacingPx = viewport.gridSpacing.toPx()
+            )
+        }
+    }
+
+    fun cancelPinToTop() {
+        pinScrollToTop = false
+        scrollToTopJob?.cancel()
+        scrollToTopJob = null
+    }
+
+    fun requestAnimateToTop() {
+        pinScrollToTop = true
+        if (!shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
+            return
+        }
+        scrollToTopJob?.cancel()
+        scrollToTopJob = scope.launch {
+            withFrameNanos { }
+            if (!pinScrollToTop) return@launch
+            if (shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
+                gridState.animateScrollToItem(0, 0)
+            }
+        }
+    }
+
+    fun onFilterFocused() {
+        if (focusGuard.isRestoring) return
+        requestAnimateToTop()
+    }
+
+    fun onPosterCardFocused(resultIndex: Int) {
+        val gridItemIndex = resultIndex + 1
+        val visibleRow = gridState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == gridItemIndex }
+            ?.row
+        if (isBrowseFirstPosterRow(gridItemIndex, visibleRow, fallbackFirstRowColumns)) {
+            requestAnimateToTop()
+        } else {
+            cancelPinToTop()
+        }
+    }
 
     val typeLabels = remember { browseTypes.map { it.second } }
     val genreLabels = remember { listOf("All Genres") + browseGenreOptions.map { it.label } }
@@ -299,8 +408,10 @@ fun BrowseScreen(
 
     LaunchedEffect(focusContentTrigger) {
         if (focusContentTrigger > 0) {
-            if (gridState.firstVisibleItemIndex > 0) {
-                gridState.scrollToItem(0)
+            focusGuard.markRestored()
+            pinScrollToTop = true
+            if (shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
+                gridState.animateScrollToItem(0, 0)
             }
             requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
             onFocusRestored()
@@ -356,8 +467,8 @@ fun BrowseScreen(
             if (activeTopic != null && resolvedKeywords == null) {
                 results = emptyList()
                 canLoadMore = false
-                if (filterChanged && gridState.firstVisibleItemIndex > 0) {
-                    gridState.scrollToItem(0)
+                if (filterChanged && shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
+                    gridState.scrollToItem(0, 0)
                 }
                 isLoading = false
                 return@LaunchedEffect
@@ -381,8 +492,8 @@ fun BrowseScreen(
                 "browse_screen",
                 PagedMediaSnapshot(filterKey, uniqueItems, fetched.page, fetched.hasMore)
             )
-            if (filterChanged && gridState.firstVisibleItemIndex > 0) {
-                gridState.scrollToItem(0)
+            if (filterChanged && shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
+                gridState.scrollToItem(0, 0)
             }
         } catch (e: CancellationException) {
             throw e
@@ -397,6 +508,7 @@ fun BrowseScreen(
     LaunchedEffect(isRouteActive, isLoading, results.size) {
         if (!isRouteActive) {
             hasRestoredCardFocus = false
+            cancelPinToTop()
             return@LaunchedEffect
         }
         if (hasRestoredCardFocus || isLoading) return@LaunchedEffect
@@ -424,8 +536,8 @@ fun BrowseScreen(
             onFocusRestored()
         } else {
             focusGuard.markRestored()
-            if (gridState.firstVisibleItemIndex > 0) {
-                gridState.scrollToItem(0)
+            if (shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
+                gridState.scrollToItem(0, 0)
             }
             requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
             hasRestoredCardFocus = true
@@ -520,8 +632,8 @@ fun BrowseScreen(
         selectedYearId = null
         lastFocusedCardKey = null
         scope.launch {
-            if (gridState.firstVisibleItemIndex > 0) {
-                gridState.scrollToItem(0)
+            if (shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
+                gridState.animateScrollToItem(0, 0)
             }
             withFrameNanos { }
             requestFocusWithRetry(firstFilterFocus, isStillValid = { isRouteActive })
@@ -580,10 +692,26 @@ fun BrowseScreen(
         label = "browseScrollVeilAlpha"
     )
 
-    val viewport = LocalTVViewport.current
     val hPad = viewport.horizontalPadding
     val browseShimmerPhase = if (isLoading) rememberCineShimmerPhase() else null
     val dockShape = CineShapes.Dialog
+    val browseBringIntoViewSpec = remember(density, topNavBarHeight) {
+        val topClearancePx = with(density) { (topNavBarHeight + 16.dp).toPx() }
+        val bottomPaddingPx = with(density) { 16.dp.toPx() }
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(
+                offset: Float,
+                size: Float,
+                containerSize: Float
+            ): Float = calculateBrowseBringIntoViewDistance(
+                offset = offset,
+                size = size,
+                containerSize = containerSize,
+                topClearancePx = topClearancePx,
+                bottomPaddingPx = bottomPaddingPx
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -622,14 +750,17 @@ fun BrowseScreen(
                 }
         )
 
-        ProvideTVStableScroll {
+        CompositionLocalProvider(
+            LocalOverscrollFactory provides null,
+            LocalBringIntoViewSpec provides browseBringIntoViewSpec
+        ) {
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Adaptive(minSize = viewport.gridCardMinWidth),
                 contentPadding = PaddingValues(
                     start = hPad,
                     end = hPad,
-                    top = 4.dp,
+                    top = topNavBarHeight + 12.dp,
                     bottom = viewport.verticalPadding + 8.dp
                 ),
                 horizontalArrangement = Arrangement.spacedBy(viewport.gridSpacing),
@@ -643,7 +774,7 @@ fun BrowseScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 6.dp)
+                            .padding(top = 0.dp, bottom = 6.dp)
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -663,6 +794,7 @@ fun BrowseScreen(
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .focusGroup()
                                 .focusRestorer()
+                                .onFocusChanged { if (it.hasFocus) onFilterFocused() }
                                 .onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
                                         onMoveToTopNav()
@@ -678,6 +810,7 @@ fun BrowseScreen(
                                 onSelectOption = { label ->
                                     browseTypes.firstOrNull { it.second == label }?.first?.let { selectedType = it }
                                 },
+                                triggerModifier = Modifier.onFocusChanged { if (it.hasFocus) onFilterFocused() },
                                 triggerFocusRequester = firstFilterFocus,
                                 isActive = isRouteActive,
                                 isFiltered = selectedType != "all",
@@ -691,6 +824,7 @@ fun BrowseScreen(
                                 onSelectOption = { label ->
                                     selectedHubId = browseGenreOptions.firstOrNull { it.label == label }?.id
                                 },
+                                triggerModifier = Modifier.onFocusChanged { if (it.hasFocus) onFilterFocused() },
                                 isActive = isRouteActive,
                                 isFiltered = selectedHubId != null,
                                 accentColor = CineAccentRed
@@ -701,6 +835,7 @@ fun BrowseScreen(
                                 groups = visibleTopicGroups,
                                 isLoadingTopics = isResolvingTopics,
                                 onSelectTopic = { selectedTopicId = it },
+                                modifier = Modifier.onFocusChanged { if (it.hasFocus) onFilterFocused() },
                                 isActive = isRouteActive,
                                 accentColor = CineAccentRed
                             )
@@ -712,6 +847,7 @@ fun BrowseScreen(
                                 onSelectOption = { label ->
                                     languageOptions.firstOrNull { it.label == label }?.let { selectedLang = it.code }
                                 },
+                                triggerModifier = Modifier.onFocusChanged { if (it.hasFocus) onFilterFocused() },
                                 isActive = isRouteActive,
                                 isFiltered = selectedLang != null,
                                 accentColor = CineAccentRed
@@ -724,6 +860,7 @@ fun BrowseScreen(
                                 onSelectOption = { label ->
                                     selectedYearId = yearOptions.firstOrNull { it.label == label }?.id
                                 },
+                                triggerModifier = Modifier.onFocusChanged { if (it.hasFocus) onFilterFocused() },
                                 isActive = isRouteActive,
                                 isFiltered = selectedYearId != null,
                                 accentColor = CineAccentRed
@@ -735,12 +872,16 @@ fun BrowseScreen(
                                 onSelectOption = { label ->
                                     browseSorts.firstOrNull { it.second == label }?.first?.let { selectedSort = it }
                                 },
+                                triggerModifier = Modifier.onFocusChanged { if (it.hasFocus) onFilterFocused() },
                                 isActive = isRouteActive,
                                 isFiltered = selectedSort != "popular",
                                 accentColor = CineAccentRed
                             )
                             if (hasActiveFilters) {
-                                BrowseResetChip(onClick = ::resetFilters)
+                                BrowseResetChip(
+                                    onClick = ::resetFilters,
+                                    onFocused = ::onFilterFocused
+                                )
                             }
                         }
                     }
@@ -824,11 +965,11 @@ fun BrowseScreen(
                 }
 
                 else -> {
-                    items(
+                    itemsIndexed(
                         items = results,
-                        key = { "browse_${it.mediaType ?: "m"}_${it.id}" },
-                        contentType = { "browse_poster_${it.mediaType ?: "m"}" }
-                    ) { item ->
+                        key = { _, it -> "browse_${it.mediaType ?: "m"}_${it.id}" },
+                        contentType = { _, it -> "browse_poster_${it.mediaType ?: "m"}" }
+                    ) { index, item ->
                         val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
                         val cardFocusKey = "${typeKey}_${item.id}"
                         MoviePosterCardTV(
@@ -838,6 +979,7 @@ fun BrowseScreen(
                             surfaceModifier = Modifier.onFocusChanged {
                                 if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
                                     lastFocusedCardKey = cardFocusKey
+                                    onPosterCardFocused(index)
                                 }
                             },
                             libraryEntry = entries["$typeKey:${item.id}"],
@@ -878,6 +1020,7 @@ fun BrowseScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .padding(top = topNavBarHeight)
                 .fillMaxWidth()
                 .height(36.dp)
                 .graphicsLayer { alpha = scrollVeilAlpha }
@@ -935,7 +1078,8 @@ fun BrowseScreen(
 
 @Composable
 private fun BrowseResetChip(
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
@@ -953,7 +1097,10 @@ private fun BrowseResetChip(
         restingElevation = 0.dp,
         cornerRadius = 8.dp,
         pulseGlow = false,
-        onFocusStateChange = { isFocused = it }
+        onFocusStateChange = { focused ->
+            isFocused = focused
+            if (focused) onFocused()
+        }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

@@ -22,22 +22,22 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Gradle 8.13
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.13"
 
       - name: Restore cached Media3 FFmpeg decoder AAR
         id: ffmpeg-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: android/app/libs/lib-decoder-ffmpeg-release.aar
           key: ffmpeg-aar-${{ runner.os }}-media3-${{ env.MEDIA3_VERSION }}-ffmpeg-${{ env.FFMPEG_BRANCH }}-ndk-${{ env.NDK_VERSION }}-extra-${{ inputs.enable_extra_audio_decoders == true }}-${{ hashFiles('scripts/build-ffmpeg-decoder.sh') }}
@@ -161,7 +161,7 @@ jobs:
 
       - name: Upload Signed CineVault Android TV Release APK
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: CineVault-AndroidTV-APK
           path: android/app/build/outputs/apk/release/app-release.apk

@@ -42,6 +42,12 @@ data class TVViewportMetrics(
     val topNavBottomSpacing: Dp
         get() = if (screenHeight <= 500.dp) 6.dp else 10.dp
 
+    val topNavTopPadding: Dp
+        get() = if (isCompactHeight) 10.dp else 16.dp
+
+    val topNavTotalHeight: Dp
+        get() = topNavTopPadding + topNavHeight + topNavBottomSpacing
+
     val gridCardMinWidth: Dp
         get() = (screenWidth * 0.148f).coerceIn(112.dp, 184.dp)
 
