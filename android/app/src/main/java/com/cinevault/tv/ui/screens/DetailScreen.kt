@@ -33,7 +33,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -1071,7 +1073,11 @@ fun DetailScreen(
         heroFocusGuard.markRestored()
     }
 
+    var isCinematicFaded by remember(uniqueMediaKey) { mutableStateOf(false) }
+    var remoteActivityNonce by remember(uniqueMediaKey) { mutableIntStateOf(0) }
+
     fun handleDetailBack() {
+        isCinematicFaded = false
         when {
             activeFullScreenTrailer != null -> activeFullScreenTrailer = null
             activeReview != null -> activeReview = null
@@ -1106,9 +1112,6 @@ fun DetailScreen(
         handleDetailBack()
     }
 
-    var isCinematicFaded by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var remoteActivityNonce by remember(uniqueMediaKey) { mutableIntStateOf(0) }
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -1117,6 +1120,10 @@ fun DetailScreen(
                 if (keyEvent.type == KeyEventType.KeyDown) {
                     isCinematicFaded = false
                     remoteActivityNonce++
+                    if (hasActiveOverlay && (keyEvent.key == Key.Escape || keyEvent.key == Key.ButtonB)) {
+                        handleDetailBack()
+                        return@onPreviewKeyEvent true
+                    }
                 }
                 false
             }

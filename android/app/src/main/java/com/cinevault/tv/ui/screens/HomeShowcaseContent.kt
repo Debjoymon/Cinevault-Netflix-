@@ -115,7 +115,7 @@ internal fun TVShowcaseHomeContent(
     onOpenPlatform: (StreamingPlatform, String) -> Unit = { _, _ -> },
     onRequestMoreRows: () -> Unit,
     onLoadMoreRow: (String) -> Unit = {},
-    onRequestRemoveContinue: (MediaItem) -> Unit,
+    onLongPressItem: (HomeRow, MediaItem) -> Unit,
     onScrolledPastHeroChanged: (Boolean) -> Unit = {},
     suppressInitialFocus: Boolean = false
 ) {
@@ -445,7 +445,7 @@ internal fun TVShowcaseHomeContent(
     val latestOnLoadMoreRow by rememberUpdatedState(onLoadMoreRow)
     val latestOnStopHomePreviews by rememberUpdatedState(onStopHomePreviews)
     val latestProgressByKey by rememberUpdatedState(progressByKey)
-    val latestOnRemove by rememberUpdatedState(onRequestRemoveContinue)
+    val latestOnLongPressItem by rememberUpdatedState(onLongPressItem)
     val latestHeroItem by rememberUpdatedState(heroItem)
     val latestHeroIndex by rememberUpdatedState(safeHeroIndex)
     val latestHeroCardKey by rememberUpdatedState(heroCardKey)
@@ -646,14 +646,12 @@ internal fun TVShowcaseHomeContent(
                                         val item = curRow.items[cIdx]
                                         pendingSelectItem = item
                                         pendingSelectPlatform = null
-                                        if (curRow.isContinueWatching) {
-                                            longPressJob = scope.launch {
-                                                delay(550L)
-                                                if (selectPressed) {
-                                                    longPressTriggered = true
-                                                    selectPressed = false
-                                                    latestOnRemove(item)
-                                                }
+                                        longPressJob = scope.launch {
+                                            delay(550L)
+                                            if (selectPressed) {
+                                                longPressTriggered = true
+                                                selectPressed = false
+                                                latestOnLongPressItem(curRow, item)
                                             }
                                         }
                                     }
@@ -863,7 +861,12 @@ internal fun TVShowcaseHomeContent(
                                     },
                                     onLongPressCard = { col: Int ->
                                         val target = row.items.getOrNull(col)
-                                        if (target != null) latestOnRemove(target)
+                                        if (target != null) {
+                                            isHeroActive = false
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[row.id] = col
+                                            latestOnLongPressItem(row, target)
+                                        }
                                     }
                                 )
                             } else {
@@ -902,7 +905,15 @@ internal fun TVShowcaseHomeContent(
                                             }
                                         }
                                     },
-                                    onLongPressCard = null
+                                    onLongPressCard = { col: Int ->
+                                        val target = row.items.getOrNull(col)
+                                        if (target != null) {
+                                            isHeroActive = false
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[row.id] = col
+                                            latestOnLongPressItem(row, target)
+                                        }
+                                    }
                                 )
                             }
                         }

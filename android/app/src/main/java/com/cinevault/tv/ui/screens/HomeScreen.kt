@@ -20,8 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -30,13 +28,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.MediaItem
-import com.cinevault.tv.model.PlaybackProgressItem
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
-import com.cinevault.tv.ui.components.CineTVButtonRole
-import com.cinevault.tv.ui.components.CineTVDialog
-import com.cinevault.tv.ui.components.CineTVDialogButton
+import com.cinevault.tv.ui.components.PosterQuickMenuDialog
 import com.cinevault.tv.ui.components.showcaseCardKeyFor
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.util.PerfLogger
@@ -97,7 +92,8 @@ fun HomeScreen(
     val autoplayPreviews by app.layoutModeStore.autoplayPreviews.collectAsState()
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
 
-    var pendingRemoveContinue by remember { mutableStateOf<PlaybackProgressItem?>(null) }
+    val libraryEntries by store.entries.collectAsState()
+    var quickMenuTarget by remember { mutableStateOf<HomeQuickMenuTarget?>(null) }
     var dialogRestoreFocusTrigger by remember { mutableIntStateOf(0) }
 
     val trailerRepository = app.trailerRepository
@@ -227,9 +223,13 @@ fun HomeScreen(
                     },
                     onRequestMoreRows = { homeViewModel.requestRemainingRows() },
                     onLoadMoreRow = { slug -> homeViewModel.loadMoreForRow(slug) },
-                    onRequestRemoveContinue = { item ->
-                        val key = "${item.resolvedMediaType.rawValue}:${item.id}"
-                        pendingRemoveContinue = uiState.progressByKey[key]
+                    onLongPressItem = { row, item ->
+                        stopHomePreviews()
+                        quickMenuTarget = HomeQuickMenuTarget(
+                            item = item,
+                            cardKey = showcaseCardKeyFor(row.id, item),
+                            isFromContinueRow = row.isContinueWatching
+                        )
                     },
                     onScrolledPastHeroChanged = onScrolledPastHeroChanged
                 )
@@ -237,43 +237,53 @@ fun HomeScreen(
         }
     }
 
-    pendingRemoveContinue?.let { item ->
-        val cancelFocus = remember(item.id) { FocusRequester() }
-        LaunchedEffect(item.id) {
-            withFrameNanos { }
-            runCatching { cancelFocus.requestFocus() }
-        }
-        CineTVDialog(
-            title = "Remove from Continue Watching?",
-            subtitle = "Remove ${item.title} from your Continue Watching row?",
-            destructiveAccent = true,
-            onDismissRequest = {
-                pendingRemoveContinue = null
+    quickMenuTarget?.let { target ->
+        val mediaKey = "${target.item.resolvedMediaType.rawValue}:${target.item.id}"
+        val entry = libraryEntries[mediaKey]
+        val progress = uiState.progressByKey[mediaKey]
+        PosterQuickMenuDialog(
+            item = target.item,
+            isInWatchlist = entry?.isWatchlist == true,
+            isWatched = entry?.isWatched == true,
+            progressItem = progress,
+            onPlay = {
+                stopHomePreviews()
+                homeViewModel.recordCardSelection(target.cardKey)
+                quickMenuTarget = null
+                onOpenWatch(target.item.toWatchTarget(progress))
+            },
+            onToggleWatchlist = {
+                store.toggleWatchlist(target.item)
+                quickMenuTarget = null
                 dialogRestoreFocusTrigger++
             },
-            actions = {
-                CineTVDialogButton(
-                    text = "Cancel",
-                    role = CineTVButtonRole.SECONDARY,
-                    onClick = {
-                        pendingRemoveContinue = null
-                        dialogRestoreFocusTrigger++
-                    },
-                    modifier = Modifier.focusRequester(cancelFocus)
-                )
-                CineTVDialogButton(
-                    text = "Remove",
-                    role = CineTVButtonRole.DESTRUCTIVE,
-                    onClick = {
-                        store.removeContinueWatching(item.id)
-                        pendingRemoveContinue = null
-                        dialogRestoreFocusTrigger++
-                    }
-                )
+            onToggleWatched = {
+                store.toggleWatched(target.item)
+                quickMenuTarget = null
+                dialogRestoreFocusTrigger++
+            },
+            onRemoveContinueWatching = if (progress != null) {
+                {
+                    store.removeContinueWatching(progress.id)
+                    quickMenuTarget = null
+                    dialogRestoreFocusTrigger++
+                }
+            } else {
+                null
+            },
+            onDismissRequest = {
+                quickMenuTarget = null
+                dialogRestoreFocusTrigger++
             }
         )
     }
 }
+
+private data class HomeQuickMenuTarget(
+    val item: MediaItem,
+    val cardKey: String,
+    val isFromContinueRow: Boolean
+)
 
 internal fun findCardPosition(rows: List<HomeRow>, cardKey: String?): Pair<Int, Int>? {
     if (cardKey == null) return null

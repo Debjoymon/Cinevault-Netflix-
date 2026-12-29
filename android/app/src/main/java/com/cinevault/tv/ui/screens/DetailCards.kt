@@ -2,9 +2,6 @@
 
 package com.cinevault.tv.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,11 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,7 +44,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -65,10 +61,26 @@ import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineSuccess
 import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextBody
-import com.cinevault.tv.ui.theme.CineTextMuted
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+internal fun computeMoreLikeThisMatchPercent(voteAverage: Double?): Int? =
+    voteAverage?.takeIf { it > 0.0 }?.let { (it * 10.0).toInt().coerceIn(50, 99) }
+
+@Immutable
+internal data class MoreLikeThisMetaLine(
+    val matchText: String?,
+    val yearText: String?,
+    val ratingText: String?
+)
+
+internal fun buildMoreLikeThisMetaLine(item: MediaItem): MoreLikeThisMetaLine =
+    MoreLikeThisMetaLine(
+        matchText = computeMoreLikeThisMatchPercent(item.voteAverage)?.let { "$it% Match" },
+        yearText = item.year.takeIf { it.isNotBlank() },
+        ratingText = item.voteAverage?.takeIf { it > 0.0 }?.let { "★ ${item.formattedRating}" }
+    )
 
 @Composable
 internal fun MoreLikeThisCardTV(
@@ -81,6 +93,7 @@ internal fun MoreLikeThisCardTV(
     isLastRow: Boolean = false,
     isFirstCol: Boolean = false,
     isLastCol: Boolean = false,
+    onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -95,7 +108,6 @@ internal fun MoreLikeThisCardTV(
     }.collectAsState(initial = store.entries.value[entryKey]?.isWatchlist == true)
 
     var isCardFocused by remember { mutableStateOf(false) }
-    var isAddFocused by remember { mutableStateOf(false) }
     var enrichment by remember(cardKey) {
         mutableStateOf(tmdb.cachedQuickCardEnrichment(item.id, item.resolvedMediaType))
     }
@@ -115,7 +127,7 @@ internal fun MoreLikeThisCardTV(
         }
     }
 
-    val cardShape = RoundedCornerShape(4.dp)
+    val cardShape = RoundedCornerShape(6.dp)
     val artUrl = item.cardBackdropURL ?: enrichment?.backdropUrl ?: item.cardPosterURL
     val imageRequest = remember(artUrl) {
         artUrl?.let { url ->
@@ -144,66 +156,51 @@ internal fun MoreLikeThisCardTV(
 
     val accent = detailFocusAccent()
     val ribbonAccent = detailFocusAccent(CineAccentRed)
-    val cardSurfaceColor: Color by animateColorAsState(
-        targetValue = if (isCardFocused || isAddFocused) {
-            accent.copy(alpha = 0.14f).compositeOver(CineSurfaceMuted)
-        } else {
-            CineSurfaceMuted
+    val topRightText = enrichment?.runtimeOrSeasons ?: runtimeFallback
+    val meta = remember(item.id, item.voteAverage, item.year) {
+        buildMoreLikeThisMetaLine(item)
+    }
+
+    CineInteractiveSurface(
+        onClick = onClick,
+        onLongClick = { store.toggleWatchlist(item) },
+        shape = cardShape,
+        containerColor = CineSurfaceMuted,
+        focusedContainerColor = accent.copy(alpha = 0.14f).compositeOver(CineSurfaceMuted),
+        borderWidth = 1.dp,
+        borderColor = Color.White.copy(alpha = 0.08f),
+        focusedBorderWidth = 2.dp,
+        focusedBorderColor = accent,
+        glowColor = accent,
+        focusedScale = 1.03f,
+        focusedElevation = 0.dp,
+        restingElevation = 0.dp,
+        cornerRadius = 6.dp,
+        pulseGlow = false,
+        specularHighlight = true,
+        onFocusStateChange = { focused ->
+            isCardFocused = focused
+            if (focused) onFocused?.invoke()
         },
-        animationSpec = tween<Color>(durationMillis = 140),
-        label = "mltSurfaceColor"
-    )
-    val matchGreen = CineSuccess
-    val synopsisText = item.overview?.takeIf { it.isNotBlank() } ?: enrichment?.overview.orEmpty()
-    val topRightText = enrichment?.runtimeOrSeasons ?: runtimeFallback ?: item.year.takeIf { it.isNotEmpty() }
-    val matchPercent = item.voteAverage?.takeIf { it > 0.0 }?.let { (it * 10.0).toInt().coerceIn(50, 99) }
-    val certBadge = enrichment?.certification?.takeIf { it.isNotBlank() } ?: "HD"
-
-    val borderColor: Color by animateColorAsState(
-        targetValue = if (isCardFocused || isAddFocused) accent else Color.Transparent,
-        animationSpec = tween<Color>(durationMillis = 140),
-        label = "mltBorderColor"
-    )
-    val borderWidth: Dp by animateDpAsState(
-        targetValue = if (isCardFocused || isAddFocused) 2.dp else 0.dp,
-        animationSpec = tween<Dp>(durationMillis = 140),
-        label = "mltBorderWidth"
-    )
-
-    Column(
         modifier = modifier
             .fillMaxWidth()
-            .zIndex(if (isCardFocused || isAddFocused) 6f else 0f)
-            .clip(cardShape)
-            .background(cardSurfaceColor)
-            .let { if (borderWidth > 0.dp) it.border(borderWidth, borderColor, cardShape) else it }
+            .zIndex(if (isCardFocused) 6f else 0f)
+            .then(if (artFocusRequester != null) Modifier.focusRequester(artFocusRequester) else Modifier)
+            .focusProperties {
+                if (isFirstRow) up = FocusRequester.Cancel
+                if (isLastRow) down = FocusRequester.Cancel
+                if (isFirstCol) left = FocusRequester.Cancel
+                if (isLastCol) right = FocusRequester.Cancel
+            }
     ) {
-        // 16:9 Artwork with subtle red ribbon, top-right season/runtime, and title logo overlay
-        CineInteractiveSurface(
-            onClick = onClick,
-            shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
-            containerColor = CineCard,
-            focusedContainerColor = CineCard,
-            borderWidth = 0.dp,
-            borderColor = Color.Transparent,
-            glowColor = accent,
-            focusedScale = 1.0f,
-            focusedElevation = 0.dp,
-            restingElevation = 0.dp,
-            cornerRadius = 0.dp,
-            pulseGlow = false,
-            onFocusStateChange = { isCardFocused = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .then(if (artFocusRequester != null) Modifier.focusRequester(artFocusRequester) else Modifier)
-                .focusProperties {
-                    if (isFirstRow) up = FocusRequester.Cancel
-                    if (isFirstCol) left = FocusRequester.Cancel
-                    if (isLastCol) right = FocusRequester.Cancel
-                }
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 16:9 Artwork with subtle brand ribbon, top-right duration/check mark, and title logo overlay
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(CineCard)
+            ) {
                 if (imageRequest != null) {
                     val painter = rememberAsyncImagePainter(model = imageRequest)
                     if (painter.state is AsyncImagePainter.State.Error) {
@@ -221,7 +218,7 @@ internal fun MoreLikeThisCardTV(
                     PosterFallbackBox(title = item.displayTitle)
                 }
 
-                // Top and bottom scrims so duration text & title logo stay legible
+                // Top and bottom scrims so duration text, check mark & title logo stay legible
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -237,7 +234,7 @@ internal fun MoreLikeThisCardTV(
                         )
                 )
 
-                // Minimal red brand ribbon mark in top-left corner
+                // Minimal brand ribbon mark in top-left corner
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -248,17 +245,42 @@ internal fun MoreLikeThisCardTV(
                         .background(ribbonAccent)
                 )
 
-                if (topRightText != null) {
-                    Text(
-                        text = topRightText,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
+                // Top-right runtime/seasons label + small My List check mark badge when added
+                if (topRightText != null || inWatchlist) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(horizontal = 9.dp, vertical = 7.dp)
-                    )
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        if (topRightText != null) {
+                            Text(
+                                text = topRightText,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                        if (inWatchlist) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .border(1.dp, accent, CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "In My List",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Title logo overlay (or clean bold fallback title)
@@ -278,114 +300,68 @@ internal fun MoreLikeThisCardTV(
                             alignment = Alignment.BottomCenter,
                             modifier = Modifier
                                 .fillMaxWidth(0.76f)
-                                .heightIn(max = 44.dp)
+                                .heightIn(max = 38.dp)
                         )
                     } else {
                         Text(
                             text = item.displayTitle,
                             color = Color.White,
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            lineHeight = 15.5.sp,
+                            lineHeight = 15.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
-        }
 
-        // Metadata + Add-to-List (+) + 3-4 line Synopsis (borderless, crisp Netflix spacing)
-        Column(
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp)
-        ) {
+            // Compact single line under artwork: Match %, Year, Rating
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 7.dp)
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 6.dp)
-                ) {
+                Text(
+                    text = meta.matchText ?: "Recommended",
+                    color = CineSuccess,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (meta.yearText != null) {
                     Text(
-                        text = if (matchPercent != null) "$matchPercent% Match" else "Recommended",
-                        color = matchGreen,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = "·",
+                        color = Color.White.copy(alpha = 0.40f),
+                        fontSize = 10.5.sp,
                         maxLines = 1
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = certBadge,
-                            color = CineTextBody,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(2.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                        if (item.year.isNotEmpty()) {
-                            Text(
-                                text = item.year,
-                                color = CineTextBody,
-                                fontSize = 12.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                    Text(
+                        text = meta.yearText,
+                        color = CineTextBody,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
                 }
-
-                CineInteractiveSurface(
-                    onClick = { store.toggleWatchlist(item) },
-                    shape = CircleShape,
-                    containerColor = if (inWatchlist) accent.copy(alpha = 0.28f) else Color.Transparent,
-                    focusedContainerColor = accent.copy(alpha = 0.40f),
-                    borderWidth = if (isAddFocused) 2.dp else 1.25.dp,
-                    borderColor = if (isAddFocused || inWatchlist) accent else Color.White.copy(alpha = 0.65f),
-                    glowColor = accent,
-                    focusedScale = 1.08f,
-                    focusedElevation = 0.dp,
-                    restingElevation = 0.dp,
-                    isCircle = true,
-                    pulseGlow = false,
-                    onFocusStateChange = { isAddFocused = it },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .focusProperties {
-                            if (isLastCol) right = FocusRequester.Cancel
-                            if (isLastRow) down = FocusRequester.Cancel
-                        }
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(
-                            imageVector = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
-                            contentDescription = if (inWatchlist) "Remove from My List" else "Add to My List",
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                if (meta.ratingText != null) {
+                    Text(
+                        text = "·",
+                        color = Color.White.copy(alpha = 0.40f),
+                        fontSize = 10.5.sp,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = meta.ratingText,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
             }
-
-            Text(
-                text = synopsisText,
-                color = CineTextMuted,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                minLines = 3,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

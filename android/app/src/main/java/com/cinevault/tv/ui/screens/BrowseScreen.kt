@@ -69,14 +69,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.imageLoader
 import com.cinevault.tv.CineVaultApplication
+import com.cinevault.tv.model.ALL_BROWSE_TOPICS
+import com.cinevault.tv.model.BROWSE_TOPIC_CATALOG
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
+import com.cinevault.tv.model.WatchTarget
+import com.cinevault.tv.model.filterEligibleTopicGroups
+import com.cinevault.tv.model.findBrowseTopicById
+import com.cinevault.tv.model.mergeDiscoverGenres
+import com.cinevault.tv.ui.components.BrowseTopicDropdown
 import com.cinevault.tv.ui.components.CineFilterDropdown
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PagedMediaSnapshot
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.PosterQuickMenuDialog
 import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.ScreenSessionCache
 import com.cinevault.tv.ui.components.cineShimmer
@@ -144,6 +152,7 @@ private val languageOptions = listOf(
     LanguageOption(null, "All Languages"),
     LanguageOption("en", "English"),
     LanguageOption("hi", "Hindi"),
+    LanguageOption("ml", "Malayalam"),
     LanguageOption("ko", "Korean"),
     LanguageOption("ja", "Japanese"),
     LanguageOption("es", "Spanish"),
@@ -188,6 +197,7 @@ private val browseSorts = listOf(
 @Composable
 fun BrowseScreen(
     onOpenDetail: (MediaItem) -> Unit,
+    onOpenWatch: (WatchTarget) -> Unit = {},
     onMoveToTopNav: () -> Boolean = { false },
     focusContentTrigger: Int = 0,
     isRouteActive: Boolean = true,
@@ -209,12 +219,26 @@ fun BrowseScreen(
     var selectedSort by rememberSaveable { mutableStateOf("popular") }
     var selectedLang by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedHubId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTopicId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedYearId by rememberSaveable { mutableStateOf<String?>(null) }
     var lastLoadedFilterKey by rememberSaveable { mutableStateOf("") }
     var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var quickMenuItem by remember { mutableStateOf<MediaItem?>(null) }
+    var quickMenuRestoreToken by remember { mutableIntStateOf(0) }
+
+    var resolvedTopicsMap by remember { mutableStateOf(tmdb.cachedBrowseTopicsSnapshot()) }
+    var isResolvingTopics by remember { mutableStateOf(resolvedTopicsMap.size < ALL_BROWSE_TOPICS.size) }
+
+    LaunchedEffect(Unit) {
+        val loaded = runCatching { tmdb.loadEligibleBrowseTopics(BROWSE_TOPIC_CATALOG) }.getOrNull()
+        if (loaded != null) {
+            resolvedTopicsMap = loaded
+        }
+        isResolvingTopics = false
+    }
 
     val initialFilterKey = remember {
-        "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}|${selectedYearId.orEmpty()}"
+        "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}|${selectedTopicId.orEmpty()}|${selectedYearId.orEmpty()}"
     }
     val initialCached = remember { ScreenSessionCache.getPagedMedia("browse_screen") }
     val cacheMatchesInitial = initialCached != null && initialCached.filterKey == initialFilterKey
@@ -259,12 +283,19 @@ fun BrowseScreen(
         browseGenreOptions.firstOrNull { it.id == selectedHubId }
     }
     val selectedGenreLabel = selectedGenre?.label ?: "All Genres"
+    val selectedTopic = remember(selectedTopicId) {
+        findBrowseTopicById(selectedTopicId)
+    }
+    val selectedTopicDisplay = selectedTopic?.label ?: "Any"
+    val visibleTopicGroups = remember(resolvedTopicsMap, selectedTopicId) {
+        filterEligibleTopicGroups(BROWSE_TOPIC_CATALOG, resolvedTopicsMap, selectedTopicId)
+    }
     val selectedYearOption = remember(selectedYearId, yearOptions) {
         yearOptions.firstOrNull { it.id == selectedYearId }
     }
     val selectedYearLabel = selectedYearOption?.label ?: "All Years"
     val selectedYearDisplay = selectedYearOption?.displayLabel ?: "All"
-    val hasActiveFilters = selectedType != "all" || selectedSort != "popular" || selectedLang != null || selectedHubId != null || selectedYearId != null
+    val hasActiveFilters = selectedType != "all" || selectedSort != "popular" || selectedLang != null || selectedHubId != null || selectedTopicId != null || selectedYearId != null
 
     LaunchedEffect(focusContentTrigger) {
         if (focusContentTrigger > 0) {
@@ -276,8 +307,19 @@ fun BrowseScreen(
         }
     }
 
-    LaunchedEffect(selectedType, selectedSort, selectedLang, selectedHubId, selectedYearId, retryToken) {
-        val filterKey = "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}|${selectedYearId.orEmpty()}"
+    LaunchedEffect(quickMenuRestoreToken) {
+        if (quickMenuRestoreToken > 0) {
+            withFrameNanos { }
+            requestFocusWithRetry(
+                focusRequester = targetCardFocus,
+                maxAttempts = 8,
+                isStillValid = { isRouteActive }
+            )
+        }
+    }
+
+    LaunchedEffect(selectedType, selectedSort, selectedLang, selectedHubId, selectedTopicId, selectedYearId, retryToken) {
+        val filterKey = "$selectedType|$selectedSort|${selectedLang.orEmpty()}|${selectedHubId.orEmpty()}|${selectedTopicId.orEmpty()}|${selectedYearId.orEmpty()}"
         val filterChanged = lastLoadedFilterKey.isNotEmpty() && lastLoadedFilterKey != filterKey
         lastLoadedFilterKey = filterKey
         if (filterChanged) {
@@ -301,15 +343,35 @@ fun BrowseScreen(
         errorMessage = null
         currentPage = 1
         try {
+            val activeTopic = selectedTopic
+            val resolvedKeywords = if (activeTopic != null) {
+                val resolvedTopic = resolvedTopicsMap[activeTopic.id]
+                    ?: tmdb.resolveSingleBrowseTopic(activeTopic).also { fresh ->
+                        resolvedTopicsMap = resolvedTopicsMap + (activeTopic.id to fresh)
+                    }
+                resolvedTopic.withKeywords
+            } else {
+                null
+            }
+            if (activeTopic != null && resolvedKeywords == null) {
+                results = emptyList()
+                canLoadMore = false
+                if (filterChanged && gridState.firstVisibleItemIndex > 0) {
+                    gridState.scrollToItem(0)
+                }
+                isLoading = false
+                return@LaunchedEffect
+            }
             val fetched = tmdb.discoverPaged(
                 mediaType = selectedType,
                 languageCode = selectedLang,
-                movieGenreIds = selectedGenre?.movieGenres,
-                tvGenreIds = selectedGenre?.tvGenres,
+                movieGenreIds = mergeDiscoverGenres(selectedGenre?.movieGenres, activeTopic?.movieGenreIds),
+                tvGenreIds = mergeDiscoverGenres(selectedGenre?.tvGenres, activeTopic?.tvGenreIds),
                 sortMode = selectedSort,
                 page = 1,
                 releaseDateGte = selectedYearOption?.dateGte,
-                releaseDateLte = selectedYearOption?.dateLte
+                releaseDateLte = selectedYearOption?.dateLte,
+                withKeywords = resolvedKeywords
             )
             val uniqueItems = fetched.items.distinctBy { "${it.mediaType ?: "m"}_${it.id}" }
             results = uniqueItems
@@ -378,28 +440,44 @@ fun BrowseScreen(
         val sortSnap = selectedSort
         val langSnap = selectedLang
         val genreSnap = selectedGenre
+        val topicSnap = selectedTopic
         val yearSnap = selectedYearOption
         isLoadingMore = true
         scope.launch {
             try {
+                val resolvedKeywords = if (topicSnap != null) {
+                    val resolvedTopic = resolvedTopicsMap[topicSnap.id]
+                        ?: tmdb.resolveSingleBrowseTopic(topicSnap).also { fresh ->
+                            resolvedTopicsMap = resolvedTopicsMap + (topicSnap.id to fresh)
+                        }
+                    resolvedTopic.withKeywords
+                } else {
+                    null
+                }
+                if (topicSnap != null && resolvedKeywords == null) {
+                    canLoadMore = false
+                    isLoadingMore = false
+                    return@launch
+                }
                 val more = tmdb.discoverPaged(
                     mediaType = typeSnap,
                     languageCode = langSnap,
-                    movieGenreIds = genreSnap?.movieGenres,
-                    tvGenreIds = genreSnap?.tvGenres,
+                    movieGenreIds = mergeDiscoverGenres(genreSnap?.movieGenres, topicSnap?.movieGenreIds),
+                    tvGenreIds = mergeDiscoverGenres(genreSnap?.tvGenres, topicSnap?.tvGenreIds),
                     sortMode = sortSnap,
                     page = nextPage,
                     releaseDateGte = yearSnap?.dateGte,
-                    releaseDateLte = yearSnap?.dateLte
+                    releaseDateLte = yearSnap?.dateLte,
+                    withKeywords = resolvedKeywords
                 )
-                if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == genreSnap?.id && selectedYearId == yearSnap?.id) {
+                if (selectedType == typeSnap && selectedSort == sortSnap && selectedLang == langSnap && selectedHubId == genreSnap?.id && selectedTopicId == topicSnap?.id && selectedYearId == yearSnap?.id) {
                     val existingKeys = results.mapTo(HashSet(results.size)) { "${it.mediaType ?: "m"}:${it.id}" }
                     val uniqueMore = more.items.filter { existingKeys.add("${it.mediaType ?: "m"}:${it.id}") }
                     val updated = results + uniqueMore
                     results = updated
                     currentPage = more.page
                     canLoadMore = more.hasMore && uniqueMore.isNotEmpty()
-                    val filterKey = "$typeSnap|$sortSnap|${langSnap.orEmpty()}|${genreSnap?.id.orEmpty()}|${yearSnap?.id.orEmpty()}"
+                    val filterKey = "$typeSnap|$sortSnap|${langSnap.orEmpty()}|${genreSnap?.id.orEmpty()}|${topicSnap?.id.orEmpty()}|${yearSnap?.id.orEmpty()}"
                     ScreenSessionCache.putPagedMedia(
                         "browse_screen",
                         PagedMediaSnapshot(filterKey, updated, currentPage, canLoadMore)
@@ -438,6 +516,7 @@ fun BrowseScreen(
         selectedSort = "popular"
         selectedLang = null
         selectedHubId = null
+        selectedTopicId = null
         selectedYearId = null
         lastFocusedCardKey = null
         scope.launch {
@@ -567,7 +646,7 @@ fun BrowseScreen(
                             .padding(top = 4.dp, bottom = 6.dp)
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(dockShape)
@@ -614,6 +693,15 @@ fun BrowseScreen(
                                 },
                                 isActive = isRouteActive,
                                 isFiltered = selectedHubId != null,
+                                accentColor = CineAccentRed
+                            )
+                            BrowseTopicDropdown(
+                                selectedTopicId = selectedTopicId,
+                                selectedDisplayText = selectedTopicDisplay,
+                                groups = visibleTopicGroups,
+                                isLoadingTopics = isResolvingTopics,
+                                onSelectTopic = { selectedTopicId = it },
+                                isActive = isRouteActive,
                                 accentColor = CineAccentRed
                             )
                             CineFilterDropdown(
@@ -719,13 +807,13 @@ fun BrowseScreen(
                                 .padding(vertical = 48.dp)
                         ) {
                             Text(
-                                text = "No titles match these filters.",
+                                text = "No titles for this combination",
                                 color = CineTextSecondary,
                                 fontSize = 15.sp
                             )
                             if (hasActiveFilters) {
                                 CineTVButton(
-                                    text = "Reset Filters",
+                                    text = "Reset",
                                     isPrimary = true,
                                     accentColor = CineCrispWhite,
                                     onClick = ::resetFilters
@@ -757,6 +845,10 @@ fun BrowseScreen(
                             onClick = {
                                 lastFocusedCardKey = cardFocusKey
                                 onOpenDetail(item)
+                            },
+                            onLongClick = {
+                                lastFocusedCardKey = cardFocusKey
+                                quickMenuItem = item
                             }
                         )
                     }
@@ -798,6 +890,45 @@ fun BrowseScreen(
                         )
                     )
                 )
+        )
+    }
+
+    quickMenuItem?.let { item ->
+        val mediaKey = "${item.resolvedMediaType.rawValue}:${item.id}"
+        val entry = entries[mediaKey]
+        val progress = progressByKey[mediaKey]
+        PosterQuickMenuDialog(
+            item = item,
+            isInWatchlist = entry?.isWatchlist == true,
+            isWatched = entry?.isWatched == true,
+            progressItem = progress,
+            onPlay = {
+                quickMenuItem = null
+                onOpenWatch(item.toWatchTarget(progress))
+            },
+            onToggleWatchlist = {
+                store.toggleWatchlist(item)
+                quickMenuItem = null
+                quickMenuRestoreToken++
+            },
+            onToggleWatched = {
+                store.toggleWatched(item)
+                quickMenuItem = null
+                quickMenuRestoreToken++
+            },
+            onRemoveContinueWatching = if (progress != null) {
+                {
+                    store.removeContinueWatching(progress.id)
+                    quickMenuItem = null
+                    quickMenuRestoreToken++
+                }
+            } else {
+                null
+            },
+            onDismissRequest = {
+                quickMenuItem = null
+                quickMenuRestoreToken++
+            }
         )
     }
 }

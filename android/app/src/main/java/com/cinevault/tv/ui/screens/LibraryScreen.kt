@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -49,6 +50,7 @@ import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.LibrarySortMode
 import com.cinevault.tv.data.LibraryTabKind
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.ui.components.CineChip
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.CineTVButtonRole
@@ -56,6 +58,7 @@ import com.cinevault.tv.ui.components.CineTVDialog
 import com.cinevault.tv.ui.components.CineTVDialogButton
 import com.cinevault.tv.ui.components.MoviePosterCardTV
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
+import com.cinevault.tv.ui.components.PosterQuickMenuDialog
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.components.scrollIfNeededForFocus
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -65,12 +68,14 @@ import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.LocalTVViewport
 import com.cinevault.tv.viewmodel.LibraryViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun LibraryScreen(
     onOpenDetail: (MediaItem) -> Unit,
+    onOpenWatch: (WatchTarget) -> Unit = {},
     isRouteActive: Boolean = true,
     onFocusRestored: () -> Unit = {},
     libraryViewModel: LibraryViewModel = viewModel()
@@ -80,13 +85,21 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
 
     val uiState by libraryViewModel.uiState.collectAsState()
+    val libraryEntries by store.entries.collectAsState()
+    val continueWatching by store.continueWatching.collectAsState()
+    val progressByKey = remember(continueWatching) {
+        continueWatching.associateBy { "${it.resolvedMediaType.rawValue}:${it.tmdbId}" }
+    }
     val selectedTab = uiState.selectedTab
     val sortMode = uiState.sortMode
 
     var showClearDialog by remember { mutableStateOf(false) }
+    var quickMenuItem by remember { mutableStateOf<MediaItem?>(null) }
+    var quickMenuRestoreToken by remember { mutableIntStateOf(0) }
     var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
     var lastFocusedCardIndex by rememberSaveable { mutableIntStateOf(0) }
     var hasRestoredCardFocus by remember { mutableStateOf(false) }
+    val latestUiState by rememberUpdatedState(uiState)
 
     val recentGridState = rememberLazyGridState()
     val filteredGridState = rememberLazyGridState()
@@ -181,6 +194,40 @@ fun LibraryScreen(
         onFocusRestored()
     }
 
+    LaunchedEffect(quickMenuRestoreToken) {
+        if (quickMenuRestoreToken > 0) {
+            withFrameNanos { }
+            delay(35L)
+            withFrameNanos { }
+            val curState = latestUiState
+            val hasCards = if (curState.selectedTab == LibraryTabKind.RECENT) {
+                curState.recentCards.isNotEmpty()
+            } else {
+                curState.filteredCards.isNotEmpty()
+            }
+            if (hasCards) {
+                val ok = requestFocusWithRetry(
+                    focusRequester = targetCardFocus,
+                    maxAttempts = 8,
+                    isStillValid = { isRouteActive }
+                )
+                if (!ok) {
+                    requestFocusWithRetry(
+                        focusRequester = tabFocusRequesters.getValue(curState.selectedTab),
+                        maxAttempts = 6,
+                        isStillValid = { isRouteActive }
+                    )
+                }
+            } else {
+                requestFocusWithRetry(
+                    focusRequester = tabFocusRequesters.getValue(curState.selectedTab),
+                    maxAttempts = 6,
+                    isStillValid = { isRouteActive }
+                )
+            }
+        }
+    }
+
     val viewport = LocalTVViewport.current
     val hPad = viewport.horizontalPadding
 
@@ -267,6 +314,11 @@ fun LibraryScreen(
                                     lastFocusedCardKey = cardFocusKey
                                     lastFocusedCardIndex = cardIdx
                                     onOpenDetail(card.mediaItem)
+                                },
+                                onLongClick = {
+                                    lastFocusedCardKey = cardFocusKey
+                                    lastFocusedCardIndex = cardIdx
+                                    quickMenuItem = card.mediaItem
                                 }
                             )
                         }
@@ -339,6 +391,11 @@ fun LibraryScreen(
                                     lastFocusedCardKey = cardFocusKey
                                     lastFocusedCardIndex = cardIdx
                                     onOpenDetail(card.mediaItem)
+                                },
+                                onLongClick = {
+                                    lastFocusedCardKey = cardFocusKey
+                                    lastFocusedCardIndex = cardIdx
+                                    quickMenuItem = card.mediaItem
                                 }
                             )
                         }
@@ -346,6 +403,45 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    quickMenuItem?.let { item ->
+        val mediaKey = "${item.resolvedMediaType.rawValue}:${item.id}"
+        val entry = libraryEntries[mediaKey]
+        val progress = progressByKey[mediaKey]
+        PosterQuickMenuDialog(
+            item = item,
+            isInWatchlist = entry?.isWatchlist == true,
+            isWatched = entry?.isWatched == true,
+            progressItem = progress,
+            onPlay = {
+                quickMenuItem = null
+                onOpenWatch(item.toWatchTarget(progress))
+            },
+            onToggleWatchlist = {
+                store.toggleWatchlist(item)
+                quickMenuItem = null
+                quickMenuRestoreToken++
+            },
+            onToggleWatched = {
+                store.toggleWatched(item)
+                quickMenuItem = null
+                quickMenuRestoreToken++
+            },
+            onRemoveContinueWatching = if (progress != null) {
+                {
+                    store.removeContinueWatching(progress.id)
+                    quickMenuItem = null
+                    quickMenuRestoreToken++
+                }
+            } else {
+                null
+            },
+            onDismissRequest = {
+                quickMenuItem = null
+                quickMenuRestoreToken++
+            }
+        )
     }
 
     if (showClearDialog) {

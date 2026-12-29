@@ -26,7 +26,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -100,6 +102,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -129,6 +132,8 @@ import com.cinevault.tv.ui.theme.CineSurfaceHover
 import com.cinevault.tv.ui.theme.CineSurfaceSubtle
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
+
+private const val TV_LONG_PRESS_MS = 550L
 
 private val PosterFallbackGradient = Brush.linearGradient(
     listOf(CineSurfaceElevated, CineBackgroundDeep)
@@ -338,6 +343,23 @@ fun CineInteractiveSurface(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    var selectPressed by remember { mutableStateOf(false) }
+    var longPressTriggered by remember { mutableStateOf(false) }
+    var longPressJob by remember { mutableStateOf<Job?>(null) }
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongClick by rememberUpdatedState(onLongClick)
+    val latestEnabled by rememberUpdatedState(enabled)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            selectPressed = false
+            longPressTriggered = false
+            longPressJob?.cancel()
+            longPressJob = null
+        }
+    }
+
     val effectiveFocused = isFocused && enabled
     val activeBgColor = if (effectiveFocused) focusedContainerColor else containerColor
     val activeBorderWidth = if (effectiveFocused) focusedBorderWidth else borderWidth
@@ -349,6 +371,49 @@ fun CineInteractiveSurface(
         }
     } else {
         borderColor
+    }
+
+    val tvLongPressModifier = if (onLongClick != null) {
+        Modifier.onPreviewKeyEvent { event ->
+            val isSelectKey = event.key == Key.DirectionCenter ||
+                event.key == Key.Enter ||
+                event.key == Key.NumPadEnter
+            if (!isSelectKey) return@onPreviewKeyEvent false
+            when (event.type) {
+                KeyEventType.KeyDown -> {
+                    if (!latestEnabled) return@onPreviewKeyEvent false
+                    if (event.nativeKeyEvent.repeatCount == 0) {
+                        selectPressed = true
+                        longPressTriggered = false
+                        longPressJob?.cancel()
+                        longPressJob = scope.launch {
+                            delay(TV_LONG_PRESS_MS)
+                            if (selectPressed && isFocused) {
+                                longPressTriggered = true
+                                selectPressed = false
+                                latestOnLongClick?.invoke()
+                            }
+                        }
+                    }
+                    true
+                }
+                KeyEventType.KeyUp -> {
+                    longPressJob?.cancel()
+                    longPressJob = null
+                    val wasPressed = selectPressed
+                    val wasLong = longPressTriggered
+                    selectPressed = false
+                    longPressTriggered = false
+                    if (wasPressed && !wasLong && latestEnabled) {
+                        latestOnClick()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    } else {
+        Modifier
     }
 
     Box(
@@ -405,8 +470,15 @@ fun CineInteractiveSurface(
             .onFocusChanged { state ->
                 val focused = state.hasFocus
                 isFocused = focused
+                if (!focused) {
+                    longPressJob?.cancel()
+                    longPressJob = null
+                    selectPressed = false
+                    longPressTriggered = false
+                }
                 onFocusStateChange?.invoke(focused)
             }
+            .then(tvLongPressModifier)
             .combinedClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -1062,6 +1134,7 @@ fun MoviePosterCardTV(
     item: MediaItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     cardKey: String = "${item.id}",
     focusRequester: FocusRequester? = null,
     surfaceModifier: Modifier = Modifier,
@@ -1146,6 +1219,14 @@ fun MoviePosterCardTV(
             onClick = {
                 trailerPlayerHolder?.stopAndDetach(posterPreviewCardKey(cardKey))
                 onClick()
+            },
+            onLongClick = if (onLongClick != null) {
+                {
+                    trailerPlayerHolder?.stopAndDetach(posterPreviewCardKey(cardKey))
+                    onLongClick()
+                }
+            } else {
+                null
             },
             shape = cardShape,
             containerColor = CineCard,

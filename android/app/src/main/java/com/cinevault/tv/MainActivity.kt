@@ -664,6 +664,7 @@ fun CineVaultTVRoot(
                                                 )
                                                 TopTab.CATEGORIES.name -> BrowseScreen(
                                                     onOpenDetail = ::openDetail,
+                                                    onOpenWatch = { navigate(TVRoute.Watch(it)) },
                                                     onMoveToTopNav = {
                                                         suppressTopNavDuringBackRestore = false
                                                         requestTopNavFocus(TopTab.CATEGORIES)
@@ -674,6 +675,7 @@ fun CineVaultTVRoot(
                                                 )
                                                 TopTab.LIBRARY.name -> LibraryScreen(
                                                     onOpenDetail = ::openDetail,
+                                                    onOpenWatch = { navigate(TVRoute.Watch(it)) },
                                                     isRouteActive = isRouteActive && slot == tabSlot,
                                                     onFocusRestored = { suppressTopNavDuringBackRestore = false }
                                                 )
@@ -745,6 +747,7 @@ fun CineVaultTVRoot(
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             BrowseScreen(
                                 onOpenDetail = ::openDetail,
+                                onOpenWatch = { navigate(TVRoute.Watch(it)) },
                                 onMoveToTopNav = {
                                     runCatching {
                                         navTabFocusRequesters.getValue(TopTab.CATEGORIES).requestFocus()

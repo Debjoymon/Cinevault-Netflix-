@@ -3,6 +3,8 @@ package com.cinevault.tv.network
 import android.content.Context
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
+import com.cinevault.tv.model.BrowseTopicDefinition
+import com.cinevault.tv.model.BrowseTopicGroup
 import com.cinevault.tv.model.CardChip
 import com.cinevault.tv.model.CastMember
 import com.cinevault.tv.model.ChipType
@@ -13,11 +15,13 @@ import com.cinevault.tv.model.ExternalIDs
 import com.cinevault.tv.model.Genre
 import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.LastEpisodeInfo
+import com.cinevault.tv.model.MIN_TOPIC_TITLE_COUNT
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.MovieDetail
 import com.cinevault.tv.model.PersonDetail
 import com.cinevault.tv.model.ProductionCompany
+import com.cinevault.tv.model.ResolvedBrowseTopic
 import com.cinevault.tv.model.ReviewSource
 import com.cinevault.tv.model.SeasonInfo
 import com.cinevault.tv.model.ShowDetail
@@ -25,6 +29,9 @@ import com.cinevault.tv.model.SpokenLanguage
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.model.VideoItem
+import com.cinevault.tv.model.buildTmdbKeywordsParam
+import com.cinevault.tv.model.normalizeKeywordText
+import com.cinevault.tv.model.selectVerifiedKeywordId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -36,6 +43,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -114,7 +123,8 @@ data class PersonDetailBundle(
 data class PagedMediaResult(
     val items: List<MediaItem>,
     val page: Int,
-    val totalPages: Int
+    val totalPages: Int,
+    val totalResults: Int = items.size
 ) {
     val hasMore: Boolean get() = page < totalPages && items.isNotEmpty()
 }
@@ -199,6 +209,12 @@ class TMDBService(
     private val cardChipsCache = LruCache<String, List<CardChip>>(100)
     private val reviewsCache = LruCache<String, List<TitleReview>>(60)
     private val imdbSummaryCache = LruCache<String, ImdbMetaSummary>(80)
+    private val keywordIdCache = ConcurrentHashMap<String, Int>()
+    private val browseTopicCache = ConcurrentHashMap<String, ResolvedBrowseTopic>()
+    private val browseTopicsCacheFile by lazy { File(appContext.filesDir, "browse_topics_cache_v1.json") }
+    private val topicResolveSemaphore = Semaphore(6)
+    @Volatile
+    private var browseTopicsDiskLoadedKey: String? = null
     @Volatile
     private var cachedProviderLogos: Map<Int, String>? = null
 
@@ -314,6 +330,10 @@ class TMDBService(
         cachedProviderLogos = null
         cardChipsCache.evictAll()
         reviewsCache.evictAll()
+        keywordIdCache.clear()
+        browseTopicCache.clear()
+        browseTopicsDiskLoadedKey = null
+        runCatching { browseTopicsCacheFile.delete() }
         inFlightRequests.values.forEach { it.cancel() }
         inFlightRequests.clear()
         _userApiKey.value = trimmed
@@ -342,7 +362,36 @@ class TMDBService(
     private data class PagedMedia(
         val page: Int = 1,
         val results: List<MediaItem> = emptyList(),
-        @SerialName("total_pages") val totalPages: Int = 1
+        @SerialName("total_pages") val totalPages: Int = 1,
+        @SerialName("total_results") val totalResults: Int = 0
+    )
+
+    @Serializable
+    private data class TMDBKeywordSearchItem(
+        val id: Int = 0,
+        val name: String = ""
+    )
+
+    @Serializable
+    private data class TMDBKeywordSearchResponse(
+        val page: Int = 1,
+        val results: List<TMDBKeywordSearchItem> = emptyList()
+    )
+
+    @Serializable
+    private data class CachedBrowseTopicEntry(
+        val topicId: String,
+        val withKeywords: String? = null,
+        val totalCount: Int = 0,
+        val isEligible: Boolean = false
+    )
+
+    @Serializable
+    private data class CachedBrowseTopicsEnvelope(
+        val keyHash: String,
+        val savedAtMillis: Long,
+        val keywordIds: Map<String, Int> = emptyMap(),
+        val topics: Map<String, CachedBrowseTopicEntry> = emptyMap()
     )
 
     @Serializable
@@ -960,7 +1009,8 @@ class TMDBService(
         companyId: Int? = null,
         networkId: Int? = null,
         releaseDateGte: String? = null,
-        releaseDateLte: String? = null
+        releaseDateLte: String? = null,
+        withKeywords: String? = null
     ): PagedMediaResult {
         val normalizedType = when (mediaType) {
             "movie", "tv" -> mediaType
@@ -969,6 +1019,7 @@ class TMDBService(
         val lang = languageCode?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
         val mGenres = movieGenreIds?.trim()?.takeIf { it.isNotEmpty() }
         val tGenres = tvGenreIds?.trim()?.takeIf { it.isNotEmpty() }
+        val keywordsParam = withKeywords?.trim()?.takeIf { it.isNotEmpty() }
         val providers = watchProviderIds?.trim()?.takeIf { it.isNotEmpty() }
         val region = watchRegion?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
             ?: if (providers != null) defaultWatchRegion() else null
@@ -978,13 +1029,14 @@ class TMDBService(
         val dateLte = releaseDateLte?.trim()?.takeIf { it.isNotEmpty() }
         val minVoteKey = minVoteAverage?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
         val safePage = page.coerceAtLeast(1)
-        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage|${providers.orEmpty()}|${region.orEmpty()}|${monetization.orEmpty()}|$minVoteKey|c=${companyId ?: ""}|n=${networkId ?: ""}|g=${dateGte.orEmpty()}|l=${dateLte.orEmpty()}"
+        val cacheKey = "$normalizedType|${lang.orEmpty()}|${mGenres.orEmpty()}|${tGenres.orEmpty()}|$sortMode|$safePage|${providers.orEmpty()}|${region.orEmpty()}|${monetization.orEmpty()}|$minVoteKey|c=${companyId ?: ""}|n=${networkId ?: ""}|g=${dateGte.orEmpty()}|l=${dateLte.orEmpty()}|kw=${keywordsParam.orEmpty()}"
         discoverCache.get(cacheKey)?.let { return it }
 
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val minVotes = when {
             (companyId != null || networkId != null) && sortMode == "top_rated" -> "25"
             providers != null && sortMode == "top_rated" -> "50"
+            keywordsParam != null && sortMode == "top_rated" -> if (lang != null && lang != "en") "20" else "50"
             lang != null && lang != "en" -> "30"
             else -> "100"
         }
@@ -1005,6 +1057,7 @@ class TMDBService(
                     params["vote_count.gte"] = when {
                         companyId != null || networkId != null -> "3"
                         providers != null -> "5"
+                        keywordsParam != null -> "5"
                         lang != null && lang != "en" -> "5"
                         else -> "15"
                     }
@@ -1033,6 +1086,9 @@ class TMDBService(
             if (genreParam != null) {
                 params["with_genres"] = genreParam
             }
+            if (keywordsParam != null) {
+                params["with_keywords"] = keywordsParam
+            }
             if (isTv && networkId != null) {
                 params["with_networks"] = networkId.toString()
             } else if (companyId != null) {
@@ -1050,7 +1106,8 @@ class TMDBService(
             return PagedMediaResult(
                 items = cleaned,
                 page = res.page.coerceAtLeast(safePage),
-                totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50)
+                totalPages = res.totalPages.coerceAtLeast(safePage).coerceAtMost(50),
+                totalResults = if (res.totalResults > 0) res.totalResults else cleaned.size
             )
         }
 
@@ -1086,8 +1143,9 @@ class TMDBService(
                 val movies = moviesPage?.items.orEmpty()
                 val shows = tvPage?.items.orEmpty()
                 val maxTotalPages = maxOf(moviesPage?.totalPages ?: 1, tvPage?.totalPages ?: 1)
+                val combinedTotalResults = (moviesPage?.totalResults ?: 0) + (tvPage?.totalResults ?: 0)
                 if (movies.isEmpty() && shows.isEmpty()) {
-                    return@coroutineScope PagedMediaResult(emptyList(), safePage, safePage)
+                    return@coroutineScope PagedMediaResult(emptyList(), safePage, safePage, 0)
                 }
                 val merged = when (sortMode) {
                     "top_rated" -> (movies + shows).sortedByDescending { it.voteAverage ?: 0.0 }
@@ -1105,7 +1163,8 @@ class TMDBService(
                 PagedMediaResult(
                     items = merged,
                     page = safePage,
-                    totalPages = maxTotalPages
+                    totalPages = maxTotalPages,
+                    totalResults = combinedTotalResults
                 )
             }
         }
@@ -1120,6 +1179,185 @@ class TMDBService(
             discoverCache.put(cacheKey, result)
         }
         return result
+    }
+
+    fun cachedBrowseTopicsSnapshot(): Map<String, ResolvedBrowseTopic> =
+        browseTopicCache.toMap()
+
+    private suspend fun loadBrowseTopicsCacheFromDisk() = withContext(Dispatchers.IO) {
+        val keySnapshot = effectiveKey
+        if (keySnapshot.isEmpty() || browseTopicsDiskLoadedKey == keySnapshot) return@withContext
+        browseTopicsDiskLoadedKey = keySnapshot
+        if (!browseTopicsCacheFile.exists()) return@withContext
+        runCatching {
+            val raw = browseTopicsCacheFile.readText()
+            val envelope = json.decodeFromString<CachedBrowseTopicsEnvelope>(raw)
+            val ageMs = System.currentTimeMillis() - envelope.savedAtMillis
+            if (envelope.keyHash != hashApiKey(keySnapshot) || ageMs > 7L * 24L * 60L * 60L * 1000L) {
+                return@runCatching
+            }
+            envelope.keywordIds.forEach { (term, id) ->
+                keywordIdCache.putIfAbsent(term, id)
+            }
+            envelope.topics.forEach { (topicId, entry) ->
+                browseTopicCache.putIfAbsent(
+                    topicId,
+                    ResolvedBrowseTopic(
+                        topicId = entry.topicId,
+                        withKeywords = entry.withKeywords,
+                        totalCount = entry.totalCount,
+                        isEligible = entry.isEligible
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun saveBrowseTopicsCacheToDisk() = withContext(Dispatchers.IO) {
+        val keySnapshot = effectiveKey
+        if (keySnapshot.isEmpty()) return@withContext
+        runCatching {
+            val envelope = CachedBrowseTopicsEnvelope(
+                keyHash = hashApiKey(keySnapshot),
+                savedAtMillis = System.currentTimeMillis(),
+                keywordIds = keywordIdCache.toMap(),
+                topics = browseTopicCache.mapValues { (_, resolved) ->
+                    CachedBrowseTopicEntry(
+                        topicId = resolved.topicId,
+                        withKeywords = resolved.withKeywords,
+                        totalCount = resolved.totalCount,
+                        isEligible = resolved.isEligible
+                    )
+                }
+            )
+            val tmp = File(appContext.filesDir, "browse_topics_cache_v1.json.tmp")
+            tmp.writeText(json.encodeToString(envelope))
+            if (!tmp.renameTo(browseTopicsCacheFile)) {
+                browseTopicsCacheFile.writeText(json.encodeToString(envelope))
+                tmp.delete()
+            }
+        }
+    }
+
+    /**
+     * Resolves a single TMDB keyword term via /search/keyword, verifies the match strictly,
+     * and caches both hits and verified misses (-1 sentinel) in memory/disk.
+     */
+    suspend fun resolveKeywordId(term: String): Int? {
+        val norm = normalizeKeywordText(term)
+        if (norm.isEmpty() || effectiveKey.isEmpty()) return null
+        keywordIdCache[norm]?.let { cached ->
+            return cached.takeIf { it > 0 }
+        }
+        return coalesceInFlight("kw_search:$norm") {
+            keywordIdCache[norm]?.let { cached ->
+                return@coalesceInFlight cached.takeIf { it > 0 }
+            }
+            val res = try {
+                tmdbGet<TMDBKeywordSearchResponse>(
+                    endpoint = "/search/keyword",
+                    params = mapOf("query" to term.trim(), "page" to "1")
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Transient network error: do not poison cache with a permanent miss.
+                return@coalesceInFlight null
+            }
+            val matchedId = selectVerifiedKeywordId(
+                query = term,
+                candidates = res.results.map { it.id to it.name }
+            )
+            keywordIdCache[norm] = matchedId ?: -1
+            matchedId
+        }
+    }
+
+    /**
+     * Resolves all keyword terms for a Categories topic, combines them (OR `|` / AND `,`),
+     * and checks total TMDB titles across Movies + Series with no other filters.
+     */
+    suspend fun resolveSingleBrowseTopic(topic: BrowseTopicDefinition): ResolvedBrowseTopic {
+        browseTopicCache[topic.id]?.let { return it }
+        loadBrowseTopicsCacheFromDisk()
+        browseTopicCache[topic.id]?.let { return it }
+        return coalesceInFlight("browse_topic:${topic.id}") {
+            browseTopicCache[topic.id]?.let { return@coalesceInFlight it }
+            val uniqueTerms = topic.keywordGroups.flatten().distinctBy { normalizeKeywordText(it) }
+            val resolvedMap = HashMap<String, Int?>(uniqueTerms.size)
+            for (term in uniqueTerms) {
+                val norm = normalizeKeywordText(term)
+                resolvedMap[norm] = resolveKeywordId(term)
+            }
+            val withKeywords = buildTmdbKeywordsParam(topic.keywordGroups, resolvedMap)
+            if (withKeywords == null) {
+                val miss = ResolvedBrowseTopic(
+                    topicId = topic.id,
+                    withKeywords = null,
+                    totalCount = 0,
+                    isEligible = false
+                )
+                browseTopicCache[topic.id] = miss
+                return@coalesceInFlight miss
+            }
+
+            val totalCount = coroutineScope {
+                val movieCountDef = async {
+                    runCatching {
+                        val params = LinkedHashMap<String, String>()
+                        params["include_adult"] = "false"
+                        params["page"] = "1"
+                        params["with_keywords"] = withKeywords
+                        topic.movieGenreIds?.takeIf { it.isNotBlank() }?.let { params["with_genres"] = it }
+                        tmdbGet<PagedMedia>("/discover/movie", params).totalResults
+                    }.getOrDefault(0)
+                }
+                val tvCountDef = async {
+                    runCatching {
+                        val params = LinkedHashMap<String, String>()
+                        params["include_adult"] = "false"
+                        params["page"] = "1"
+                        params["with_keywords"] = withKeywords
+                        topic.tvGenreIds?.takeIf { it.isNotBlank() }?.let { params["with_genres"] = it }
+                        tmdbGet<PagedMedia>("/discover/tv", params).totalResults
+                    }.getOrDefault(0)
+                }
+                movieCountDef.await() + tvCountDef.await()
+            }
+            val resolved = ResolvedBrowseTopic(
+                topicId = topic.id,
+                withKeywords = withKeywords,
+                totalCount = totalCount,
+                isEligible = totalCount >= MIN_TOPIC_TITLE_COUNT
+            )
+            browseTopicCache[topic.id] = resolved
+            resolved
+        }
+    }
+
+    /**
+     * Resolves and verifies all Topics in [groups], using disk cache first and bounded concurrency
+     * for uncached topics so the TMDB rate limit is never hit.
+     */
+    suspend fun loadEligibleBrowseTopics(groups: List<BrowseTopicGroup>): Map<String, ResolvedBrowseTopic> {
+        if (effectiveKey.isEmpty()) return emptyMap()
+        loadBrowseTopicsCacheFromDisk()
+        val allTopics = groups.flatMap { it.topics }
+        val missing = allTopics.filter { !browseTopicCache.containsKey(it.id) }
+        if (missing.isEmpty()) {
+            return browseTopicCache.toMap()
+        }
+        coroutineScope {
+            missing.map { topic ->
+                async {
+                    topicResolveSemaphore.withPermit {
+                        runCatching { resolveSingleBrowseTopic(topic) }
+                    }
+                }
+            }.forEach { it.await() }
+        }
+        saveBrowseTopicsCacheToDisk()
+        return browseTopicCache.toMap()
     }
 
     /**
