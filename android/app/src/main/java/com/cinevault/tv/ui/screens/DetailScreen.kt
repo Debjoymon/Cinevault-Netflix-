@@ -558,8 +558,8 @@ fun DetailScreen(
                 tmdb.resolveImdbId(
                     tmdbId = item.id,
                     mediaType = item.resolvedMediaType,
-                    title = resolvedTitle,
-                    year = resolvedYear
+                    title = movieDetail?.title ?: showDetail?.name ?: item.displayTitle,
+                    year = movieDetail?.year ?: showDetail?.year ?: item.year
                 )
             }
                 .getOrNull()
