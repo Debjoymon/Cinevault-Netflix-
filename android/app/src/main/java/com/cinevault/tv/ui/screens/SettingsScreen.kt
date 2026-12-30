@@ -60,6 +60,7 @@ import com.cinevault.tv.network.AppUpdateCheckResult
 import com.cinevault.tv.network.AppUpdateChecker
 import com.cinevault.tv.network.AppUpdateInfo
 import com.cinevault.tv.network.CompanionSetupServer
+import com.cinevault.tv.network.DnsProvider
 import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
@@ -97,6 +98,7 @@ fun SettingsScreen(
     val speedMeterStore = app.speedMeterSettingsStore
     val playbackCacheStore = app.playbackCacheSettingsStore
     val appUpdateStore = app.appUpdateSettingsStore
+    val dnsStore = app.dnsSettingsStore
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val activeProfileId by store.activeProfileId.collectAsState()
@@ -141,13 +143,27 @@ fun SettingsScreen(
     }
     var showPlatformsDialog by remember { mutableStateOf(false) }
     var showLicencesDialog by remember { mutableStateOf(false) }
+    val dnsProvider by dnsStore.provider.collectAsState()
+    val customDohUrl by dnsStore.customDohUrl.collectAsState()
+    var showDnsDialog by remember { mutableStateOf(false) }
+    var showCustomDnsDialog by remember { mutableStateOf(false) }
+    var isTestingDns by remember { mutableStateOf(false) }
+    var dnsTestStatusText by remember {
+        mutableStateOf("Verify that the selected DNS resolves TMDB & add-ons.")
+    }
+    val dnsRowFocus = remember { FocusRequester() }
+    var dnsRowFocused by remember { mutableStateOf(false) }
     val autoCheckUpdatesEnabled by appUpdateStore.autoCheckEnabled.collectAsState()
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateCheckStatusText by remember { mutableStateOf<String?>(null) }
     var manualUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     val updateCheckRowFocus = remember { FocusRequester() }
     var updateCheckRowFocused by remember { mutableStateOf(false) }
-    val hasActiveSettingsDialog = showLicencesDialog || showPlatformsDialog || manualUpdateInfo != null
+    val hasActiveSettingsDialog = showLicencesDialog ||
+        showPlatformsDialog ||
+        showDnsDialog ||
+        showCustomDnsDialog ||
+        manualUpdateInfo != null
 
     val statusMessageState = remember { mutableStateOf<String?>(null) }
     val isSuccessState = remember { mutableStateOf(false) }
@@ -227,8 +243,10 @@ fun SettingsScreen(
     val activeCategory: SettingsCategory = selectedCategory
     val categorySubtitle: (SettingsCategory) -> String = { cat ->
         when (cat) {
-            SettingsCategory.APPEARANCE ->
-                if (autoplayPreviews) "Previews On" else "Previews Off"
+            SettingsCategory.APPEARANCE -> {
+                val previewPart = if (autoplayPreviews) "Previews On" else "Previews Off"
+                if (dnsProvider != DnsProvider.SYSTEM) "$previewPart · ${dnsProvider.shortLabel}" else previewPart
+            }
             SettingsCategory.PLAYBACK -> {
                 val subLangPart = when {
                     preferredSubLanguages.isNotEmpty() -> {
@@ -537,6 +555,28 @@ fun SettingsScreen(
                 platformsRowFocusRequester = platformsRowFocus,
                 onPlatformsRowFocusChanged = { platformsRowFocused = it },
                 onOpenPlatformsSettings = { showPlatformsDialog = true },
+                activeDnsProvider = dnsProvider,
+                customDohUrl = customDohUrl,
+                dnsRowFocusRequester = dnsRowFocus,
+                onDnsRowFocusChanged = { dnsRowFocused = it },
+                onOpenDnsPicker = { showDnsDialog = true },
+                dnsTestStatusText = dnsTestStatusText,
+                isTestingDns = isTestingDns,
+                onTestDns = {
+                    if (!isTestingDns) {
+                        isTestingDns = true
+                        dnsTestStatusText = "Testing ${dnsProvider.shortLabel} DNS…"
+                        scope.launch {
+                            val res = app.appDnsResolver.testActiveDns()
+                            dnsTestStatusText = if (res.success) {
+                                "${res.providerLabel} connected · ${res.latencyMs} ms (${res.resolvedIp})"
+                            } else {
+                                "${res.providerLabel} failed: ${res.errorMessage}"
+                            }
+                            isTestingDns = false
+                        }
+                    }
+                },
                 firstItemFocusRequester = if (onSwitchProfile == null) detailFirstItemFocus else null,
                 sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.APPEARANCE)
             )
@@ -675,6 +715,83 @@ fun SettingsScreen(
                         requestFocusUntilFocused(
                             focusRequester = licencesRowFocus,
                             isFocused = { licencesRowFocused },
+                            maxAttempts = 24
+                        )
+                    }
+                }
+            )
+        }
+
+        if (showDnsDialog) {
+            SettingsChoiceDialog(
+                title = "Private DNS (DoH)",
+                description = "Encrypt DNS lookups with DNS-over-HTTPS across TMDB, add-ons, streams, and updates. Falls back to system DNS if unreachable.",
+                options = DnsProvider.entries.map { option ->
+                    val hostHint = option.dohUrl?.removePrefix("https://")?.substringBefore('/')
+                    val desc = when {
+                        option == DnsProvider.CUSTOM && customDohUrl.isNotBlank() -> customDohUrl
+                        hostHint != null -> "${option.description} ($hostHint)"
+                        else -> option.description
+                    }
+                    SettingsChoiceOption(
+                        value = option,
+                        label = option.label,
+                        description = desc
+                    )
+                },
+                selectedValue = dnsProvider,
+                onSelect = { selected ->
+                    showDnsDialog = false
+                    if (selected == DnsProvider.CUSTOM) {
+                        showCustomDnsDialog = true
+                    } else {
+                        dnsStore.setProvider(selected)
+                        app.onDnsSettingsChanged()
+                        dnsTestStatusText = "Switched to ${selected.shortLabel}. Tap to test connection."
+                        scope.launch {
+                            requestFocusUntilFocused(
+                                focusRequester = dnsRowFocus,
+                                isFocused = { dnsRowFocused },
+                                maxAttempts = 24
+                            )
+                        }
+                    }
+                },
+                onDismiss = {
+                    showDnsDialog = false
+                    scope.launch {
+                        requestFocusUntilFocused(
+                            focusRequester = dnsRowFocus,
+                            isFocused = { dnsRowFocused },
+                            maxAttempts = 24
+                        )
+                    }
+                }
+            )
+        }
+
+        if (showCustomDnsDialog) {
+            CustomDohUrlDialog(
+                initialUrl = customDohUrl,
+                onSave = { url ->
+                    showCustomDnsDialog = false
+                    dnsStore.setCustomDohUrl(url)
+                    app.onDnsSettingsChanged()
+                    dnsTestStatusText = "Custom DoH saved. Tap to test connection."
+                    scope.launch {
+                        requestFocusUntilFocused(
+                            focusRequester = dnsRowFocus,
+                            isFocused = { dnsRowFocused },
+                            maxAttempts = 24
+                        )
+                    }
+                },
+                onDismiss = {
+                    showCustomDnsDialog = false
+                    scope.launch {
+                        requestFocusUntilFocused(
+                            focusRequester = dnsRowFocus,
+                            isFocused = { dnsRowFocused },
                             maxAttempts = 24
                         )
                     }

@@ -12,7 +12,8 @@ import com.cinevault.tv.data.LibraryStore
 import com.cinevault.tv.data.StreamingPlatformPreferencesStore
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.WatchNextManager
-import com.cinevault.tv.network.Ipv4PreferredDns
+import com.cinevault.tv.network.AppDnsResolver
+import com.cinevault.tv.network.DnsSettingsStore
 import com.cinevault.tv.network.NetworkMonitor
 import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.player.AudioSettingsStore
@@ -37,7 +38,7 @@ import java.util.concurrent.TimeUnit
 class CineVaultApplication : Application(), ImageLoaderFactory {
     val baseOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .dns(Ipv4PreferredDns())
+            .dns(appDnsResolver)
             .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
             .dispatcher(Dispatcher().apply {
@@ -91,6 +92,13 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     val playbackCacheSettingsStore: PlaybackCacheSettingsStore by lazy { PlaybackCacheSettingsStore(this) }
     val platformPreferencesStore: StreamingPlatformPreferencesStore by lazy { StreamingPlatformPreferencesStore(this) }
     val appUpdateSettingsStore: AppUpdateSettingsStore by lazy { AppUpdateSettingsStore(this) }
+    val dnsSettingsStore: DnsSettingsStore by lazy { DnsSettingsStore(this) }
+    val appDnsResolver: AppDnsResolver by lazy { AppDnsResolver(dnsSettingsStore) }
+
+    fun onDnsSettingsChanged() {
+        appDnsResolver.invalidateCache()
+        runCatching { baseOkHttpClient.connectionPool.evictAll() }
+    }
 
     private val appWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
