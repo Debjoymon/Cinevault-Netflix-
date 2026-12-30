@@ -46,6 +46,41 @@ enum class AudioDecoderMode(
     }
 }
 
+enum class AudioOutputMode(
+    val prefValue: String,
+    val label: String,
+    val shortLabel: String,
+    val description: String
+) {
+    PASSTHROUGH(
+        prefValue = "passthrough",
+        label = "Passthrough (HDMI)",
+        shortLabel = "Passthrough",
+        description = "Sends compressed surround audio (AC-3, E-AC-3, DTS, Atmos) directly over HDMI to your TV or receiver."
+    ),
+    PCM(
+        prefValue = "pcm",
+        label = "PCM (Multi-Channel)",
+        shortLabel = "PCM",
+        description = "Decodes audio to PCM on the device for TV speakers and wide compatibility."
+    ),
+    STEREO(
+        prefValue = "stereo",
+        label = "Stereo (2.0 Downmix)",
+        shortLabel = "Stereo",
+        description = "Forces 2.0 Stereo PCM output for TV boxes that play no sound on 5.1 or 7.1 tracks."
+    );
+
+    val isPassthrough: Boolean get() = this == PASSTHROUGH
+    val isForcedStereo: Boolean get() = this == STEREO
+
+    companion object {
+        fun fromPref(value: String?, legacyPassthroughEnabled: Boolean = true): AudioOutputMode =
+            entries.firstOrNull { it.prefValue == value }
+                ?: if (legacyPassthroughEnabled) PASSTHROUGH else PCM
+    }
+}
+
 class AudioSettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -54,9 +89,15 @@ class AudioSettingsStore(context: Context) {
     )
     val decoderMode: StateFlow<AudioDecoderMode> = _decoderMode.asStateFlow()
 
-    private val _passthroughEnabled = MutableStateFlow(
-        prefs.getBoolean(KEY_PASSTHROUGH_ENABLED, true)
+    private val initialOutputMode = AudioOutputMode.fromPref(
+        value = prefs.getString(KEY_AUDIO_OUTPUT_MODE, null),
+        legacyPassthroughEnabled = prefs.getBoolean(KEY_PASSTHROUGH_ENABLED, true)
     )
+
+    private val _outputMode = MutableStateFlow(initialOutputMode)
+    val outputMode: StateFlow<AudioOutputMode> = _outputMode.asStateFlow()
+
+    private val _passthroughEnabled = MutableStateFlow(initialOutputMode.isPassthrough)
     val passthroughEnabled: StateFlow<Boolean> = _passthroughEnabled.asStateFlow()
 
     fun setDecoderMode(mode: AudioDecoderMode) {
@@ -65,15 +106,24 @@ class AudioSettingsStore(context: Context) {
         prefs.edit().putString(KEY_DECODER_MODE, mode.prefValue).apply()
     }
 
+    fun setOutputMode(mode: AudioOutputMode) {
+        if (_outputMode.value == mode) return
+        _outputMode.value = mode
+        _passthroughEnabled.value = mode.isPassthrough
+        prefs.edit()
+            .putString(KEY_AUDIO_OUTPUT_MODE, mode.prefValue)
+            .putBoolean(KEY_PASSTHROUGH_ENABLED, mode.isPassthrough)
+            .apply()
+    }
+
     fun setPassthroughEnabled(enabled: Boolean) {
-        if (_passthroughEnabled.value == enabled) return
-        _passthroughEnabled.value = enabled
-        prefs.edit().putBoolean(KEY_PASSTHROUGH_ENABLED, enabled).apply()
+        setOutputMode(if (enabled) AudioOutputMode.PASSTHROUGH else AudioOutputMode.PCM)
     }
 
     companion object {
         private const val PREFS_NAME = "cinevault_player_prefs"
         private const val KEY_DECODER_MODE = "audio_decoder_mode"
+        private const val KEY_AUDIO_OUTPUT_MODE = "audio_output_mode"
         private const val KEY_PASSTHROUGH_ENABLED = "audio_passthrough_enabled"
     }
 }

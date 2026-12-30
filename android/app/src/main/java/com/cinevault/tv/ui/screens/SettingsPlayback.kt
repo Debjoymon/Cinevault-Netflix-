@@ -25,12 +25,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.AudioOutputMode
 import com.cinevault.tv.player.AudioSettingsStore
 import com.cinevault.tv.player.HdrToSdrMode
 import com.cinevault.tv.player.LibassRenderMode
@@ -103,12 +106,13 @@ internal fun LazyListScope.settingsPlaybackSection(
     detailsTrailerEnabled: Boolean,
     hdrToSdrMode: HdrToSdrMode,
     audioDecoderMode: AudioDecoderMode,
-    passthroughEnabled: Boolean,
+    audioOutputMode: AudioOutputMode,
     libassEnabled: Boolean,
     libassRenderMode: LibassRenderMode,
     preferredSubLanguages: List<String>,
     subtitlesOffByDefault: Boolean,
     onlyShowPreferredSubtitles: Boolean,
+    autoSyncExternalSubtitles: Boolean,
     subtitleStyleConfig: SubtitleStyleConfig,
     speedMeterEnabled: Boolean,
     speedMeterSize: SpeedMeterSize,
@@ -391,17 +395,45 @@ internal fun LazyListScope.settingsPlaybackSection(
             }
         }
 
-        item(key = "playback_audio_passthrough") {
-            SettingsSwitchRow(
-                title = "Passthrough",
-                description = if (passthroughEnabled) {
-                    "Sends compressed audio (such as AC-3 and E-AC-3) directly over HDMI when supported by your TV or receiver"
-                } else {
-                    "Off: decodes audio to PCM on the device for TV speakers or compatibility"
-                },
-                checked = passthroughEnabled,
-                onCheckedChange = { enabled -> audioStore.setPassthroughEnabled(enabled) }
+        item(key = "playback_audio_output_mode") {
+            var showOutputDialog by remember { mutableStateOf(false) }
+            val rowFocus = remember { FocusRequester() }
+            var rowFocused by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            SettingsRow(
+                title = "Audio output",
+                description = audioOutputMode.description,
+                value = audioOutputMode.shortLabel,
+                icon = Icons.Default.Speaker,
+                onClick = { showOutputDialog = true },
+                onFocusStateChange = { rowFocused = it },
+                modifier = Modifier.focusRequester(rowFocus)
             )
+            if (showOutputDialog) {
+                SettingsChoiceDialog(
+                    title = "Audio output",
+                    description = "Choose HDMI passthrough for AVRs/soundbars, PCM for standard TV speakers, or Stereo 2.0 for TV boxes that output silence on 5.1/7.1 tracks.",
+                    options = AudioOutputMode.entries.map { mode ->
+                        SettingsChoiceOption(
+                            value = mode,
+                            label = mode.label,
+                            description = mode.description
+                        )
+                    },
+                    selectedValue = audioOutputMode,
+                    onSelect = { mode -> audioStore.setOutputMode(mode) },
+                    onDismiss = {
+                        showOutputDialog = false
+                        scope.launch {
+                            requestFocusUntilFocused(
+                                focusRequester = rowFocus,
+                                isFocused = { rowFocused },
+                                maxAttempts = 24
+                            )
+                        }
+                    }
+                )
+            }
         }
 
         item(key = "playback_ffmpeg_status") {
@@ -567,6 +599,20 @@ internal fun LazyListScope.settingsPlaybackSection(
                 },
                 checked = onlyShowPreferredSubtitles,
                 onCheckedChange = { enabled -> subtitleStore.setOnlyShowPreferredLanguages(enabled) }
+            )
+        }
+
+        item(key = "playback_sub_auto_sync") {
+            SettingsSwitchRow(
+                title = "Auto-sync addon subtitles",
+                description = if (autoSyncExternalSubtitles) {
+                    "On: automatically aligns external addon subtitles to the video's embedded subtitle timing when available"
+                } else {
+                    "Off: external addon subtitles start at 0.0s offset (you can still use Auto-Sync or Live Timing anytime)"
+                },
+                checked = autoSyncExternalSubtitles,
+                onCheckedChange = { enabled -> subtitleStore.setAutoSyncExternalSubtitles(enabled) },
+                icon = Icons.Default.AutoFixHigh
             )
         }
 

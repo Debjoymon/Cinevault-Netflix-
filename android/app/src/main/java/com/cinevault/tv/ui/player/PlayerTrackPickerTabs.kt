@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.AudioOutputMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.ExoTrackOption
 import com.cinevault.tv.player.SUBTITLE_OFFSET_STEP_MS
@@ -63,13 +66,16 @@ internal fun AudioTrackPickerTabContent(
     audioListState: LazyListState,
     initialAudioIdx: Int,
     currentDecoderMode: AudioDecoderMode,
+    currentOutputMode: AudioOutputMode,
     isSoftwareAudioDecoder: Boolean,
     isFfmpegAudioDecoder: Boolean,
     ffmpegAvailable: Boolean,
     audioTabFocus: FocusRequester,
     firstAudioFocus: FocusRequester,
     initialSelectedAudioFocus: FocusRequester,
+    firstOutputFocus: FocusRequester,
     firstDecoderFocus: FocusRequester,
+    onSelectOutputMode: (AudioOutputMode) -> Unit,
     onSelectDecoderMode: (AudioDecoderMode) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -167,7 +173,7 @@ internal fun AudioTrackPickerTabContent(
                                 if (idx == 0) up = audioTabFocus
                                 left = FocusRequester.Cancel
                                 right = FocusRequester.Cancel
-                                if (isLastAudioRow) down = firstDecoderFocus
+                                if (isLastAudioRow) down = firstOutputFocus
                             }
                     )
                 }
@@ -176,7 +182,7 @@ internal fun AudioTrackPickerTabContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Glass hairline + Decoder selector pinned cleanly at bottom of Audio tab
+        // Glass hairline + Output & Decoder selectors pinned cleanly at bottom of Audio tab
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -189,6 +195,37 @@ internal fun AudioTrackPickerTabContent(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
+            Text(
+                text = "OUTPUT",
+                color = CineTextSecondary,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                val outputModes = AudioOutputMode.entries
+                outputModes.forEachIndexed { idx, mode ->
+                    GlassDrawerChip(
+                        text = mode.shortLabel,
+                        isSelected = currentOutputMode == mode,
+                        onClick = { onSelectOutputMode(mode) },
+                        modifier = Modifier
+                            .then(if (idx == 0) Modifier.focusRequester(firstOutputFocus) else Modifier)
+                            .focusProperties {
+                                if (audioTracks.isEmpty()) up = audioTabFocus
+                                if (idx == 0) left = FocusRequester.Cancel
+                                if (idx == outputModes.lastIndex) right = FocusRequester.Cancel
+                                down = firstDecoderFocus
+                            }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
             Text(
                 text = "DECODER",
                 color = CineTextSecondary,
@@ -209,6 +246,7 @@ internal fun AudioTrackPickerTabContent(
                         modifier = Modifier
                             .then(if (idx == 0) Modifier.focusRequester(firstDecoderFocus) else Modifier)
                             .focusProperties {
+                                up = firstOutputFocus
                                 if (idx == 0) left = FocusRequester.Cancel
                                 if (idx == decoderModes.lastIndex) right = FocusRequester.Cancel
                                 down = FocusRequester.Cancel
@@ -230,6 +268,8 @@ internal fun SubtitleTrackPickerTabContent(
     hasSelectedSubtitle: Boolean,
     selectedExternalId: String?,
     subtitleOffsetMs: Long,
+    canAutoSync: Boolean,
+    isAutoSyncing: Boolean,
     isLoadingExternalSubtitle: Boolean,
     isLoadingExternalSubtitlesList: Boolean,
     preferredSubLanguages: List<String>,
@@ -243,6 +283,7 @@ internal fun SubtitleTrackPickerTabContent(
     initialExternalSubId: String?,
     subtitlesTabFocus: FocusRequester,
     preferredFilterFocus: FocusRequester,
+    timingStripButtonFocus: FocusRequester,
     subtitleSettingsButtonFocus: FocusRequester,
     syncMinusFocus: FocusRequester,
     syncPlusFocus: FocusRequester,
@@ -250,11 +291,13 @@ internal fun SubtitleTrackPickerTabContent(
     firstSubtitleFocus: FocusRequester,
     initialSelectedSubtitleFocus: FocusRequester,
     onToggleShowAllLanguages: () -> Unit,
+    onOpenTimingStrip: () -> Unit,
+    onAutoSyncSubtitles: () -> Unit,
     onOpenSubtitleSettings: () -> Unit,
     onFocusSubtitlesFirstRow: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top action row: Show All (when filtered) right next to Subtitle Style
+        // Top action row: Show All (when filtered) + Live Timing Strip + Subtitle Style
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
@@ -272,13 +315,27 @@ internal fun SubtitleTrackPickerTabContent(
                         .focusProperties {
                             up = subtitlesTabFocus
                             left = FocusRequester.Cancel
-                            right = subtitleSettingsButtonFocus
+                            right = timingStripButtonFocus
                             down = syncMinusFocus
                         }
                 )
             }
             GlassDrawerChip(
-                text = "Subtitle Style",
+                text = "Timing",
+                icon = Icons.Default.Schedule,
+                isSelected = subtitleOffsetMs != 0L,
+                onClick = onOpenTimingStrip,
+                modifier = Modifier
+                    .focusRequester(timingStripButtonFocus)
+                    .focusProperties {
+                        up = subtitlesTabFocus
+                        left = if (showPreferredChip) preferredFilterFocus else FocusRequester.Cancel
+                        right = subtitleSettingsButtonFocus
+                        down = syncMinusFocus
+                    }
+            )
+            GlassDrawerChip(
+                text = "Style",
                 icon = Icons.Default.Tune,
                 isSelected = false,
                 onClick = onOpenSubtitleSettings,
@@ -286,14 +343,14 @@ internal fun SubtitleTrackPickerTabContent(
                     .focusRequester(subtitleSettingsButtonFocus)
                     .focusProperties {
                         up = subtitlesTabFocus
-                        left = if (showPreferredChip) preferredFilterFocus else FocusRequester.Cancel
+                        left = timingStripButtonFocus
                         right = FocusRequester.Cancel
                         down = syncMinusFocus
                     }
             )
         }
 
-        // Subtitle Sync row (-30.0s to +30.0s in 0.5s steps; positive = later, negative = earlier)
+        // Subtitle Sync row (-30.0s to +30.0s in 0.5s steps + optional 1-click Auto-Sync)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -305,13 +362,40 @@ internal fun SubtitleTrackPickerTabContent(
                 .border(1.dp, GlassRowBorder, RoundedCornerShape(10.dp))
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            Text(
-                text = "Sync",
-                color = CineTextSecondary,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
+            if (canAutoSync) {
+                GlassDrawerChip(
+                    text = if (isAutoSyncing) "Syncing…" else "Auto",
+                    icon = Icons.Default.AutoFixHigh,
+                    isSelected = isAutoSyncing,
+                    horizontalPadding = 7.dp,
+                    verticalPadding = 5.dp,
+                    onClick = { if (!isAutoSyncing) onAutoSyncSubtitles() },
+                    modifier = Modifier
+                        .focusProperties {
+                            up = if (showPreferredChip) preferredFilterFocus else timingStripButtonFocus
+                            left = FocusRequester.Cancel
+                            right = syncMinusFocus
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                            ) {
+                                onFocusSubtitlesFirstRow()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                )
+            } else {
+                Text(
+                    text = "Sync",
+                    color = CineTextSecondary,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -325,8 +409,8 @@ internal fun SubtitleTrackPickerTabContent(
                     modifier = Modifier
                         .focusRequester(syncMinusFocus)
                         .focusProperties {
-                            up = if (showPreferredChip) preferredFilterFocus else subtitleSettingsButtonFocus
-                            left = FocusRequester.Cancel
+                            up = timingStripButtonFocus
+                            if (!canAutoSync) left = FocusRequester.Cancel
                             right = syncPlusFocus
                         }
                         .onPreviewKeyEvent { event ->

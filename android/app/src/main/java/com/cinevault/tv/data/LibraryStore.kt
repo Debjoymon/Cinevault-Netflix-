@@ -80,12 +80,14 @@ class LibraryStore(
             _dismissedIds.value = emptySet()
             _watchedEpisodes.value = emptySet()
             _lastPlayedStreams.value = emptyMap()
+            _titleZoomFill.value = emptyMap()
             entriesDirty = false
             recentDirty = false
             continueDirty = false
             searchesDirty = false
             watchedEpisodesDirty = false
             lastPlayedStreamsDirty = false
+            titleZoomFillDirty = false
             _isHydrated.value = false
             switchGeneration
         }
@@ -98,6 +100,7 @@ class LibraryStore(
             val loadedDismissed = loadDismissed(newSuffix)
             val loadedWatchedEpisodes = loadWatchedEpisodes(newSuffix)
             val loadedLastPlayed = loadLastPlayedStreams(newSuffix)
+            val loadedTitleZoomFill = loadTitleZoomFill(newSuffix)
             val watchNextSnapshot: List<PlaybackProgressItem>? = synchronized(stateLock) {
                 if (switchGeneration != gen) {
                     null
@@ -109,6 +112,7 @@ class LibraryStore(
                     _dismissedIds.value = loadedDismissed
                     if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
                     if (!lastPlayedStreamsDirty) _lastPlayedStreams.value = loadedLastPlayed
+                    if (!titleZoomFillDirty) _titleZoomFill.value = loadedTitleZoomFill
                     _isHydrated.value = true
                     _continueWatching.value
                 }
@@ -134,6 +138,7 @@ class LibraryStore(
     private var addonsDirty = false
     private var watchedEpisodesDirty = false
     private var lastPlayedStreamsDirty = false
+    private var titleZoomFillDirty = false
 
     private val entriesKey get() = "cinevault.tv.library.entries.v1" + suffix
     private val recentKey get() = "cinevault.tv.library.recent.v1" + suffix
@@ -142,6 +147,7 @@ class LibraryStore(
     private val addonsKey = "cinevault.tv.addons.v1"
     private val watchedEpisodesKey get() = "cinevault.tv.library.watchedEpisodes.v1" + suffix
     private val lastPlayedStreamsKey get() = "cinevault.tv.library.lastPlayedStreams.v1" + suffix
+    private val titleZoomFillKey get() = "cinevault.tv.library.titleZoomFill.v1" + suffix
 
     private val _entries = MutableStateFlow<Map<String, LibraryEntry>>(emptyMap())
     val entries: StateFlow<Map<String, LibraryEntry>> = _entries.asStateFlow()
@@ -167,6 +173,8 @@ class LibraryStore(
     private val _lastPlayedStreams = MutableStateFlow<Map<String, LastPlayedStreamRecord>>(emptyMap())
     val lastPlayedStreams: StateFlow<Map<String, LastPlayedStreamRecord>> = _lastPlayedStreams.asStateFlow()
 
+    private val _titleZoomFill = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
     private val _isHydrated = MutableStateFlow(false)
     val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
 
@@ -181,6 +189,7 @@ class LibraryStore(
             val loadedDismissed = loadDismissed(initSuffix)
             val loadedWatchedEpisodes = loadWatchedEpisodes(initSuffix)
             val loadedLastPlayed = loadLastPlayedStreams(initSuffix)
+            val loadedTitleZoomFill = loadTitleZoomFill(initSuffix)
             synchronized(stateLock) {
                 if (!addonsDirty) _addons.value = loadedAddons
                 if (switchGeneration == initGen) {
@@ -191,6 +200,7 @@ class LibraryStore(
                     _dismissedIds.value = loadedDismissed
                     if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
                     if (!lastPlayedStreamsDirty) _lastPlayedStreams.value = loadedLastPlayed
+                    if (!titleZoomFillDirty) _titleZoomFill.value = loadedTitleZoomFill
                     _isHydrated.value = true
                 }
             }
@@ -234,6 +244,11 @@ class LibraryStore(
     private fun loadLastPlayedStreams(targetSuffix: String = suffix): Map<String, LastPlayedStreamRecord> = runCatching {
         prefs.getString("cinevault.tv.library.lastPlayedStreams.v1$targetSuffix", null)
             ?.let { json.decodeFromString<Map<String, LastPlayedStreamRecord>>(it) }
+    }.getOrNull() ?: emptyMap()
+
+    private fun loadTitleZoomFill(targetSuffix: String = suffix): Map<String, Boolean> = runCatching {
+        prefs.getString("cinevault.tv.library.titleZoomFill.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<Map<String, Boolean>>(it) }
     }.getOrNull() ?: emptyMap()
 
     private fun persistEntries(map: Map<String, LibraryEntry>) {
@@ -282,6 +297,40 @@ class LibraryStore(
         val snapshot = map.toMap()
         val key = lastPlayedStreamsKey
         ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
+    }
+
+    private fun persistTitleZoomFill(map: Map<String, Boolean>) {
+        synchronized(stateLock) { titleZoomFillDirty = true }
+        val snapshot = map.toMap()
+        val key = titleZoomFillKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
+    }
+
+    fun isTitleZoomedFill(tmdbId: Int, mediaType: MediaType): Boolean {
+        if (tmdbId <= 0) return false
+        return _titleZoomFill.value["${mediaType.rawValue}:$tmdbId"] == true
+    }
+
+    fun setTitleZoomedFill(tmdbId: Int, mediaType: MediaType, zoomedFill: Boolean) {
+        if (tmdbId <= 0) return
+        val key = "${mediaType.rawValue}:$tmdbId"
+        val current = _titleZoomFill.value
+        val updated = LinkedHashMap<String, Boolean>(current.size + 1)
+        updated.putAll(current)
+        if (zoomedFill) {
+            updated.remove(key)
+            updated[key] = true
+        } else {
+            updated.remove(key)
+        }
+        val trimmed = if (updated.size > 200) {
+            updated.entries.toList().takeLast(200).associate { it.key to it.value }
+        } else {
+            updated
+        }
+        if (trimmed == current) return
+        _titleZoomFill.value = trimmed
+        persistTitleZoomFill(trimmed)
     }
 
     fun lastPlayedStreamKey(tmdbId: Int, mediaType: MediaType, season: Int?, episode: Int?): String =

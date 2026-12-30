@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.AudioOutputMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.SubtitleSettingsStore
@@ -75,6 +76,7 @@ internal fun AudioSubtitleSwitcherDialog(
     engine: CineVaultExoEngine,
     initialTab: Int = 0,
     currentDecoderMode: AudioDecoderMode,
+    currentOutputMode: AudioOutputMode = AudioOutputMode.PASSTHROUGH,
     subtitleSettings: SubtitleSettingsStore,
     subtitleStyleConfig: SubtitleStyleConfig,
     preferredSubLanguages: List<String> = emptyList(),
@@ -82,7 +84,9 @@ internal fun AudioSubtitleSwitcherDialog(
     onlyShowPreferredSubtitles: Boolean = false,
     isLoadingExternalSubtitlesList: Boolean = false,
     onRefreshExternalSubtitles: (() -> Unit)? = null,
+    onSelectOutputMode: (AudioOutputMode) -> Unit = {},
     onSelectDecoderMode: (AudioDecoderMode) -> Unit,
+    onOpenTimingStrip: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val audioTracks by engine.audioTracks.collectAsState()
@@ -91,6 +95,8 @@ internal fun AudioSubtitleSwitcherDialog(
     val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
     val selectedExternalId by engine.selectedExternalSubtitleId.collectAsState()
     val subtitleOffsetMs by engine.subtitleOffsetMs.collectAsState()
+    val canAutoSync by engine.canAutoSyncExternalSubtitle.collectAsState()
+    val isAutoSyncing by engine.isAutoSyncingSubtitles.collectAsState()
     val isLoadingExternalSubtitle by engine.isLoadingExternalSubtitle.collectAsState()
     val isSoftwareAudioDecoder by engine.isSoftwareAudioDecoder.collectAsState()
     val isFfmpegAudioDecoder by engine.isFfmpegAudioDecoder.collectAsState()
@@ -158,10 +164,12 @@ internal fun AudioSubtitleSwitcherDialog(
     val initialSelectedAudioFocus = remember { FocusRequester() }
     val firstSubtitleFocus = remember { FocusRequester() }
     val initialSelectedSubtitleFocus = remember { FocusRequester() }
+    val timingStripButtonFocus = remember { FocusRequester() }
     val subtitleSettingsButtonFocus = remember { FocusRequester() }
     val syncMinusFocus = remember { FocusRequester() }
     val syncPlusFocus = remember { FocusRequester() }
     val syncResetFocus = remember { FocusRequester() }
+    val firstOutputFocus = remember { FocusRequester() }
     val firstDecoderFocus = remember { FocusRequester() }
 
     fun closeSubtitleSettings() {
@@ -218,13 +226,15 @@ internal fun AudioSubtitleSwitcherDialog(
 
     fun focusSubtitlesActionBar() {
         scope.launch {
-            val target = if (showPreferredChip) preferredFilterFocus else subtitleSettingsButtonFocus
+            val target = if (showPreferredChip) preferredFilterFocus else timingStripButtonFocus
             if (!requestFocusWithRetry(focusRequester = target, maxAttempts = 6)) {
-                if (!requestFocusWithRetry(focusRequester = syncMinusFocus, maxAttempts = 6)) {
-                    if (subtitleListState.firstVisibleItemIndex > 0) {
-                        subtitleListState.scrollToItem(0)
+                if (!requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 6)) {
+                    if (!requestFocusWithRetry(focusRequester = syncMinusFocus, maxAttempts = 6)) {
+                        if (subtitleListState.firstVisibleItemIndex > 0) {
+                            subtitleListState.scrollToItem(0)
+                        }
+                        requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
                     }
-                    requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
                 }
             }
         }
@@ -247,10 +257,10 @@ internal fun AudioSubtitleSwitcherDialog(
                 }
                 val focused = requestFocusWithRetry(focusRequester = firstAudioFocus, maxAttempts = 6)
                 if (!focused) {
-                    requestFocusWithRetry(focusRequester = firstDecoderFocus, maxAttempts = 4)
+                    requestFocusWithRetry(focusRequester = firstOutputFocus, maxAttempts = 4)
                 }
             } else {
-                requestFocusWithRetry(focusRequester = firstDecoderFocus, maxAttempts = 6)
+                requestFocusWithRetry(focusRequester = firstOutputFocus, maxAttempts = 6)
             }
         }
     }
@@ -512,13 +522,16 @@ internal fun AudioSubtitleSwitcherDialog(
                             audioListState = audioListState,
                             initialAudioIdx = initialAudioIdx,
                             currentDecoderMode = currentDecoderMode,
+                            currentOutputMode = currentOutputMode,
                             isSoftwareAudioDecoder = isSoftwareAudioDecoder,
                             isFfmpegAudioDecoder = isFfmpegAudioDecoder,
                             ffmpegAvailable = ffmpegAvailable,
                             audioTabFocus = audioTabFocus,
                             firstAudioFocus = firstAudioFocus,
                             initialSelectedAudioFocus = initialSelectedAudioFocus,
+                            firstOutputFocus = firstOutputFocus,
                             firstDecoderFocus = firstDecoderFocus,
+                            onSelectOutputMode = onSelectOutputMode,
                             onSelectDecoderMode = onSelectDecoderMode,
                             onDismiss = onDismiss
                         )
@@ -531,6 +544,8 @@ internal fun AudioSubtitleSwitcherDialog(
                             hasSelectedSubtitle = hasSelectedSubtitle,
                             selectedExternalId = selectedExternalId,
                             subtitleOffsetMs = subtitleOffsetMs,
+                            canAutoSync = canAutoSync,
+                            isAutoSyncing = isAutoSyncing,
                             isLoadingExternalSubtitle = isLoadingExternalSubtitle,
                             isLoadingExternalSubtitlesList = isLoadingExternalSubtitlesList,
                             preferredSubLanguages = preferredSubLanguages,
@@ -544,6 +559,7 @@ internal fun AudioSubtitleSwitcherDialog(
                             initialExternalSubId = initialExternalSubId,
                             subtitlesTabFocus = subtitlesTabFocus,
                             preferredFilterFocus = preferredFilterFocus,
+                            timingStripButtonFocus = timingStripButtonFocus,
                             subtitleSettingsButtonFocus = subtitleSettingsButtonFocus,
                             syncMinusFocus = syncMinusFocus,
                             syncPlusFocus = syncPlusFocus,
@@ -551,6 +567,8 @@ internal fun AudioSubtitleSwitcherDialog(
                             firstSubtitleFocus = firstSubtitleFocus,
                             initialSelectedSubtitleFocus = initialSelectedSubtitleFocus,
                             onToggleShowAllLanguages = { showAllLanguagesOverride = !showAllLanguagesOverride },
+                            onOpenTimingStrip = onOpenTimingStrip,
+                            onAutoSyncSubtitles = { engine.autoSyncExternalSubtitleNow() },
                             onOpenSubtitleSettings = { showSubtitleSettings = true },
                             onFocusSubtitlesFirstRow = { focusSubtitlesFirstRow() }
                         )

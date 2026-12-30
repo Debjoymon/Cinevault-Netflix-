@@ -482,6 +482,11 @@ class SubtitleSettingsStore(context: Context) {
     )
     val onlyShowPreferredLanguages: StateFlow<Boolean> = _onlyShowPreferredLanguages.asStateFlow()
 
+    private val _autoSyncExternalSubtitles = MutableStateFlow(
+        prefs.getBoolean(KEY_AUTO_SYNC_EXTERNAL_SUBS, true)
+    )
+    val autoSyncExternalSubtitles: StateFlow<Boolean> = _autoSyncExternalSubtitles.asStateFlow()
+
     private val _styleConfig = MutableStateFlow(loadStyleConfig())
     val styleConfig: StateFlow<SubtitleStyleConfig> = _styleConfig.asStateFlow()
 
@@ -691,6 +696,12 @@ class SubtitleSettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_ONLY_SHOW_PREFERRED_LANGS, enabled).apply()
     }
 
+    fun setAutoSyncExternalSubtitles(enabled: Boolean) {
+        if (_autoSyncExternalSubtitles.value == enabled) return
+        _autoSyncExternalSubtitles.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_SYNC_EXTERNAL_SUBS, enabled).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "cinevault_player_prefs"
         private const val KEY_LIBASS_ENABLED = "libass_enabled"
@@ -698,6 +709,7 @@ class SubtitleSettingsStore(context: Context) {
         private const val KEY_PREFERRED_SUB_LANGS = "preferred_subtitle_languages"
         private const val KEY_SUBTITLES_OFF_DEFAULT = "subtitles_off_by_default"
         private const val KEY_ONLY_SHOW_PREFERRED_LANGS = "only_show_preferred_subtitle_languages"
+        private const val KEY_AUTO_SYNC_EXTERNAL_SUBS = "auto_sync_external_subtitles"
         private const val KEY_STYLE_FONT_SIZE = "subtitle_style_font_size"
         private const val KEY_STYLE_TEXT_COLOR = "subtitle_style_text_color"
         private const val KEY_STYLE_TEXT_OPACITY = "subtitle_style_text_opacity"

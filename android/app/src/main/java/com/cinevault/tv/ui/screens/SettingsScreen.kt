@@ -106,13 +106,14 @@ fun SettingsScreen(
     val detailsTrailerEnabled by layoutStore.detailsTrailerEnabled.collectAsState()
     val hdrToSdrMode by videoStore.hdrToSdrMode.collectAsState()
     val audioDecoderMode by audioStore.decoderMode.collectAsState()
-    val passthroughEnabled by audioStore.passthroughEnabled.collectAsState()
+    val audioOutputMode by audioStore.outputMode.collectAsState()
     val sourceFilterConfig by sourceFilterStore.config.collectAsState()
     val libassEnabled by subtitleStore.libassEnabled.collectAsState()
     val libassRenderMode by subtitleStore.renderMode.collectAsState()
     val preferredSubLanguages by subtitleStore.preferredLanguages.collectAsState()
     val subtitlesOffByDefault by subtitleStore.subtitlesOffByDefault.collectAsState()
     val onlyShowPreferredSubtitles by subtitleStore.onlyShowPreferredLanguages.collectAsState()
+    val autoSyncExternalSubtitles by subtitleStore.autoSyncExternalSubtitles.collectAsState()
     val subtitleStyleConfig by subtitleStore.styleConfig.collectAsState()
     val speedMeterEnabled by speedMeterStore.enabled.collectAsState()
     val speedMeterSize by speedMeterStore.size.collectAsState()
@@ -540,12 +541,13 @@ fun SettingsScreen(
                 detailsTrailerEnabled = detailsTrailerEnabled,
                 hdrToSdrMode = hdrToSdrMode,
                 audioDecoderMode = audioDecoderMode,
-                passthroughEnabled = passthroughEnabled,
+                audioOutputMode = audioOutputMode,
                 libassEnabled = libassEnabled,
                 libassRenderMode = libassRenderMode,
                 preferredSubLanguages = preferredSubLanguages,
                 subtitlesOffByDefault = subtitlesOffByDefault,
                 onlyShowPreferredSubtitles = onlyShowPreferredSubtitles,
+                autoSyncExternalSubtitles = autoSyncExternalSubtitles,
                 subtitleStyleConfig = subtitleStyleConfig,
                 speedMeterEnabled = speedMeterEnabled,
                 speedMeterSize = speedMeterSize,

@@ -51,8 +51,20 @@ internal object ExoTrackMetadataHelper {
             if (fmt.bitrate > 0) {
                 badges.add("${fmt.bitrate / 1000} kbps")
             }
-            if ((fmt.roleFlags and C.ROLE_FLAG_COMMENTARY) != 0) {
+            if ((fmt.roleFlags and C.ROLE_FLAG_COMMENTARY) != 0 &&
+                (rawLabel == null || !rawLabel.contains("commentary", ignoreCase = true))
+            ) {
                 badges.add("Commentary")
+            }
+            if ((fmt.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO) != 0 &&
+                (rawLabel == null || !rawLabel.contains("description", ignoreCase = true))
+            ) {
+                badges.add("Audio Description")
+            }
+            if ((fmt.roleFlags and C.ROLE_FLAG_DUB) != 0 &&
+                (rawLabel == null || !rawLabel.contains("dub", ignoreCase = true))
+            ) {
+                badges.add("Dub")
             }
             if (!isSupported) {
                 badges.add("Unsupported")

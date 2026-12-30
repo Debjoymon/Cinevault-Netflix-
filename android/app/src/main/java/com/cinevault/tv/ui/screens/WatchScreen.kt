@@ -820,6 +820,10 @@ fun WatchScreen(
                     externalSubtitles = subtitles,
                     subtitleOffsetMs = subtitleOffsetMs,
                     onSubtitleOffsetChange = { subtitleOffsetMs = it },
+                    initialZoomedFill = store.isTitleZoomedFill(target.tmdbId, target.mediaType),
+                    onZoomFillChanged = { zoomed ->
+                        store.setTitleZoomedFill(target.tmdbId, target.mediaType, zoomed)
+                    },
                     backdropUrl = resolvedBackdropUrl,
                     logoUrl = target.logoURL,
                     synopsis = activeEpisodeSynopsis,

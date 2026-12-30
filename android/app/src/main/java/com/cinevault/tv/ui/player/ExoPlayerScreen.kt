@@ -73,6 +73,7 @@ import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.network.FailedAddonInfo
 import com.cinevault.tv.player.AudioDecoderMode
+import com.cinevault.tv.player.AudioOutputMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.ExoBufferConfig
 import com.cinevault.tv.player.HdrToSdrMode
@@ -93,6 +94,8 @@ fun ExoPlayerScreen(
     externalSubtitles: List<SubtitleTrackItem>,
     subtitleOffsetMs: Long = 0L,
     onSubtitleOffsetChange: ((Long) -> Unit)? = null,
+    initialZoomedFill: Boolean = false,
+    onZoomFillChanged: ((Boolean) -> Unit)? = null,
     onSaveProgress: (Double, Double) -> Unit,
     onPlayNextEpisode: (() -> Unit)?,
     onCloseWithError: (String?) -> Unit,
@@ -141,13 +144,14 @@ fun ExoPlayerScreen(
     val speedMeterSettings = remember { CineVaultApplication.instance.speedMeterSettingsStore }
     val playbackCacheSettings = remember { CineVaultApplication.instance.playbackCacheSettingsStore }
     val audioDecoderMode by audioSettings.decoderMode.collectAsState()
-    val audioPassthroughEnabled by audioSettings.passthroughEnabled.collectAsState()
+    val audioOutputMode by audioSettings.outputMode.collectAsState()
     val hdrToSdrMode by videoSettings.hdrToSdrMode.collectAsState()
     val libassEnabled by subtitleSettings.libassEnabled.collectAsState()
     val libassRenderMode by subtitleSettings.renderMode.collectAsState()
     val preferredSubLanguages by subtitleSettings.preferredLanguages.collectAsState()
     val subtitlesOffByDefault by subtitleSettings.subtitlesOffByDefault.collectAsState()
     val onlyShowPreferredSubtitles by subtitleSettings.onlyShowPreferredLanguages.collectAsState()
+    val autoSyncExternalSubtitles by subtitleSettings.autoSyncExternalSubtitles.collectAsState()
     val subtitleStyleConfig by subtitleSettings.styleConfig.collectAsState()
     val speedMeterEnabled by speedMeterSettings.enabled.collectAsState()
     val speedMeterSize by speedMeterSettings.size.collectAsState()
@@ -165,7 +169,7 @@ fun ExoPlayerScreen(
     var containerRetryCount by remember(streamUrl) { mutableIntStateOf(0) }
     var sessionForcedMimeType by remember(streamUrl) { mutableStateOf<String?>(null) }
     var sessionStreamUrlOverride by remember(streamUrl) { mutableStateOf<String?>(null) }
-    var sessionPassthroughOverride by remember(streamUrl) { mutableStateOf<Boolean?>(null) }
+    var sessionOutputModeOverride by remember(streamUrl) { mutableStateOf<AudioOutputMode?>(null) }
     var sessionDecoderOverride by remember(streamUrl) { mutableStateOf<AudioDecoderMode?>(null) }
     var sessionHdrToSdrOverride by remember(streamUrl) { mutableStateOf<HdrToSdrMode?>(null) }
     var sessionDisableVideoEffects by remember(streamUrl) { mutableStateOf(false) }
@@ -178,6 +182,10 @@ fun ExoPlayerScreen(
     var pendingStartPosMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
     var pendingPlayWhenReady by remember(streamUrl) { mutableStateOf(true) }
     var pendingPlaybackSpeed by remember(streamUrl) { mutableFloatStateOf(1.0f) }
+    var pendingZoomedFill by remember(title, isSeries) { mutableStateOf(initialZoomedFill) }
+    LaunchedEffect(initialZoomedFill) {
+        pendingZoomedFill = initialZoomedFill
+    }
     var pendingExternalSub by remember(streamUrl) { mutableStateOf<SubtitleTrackItem?>(null) }
     var pendingCachedExternalSubId by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingCachedExternalSubUri by remember(streamUrl) { mutableStateOf<String?>(null) }
@@ -201,6 +209,7 @@ fun ExoPlayerScreen(
         pendingStartPosMs = sourceEngine.currentPositionMs()
         pendingPlayWhenReady = sourceEngine.shouldResumePlaying()
         pendingPlaybackSpeed = sourceEngine.playbackSpeed.value
+        pendingZoomedFill = sourceEngine.isZoomedFill.value
         pendingExternalSub = sourceEngine.currentExternalSubtitle()
         val cachedSub = sourceEngine.currentCachedExternalSubtitle()
         pendingCachedExternalSubId = cachedSub?.first
@@ -218,7 +227,8 @@ fun ExoPlayerScreen(
     }
 
     val effectiveDecoderMode = sessionDecoderOverride ?: audioDecoderMode
-    val effectivePassthrough = sessionPassthroughOverride ?: audioPassthroughEnabled
+    val effectiveOutputMode = sessionOutputModeOverride ?: audioOutputMode
+    val effectivePassthrough = effectiveOutputMode.isPassthrough
     val effectiveHdrToSdrMode = sessionHdrToSdrOverride ?: hdrToSdrMode
     val effectiveLibass = libassEnabled && !sessionDisableLibass
 
@@ -311,10 +321,16 @@ fun ExoPlayerScreen(
                 currentSubtitleOffsetMs = newOffsetMs
                 onSubtitleOffsetChange?.invoke(newOffsetMs)
             },
+            autoSyncExternalSubtitles = autoSyncExternalSubtitles,
+            initialZoomedFill = pendingZoomedFill,
+            onZoomFillChanged = { zoomed ->
+                pendingZoomedFill = zoomed
+                onZoomFillChanged?.invoke(zoomed)
+            },
             preferredSubtitleLanguages = subtitleSettings.preferredLanguages.value,
             subtitlesOffByDefault = subtitleSettings.subtitlesOffByDefault.value,
             initialShowControls = initialShowControls,
-            preferSafeStereoAudio = sessionPreferSafeAudio,
+            preferSafeStereoAudio = sessionPreferSafeAudio || effectiveOutputMode.isForcedStereo,
             preferSoftwareAudioCodec = sessionPreferSoftwareAudioCodec,
             disableAsyncMediaCodec = sessionDisableAsyncMediaCodec,
             autoPrepare = false,
@@ -340,13 +356,13 @@ fun ExoPlayerScreen(
                         0 -> {
                             val wasPassthrough = current.audioPassthroughEnabled
                             stallRetryStage = 1
-                            sessionPassthroughOverride = false
+                            sessionOutputModeOverride = AudioOutputMode.STEREO
                             sessionPreferSafeAudio = true
                             sessionBypassParallelRam = true
                             requestEngineRestart(
                                 sourceEngine = current,
                                 banner = if (wasPassthrough) {
-                                    "Audio passthrough stalled · Switched to PCM"
+                                    "Audio passthrough stalled · Switched to Stereo PCM"
                                 } else {
                                     "Reinitializing video surface..."
                                 }
@@ -354,7 +370,7 @@ fun ExoPlayerScreen(
                         }
                         1 -> {
                             stallRetryStage = 2
-                            sessionPassthroughOverride = false
+                            sessionOutputModeOverride = AudioOutputMode.STEREO
                             sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
                             sessionPreferSoftwareAudioCodec = true
                             sessionDisableAsyncMediaCodec = true
@@ -423,7 +439,7 @@ fun ExoPlayerScreen(
                     when (audioErrorRetryStage) {
                         0 -> {
                             audioErrorRetryStage = 1
-                            sessionPassthroughOverride = false
+                            sessionOutputModeOverride = AudioOutputMode.STEREO
                             sessionPreferSafeAudio = true
                             sessionPreferSoftwareAudioCodec = true
                             sessionDisableAsyncMediaCodec = true
@@ -434,7 +450,7 @@ fun ExoPlayerScreen(
                             requestEngineRestart(
                                 sourceEngine = current,
                                 banner = if (isAudioTrackError) {
-                                    "Audio output reset · Switched to PCM"
+                                    "Audio output reset · Switched to Stereo PCM"
                                 } else {
                                     "Switched to software $label decoder"
                                 }
@@ -447,7 +463,7 @@ fun ExoPlayerScreen(
                             ) {
                                 audioErrorRetryStage = 2
                                 sessionDecoderOverride = AudioDecoderMode.SOFTWARE_FIRST
-                                sessionPassthroughOverride = false
+                                sessionOutputModeOverride = AudioOutputMode.STEREO
                                 sessionPreferSafeAudio = true
                                 sessionPreferSoftwareAudioCodec = true
                                 sessionDisableAsyncMediaCodec = true
@@ -502,6 +518,7 @@ fun ExoPlayerScreen(
 
     var showTrackPicker by remember { mutableStateOf(false) }
     var trackPickerInitialTab by remember { mutableIntStateOf(0) }
+    var showSubtitleTimingStrip by remember { mutableStateOf(false) }
     var showEpisodePicker by remember { mutableStateOf(false) }
     var showSourcePicker by remember { mutableStateOf(false) }
     var sourceDrawerFilter by remember(title, currentSeason, currentEpisode) {
@@ -514,24 +531,27 @@ fun ExoPlayerScreen(
     val canOpenSourcePicker = onSelectSource != null &&
         (availableSources.isNotEmpty() || isLoadingSources || excludedBySettingsCount > 0 || failedAddons.isNotEmpty())
 
-    fun reloadWithAudioSettings(newMode: AudioDecoderMode, newPassthrough: Boolean) {
-        if (newMode == engine.audioDecoderMode && newPassthrough == engine.audioPassthroughEnabled) {
+    fun reloadWithAudioSettings(newMode: AudioDecoderMode, newOutputMode: AudioOutputMode) {
+        if (newMode == engine.audioDecoderMode &&
+            newOutputMode == effectiveOutputMode &&
+            newOutputMode.isPassthrough == engine.audioPassthroughEnabled
+        ) {
             engine.retryAudioPlayback()
             showTrackPicker = false
             return
         }
         audioErrorRetryStage = 0
         sessionDecoderOverride = newMode
-        sessionPassthroughOverride = newPassthrough
+        sessionOutputModeOverride = newOutputMode
+        sessionPreferSafeAudio = newOutputMode.isForcedStereo
         sessionPreferSoftwareAudioCodec = (newMode == AudioDecoderMode.SOFTWARE_FIRST)
         sessionDisableAsyncMediaCodec = (newMode == AudioDecoderMode.SOFTWARE_FIRST)
         audioSettings.setDecoderMode(newMode)
-        audioSettings.setPassthroughEnabled(newPassthrough)
+        audioSettings.setOutputMode(newOutputMode)
         showTrackPicker = false
-        val ptLabel = if (newPassthrough) "Passthrough On" else "PCM"
         requestEngineRestart(
             sourceEngine = engine,
-            banner = "Audio: ${newMode.shortLabel} · $ptLabel"
+            banner = "Audio: ${newMode.shortLabel} · ${newOutputMode.shortLabel}"
         )
     }
 
@@ -692,11 +712,12 @@ fun ExoPlayerScreen(
         !nextEpCancelled &&
         !showEpisodePicker &&
         !showTrackPicker &&
+        !showSubtitleTimingStrip &&
         !showSourcePicker &&
         audioPlaybackError == null
     val isEpisodePickerOpen = showEpisodePicker && canOpenEpisodePicker
     val isSourcePickerOpen = showSourcePicker && canOpenSourcePicker
-    val hasModalOverlayOpen = showTrackPicker || isEpisodePickerOpen || isSourcePickerOpen || audioPlaybackError != null
+    val hasModalOverlayOpen = showTrackPicker || showSubtitleTimingStrip || isEpisodePickerOpen || isSourcePickerOpen || audioPlaybackError != null
     val isControlsOverlayVisible = showControls && !showPauseInfo && !hasModalOverlayOpen
     val allowRootFocus = !hasModalOverlayOpen && !isControlsOverlayVisible && !showUpNextCard
 
@@ -725,22 +746,22 @@ fun ExoPlayerScreen(
 
     fun dismissTrackPickerAndRestoreFocus() {
         showTrackPicker = false
+        pendingControlsReturnFocus = null
         if (engine.audioPlaybackError.value == null) {
-            pendingControlsReturnFocus = audioSubsFocusRequester
-            engine.showControlsTemporarily()
+            engine.setControlsVisible(false)
         }
     }
 
     fun dismissEpisodePickerAndRestoreFocus() {
         showEpisodePicker = false
-        pendingControlsReturnFocus = episodesFocusRequester
-        engine.showControlsTemporarily()
+        pendingControlsReturnFocus = null
+        engine.setControlsVisible(false)
     }
 
     fun dismissSourcePickerAndRestoreFocus() {
         showSourcePicker = false
-        pendingControlsReturnFocus = sourcesFocusRequester
-        engine.showControlsTemporarily()
+        pendingControlsReturnFocus = null
+        engine.setControlsVisible(false)
     }
 
     LaunchedEffect(
@@ -780,6 +801,7 @@ fun ExoPlayerScreen(
         when {
             showSourcePicker -> dismissSourcePickerAndRestoreFocus()
             showEpisodePicker -> dismissEpisodePickerAndRestoreFocus()
+            showSubtitleTimingStrip -> showSubtitleTimingStrip = false
             showTrackPicker -> dismissTrackPickerAndRestoreFocus()
             showPauseInfo -> {
                 engine.dismissPauseInfo()
@@ -829,7 +851,24 @@ fun ExoPlayerScreen(
                     engine.dismissPauseInfo()
                 }
 
-                if (showSourcePicker || showEpisodePicker || showTrackPicker || audioPlaybackError != null) {
+                if (showSourcePicker || showEpisodePicker || showTrackPicker || showSubtitleTimingStrip || audioPlaybackError != null) {
+                    if (showSubtitleTimingStrip && event.nativeKeyEvent.repeatCount == 0) {
+                        when (keyCode) {
+                            AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                            AndroidKeyEvent.KEYCODE_SPACE -> {
+                                engine.togglePlayPause(revealControls = false)
+                                return@onPreviewKeyEvent true
+                            }
+                            AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                                engine.play(revealControls = false)
+                                return@onPreviewKeyEvent true
+                            }
+                            AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                                engine.pause(revealControls = false)
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                    }
                     return@onPreviewKeyEvent false
                 }
 
@@ -1019,6 +1058,7 @@ fun ExoPlayerScreen(
             visible = showPauseInfo &&
                 hasRenderedFirstFrame &&
                 !showTrackPicker &&
+                !showSubtitleTimingStrip &&
                 !showEpisodePicker &&
                 !showSourcePicker &&
                 audioPlaybackError == null,
@@ -1042,6 +1082,7 @@ fun ExoPlayerScreen(
             enabled = !showControls &&
                 !showPauseInfo &&
                 !showTrackPicker &&
+                !showSubtitleTimingStrip &&
                 !showEpisodePicker &&
                 !showSourcePicker &&
                 audioPlaybackError == null,
@@ -1067,7 +1108,7 @@ fun ExoPlayerScreen(
 
         // Android TV Player Controls Overlay (220ms fade, auto-hide 5s)
         PlayerControlsOverlay(
-            visible = showControls && !showPauseInfo && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null,
+            visible = isControlsOverlayVisible,
             hasModalOverlayOpen = hasModalOverlayOpen,
             engine = engine,
             title = title,
@@ -1112,7 +1153,7 @@ fun ExoPlayerScreen(
         )
 
         // Live Internet Speed Meter (upper-right corner, white text, size & toggle in Settings -> Playback)
-        if (speedMeterEnabled && !showTrackPicker && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null) {
+        if (speedMeterEnabled && !showTrackPicker && !showSubtitleTimingStrip && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null) {
             Text(
                 text = speedMeterText,
                 maxLines = 1,
@@ -1150,6 +1191,7 @@ fun ExoPlayerScreen(
                     shouldShowSkipRecap &&
                     !showPauseInfo &&
                     !showTrackPicker &&
+                    !showSubtitleTimingStrip &&
                     !showEpisodePicker &&
                     !showSourcePicker &&
                     audioPlaybackError == null,
@@ -1209,10 +1251,10 @@ fun ExoPlayerScreen(
                     passthroughEnabled = effectivePassthrough,
                     canDismiss = engine.canDismissAudioError(),
                     onSwitchDecoderMode = { mode ->
-                        reloadWithAudioSettings(mode, effectivePassthrough)
+                        reloadWithAudioSettings(mode, effectiveOutputMode)
                     },
                     onDisablePassthrough = {
-                        reloadWithAudioSettings(effectiveDecoderMode, false)
+                        reloadWithAudioSettings(effectiveDecoderMode, AudioOutputMode.STEREO)
                     },
                     onPickAnotherTrack = {
                         trackPickerInitialTab = 1
@@ -1236,6 +1278,7 @@ fun ExoPlayerScreen(
                 engine = engine,
                 initialTab = trackPickerInitialTab,
                 currentDecoderMode = effectiveDecoderMode,
+                currentOutputMode = effectiveOutputMode,
                 subtitleSettings = subtitleSettings,
                 subtitleStyleConfig = subtitleStyleConfig,
                 preferredSubLanguages = preferredSubLanguages,
@@ -1243,11 +1286,42 @@ fun ExoPlayerScreen(
                 onlyShowPreferredSubtitles = onlyShowPreferredSubtitles,
                 isLoadingExternalSubtitlesList = isLoadingExternalSubtitlesList,
                 onRefreshExternalSubtitles = onRefreshExternalSubtitles,
+                onSelectOutputMode = { outputMode ->
+                    reloadWithAudioSettings(effectiveDecoderMode, outputMode)
+                },
                 onSelectDecoderMode = { mode ->
-                    reloadWithAudioSettings(mode, effectivePassthrough)
+                    reloadWithAudioSettings(mode, effectiveOutputMode)
+                },
+                onOpenTimingStrip = {
+                    showTrackPicker = false
+                    engine.setControlsVisible(false)
+                    showSubtitleTimingStrip = true
                 },
                 onDismiss = { dismissTrackPickerAndRestoreFocus() }
             )
+        }
+
+        // Unobstructed Live Subtitle Timing Strip (top-center Frost Glass over live video)
+        if (showSubtitleTimingStrip) {
+            val liveOffsetMs by engine.subtitleOffsetMs.collectAsState()
+            val canAutoSync by engine.canAutoSyncExternalSubtitle.collectAsState()
+            val isAutoSyncing by engine.isAutoSyncingSubtitles.collectAsState()
+            Box(
+                contentAlignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 22.dp, start = 24.dp, end = 24.dp)
+            ) {
+                PlayerSubtitleTimingStrip(
+                    offsetMs = liveOffsetMs,
+                    canAutoSync = canAutoSync,
+                    isAutoSyncing = isAutoSyncing,
+                    onAdjustOffsetMs = { delta -> engine.adjustSubtitleOffsetMs(delta) },
+                    onResetOffset = { engine.resetSubtitleOffset() },
+                    onAutoSyncClick = { engine.autoSyncExternalSubtitleNow() },
+                    onDismiss = { showSubtitleTimingStrip = false }
+                )
+            }
         }
 
         // In-player Episodes & Seasons Drawer
