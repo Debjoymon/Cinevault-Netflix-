@@ -42,7 +42,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -517,8 +516,9 @@ internal fun SourcesDrawerDialog(
     val listState = rememberLazyListState()
     val doneFocus = remember { FocusRequester() }
     val activeFocus = remember { FocusRequester() }
+    val firstSourceFocus = remember { FocusRequester() }
     var hasAppliedInitialFocus by remember { mutableStateOf(false) }
-    val pinnedOrderIds = remember { mutableStateListOf<String>() }
+    var pendingRefocusToList by remember { mutableStateOf(false) }
 
     val selectedRes = filterSelection.resolution
     val selectedAudio = filterSelection.audio
@@ -618,13 +618,13 @@ internal fun SourcesDrawerDialog(
     val sourceCountMap = filterState.sourceCounts
     val matchedSources = filterState.matched
 
-    // Pure integer/long sorting using pre-parsed sizeBytes (zero regexes)
-    val filteredSources = remember(matchedSources, selectedSort) {
+    // Always sort strictly by the active sort option using resolved byte sizes so smaller streams never stay pinned above larger ones.
+    val displayedSources = remember(matchedSources, selectedSort) {
         when (selectedSort) {
             SourceDrawerSort.DEFAULT -> matchedSources
             SourceDrawerSort.QUALITY_HIGH_TO_LOW -> matchedSources.sortedWith(
                 compareBy<ParsedStream> { SourceFilterEngine.resolutionRank(it) }
-                    .thenByDescending { it.sizeBytes }
+                    .thenByDescending { SourceFilterEngine.parseSizeBytes(it) }
             )
             SourceDrawerSort.QUALITY_LOW_TO_HIGH -> matchedSources.sortedWith(
                 compareBy<ParsedStream> {
@@ -636,64 +636,30 @@ internal fun SourcesDrawerDialog(
                         else -> 4
                     }
                 }.thenBy {
-                    if (it.sizeBytes > 0L) it.sizeBytes else Long.MAX_VALUE
+                    val b = SourceFilterEngine.parseSizeBytes(it)
+                    if (b > 0L) b else Long.MAX_VALUE
                 }
             )
             SourceDrawerSort.SIZE_LARGEST -> matchedSources.sortedWith(
-                compareByDescending<ParsedStream> { it.sizeBytes }
+                compareByDescending<ParsedStream> { SourceFilterEngine.parseSizeBytes(it) }
                     .thenBy { SourceFilterEngine.resolutionRank(it) }
             )
             SourceDrawerSort.SIZE_SMALLEST -> matchedSources.sortedWith(
-                compareBy<ParsedStream> { if (it.sizeBytes > 0L) 0 else 1 }
-                    .thenBy { it.sizeBytes }
+                compareBy<ParsedStream> { if (SourceFilterEngine.parseSizeBytes(it) > 0L) 0 else 1 }
+                    .thenBy { SourceFilterEngine.parseSizeBytes(it) }
                     .thenBy { SourceFilterEngine.resolutionRank(it) }
             )
         }
     }
 
-    // Reset pinned display order whenever the user explicitly changes a filter or sort
+    // Scroll back to the top whenever the user explicitly changes a filter, sort option, or Show all.
     LaunchedEffect(filterSelection, bypassSourceFilters) {
         val changed = filterSelection != lastAppliedFilterSelection || bypassSourceFilters != lastBypassSourceFilters
         if (changed) {
             lastAppliedFilterSelection = filterSelection
             lastBypassSourceFilters = bypassSourceFilters
-            pinnedOrderIds.clear()
-            if (hasAppliedInitialFocus && filteredSources.isNotEmpty()) {
+            if (hasAppliedInitialFocus && displayedSources.isNotEmpty()) {
                 listState.scrollToItem(0)
-            }
-        }
-    }
-
-    // Keep newly arrived streams appended at the bottom so D-pad focus never jumps
-    val displayedSources = remember(filteredSources, pinnedOrderIds.size) {
-        if (pinnedOrderIds.isEmpty()) {
-            filteredSources
-        } else {
-            val byId = HashMap<String, ParsedStream>(filteredSources.size * 2)
-            filteredSources.forEach { byId[it.id] = it }
-            val result = ArrayList<ParsedStream>(filteredSources.size)
-            val added = HashSet<String>(filteredSources.size * 2)
-            pinnedOrderIds.forEach { id ->
-                byId[id]?.let {
-                    if (added.add(id)) result.add(it)
-                }
-            }
-            filteredSources.forEach { stream ->
-                if (added.add(stream.id)) result.add(stream)
-            }
-            result
-        }
-    }
-
-    LaunchedEffect(filteredSources) {
-        if (pinnedOrderIds.isEmpty()) {
-            pinnedOrderIds.addAll(filteredSources.map { it.id })
-        } else {
-            val existing = pinnedOrderIds.toHashSet()
-            filteredSources.forEach { stream ->
-                if (existing.add(stream.id)) {
-                    pinnedOrderIds.add(stream.id)
-                }
             }
         }
     }
@@ -738,6 +704,26 @@ internal fun SourcesDrawerDialog(
             if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
                 hasAppliedInitialFocus = true
             }
+        }
+    }
+
+    LaunchedEffect(pendingRefocusToList, displayedSources.size, isLoading) {
+        if (!pendingRefocusToList) return@LaunchedEffect
+        if (displayedSources.isNotEmpty()) {
+            listState.scrollToItem(0)
+            withFrameNanos { }
+            withFrameNanos { }
+            val focused = requestFocusWithRetry(focusRequester = firstSourceFocus, maxAttempts = 12)
+            if (!focused) {
+                requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
+            }
+            pendingRefocusToList = false
+        } else if (!isLoading) {
+            requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
+            pendingRefocusToList = false
+        } else {
+            // Keep D-pad focus usable while add-ons finish reloading; re-triggered once sources arrive.
+            requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
         }
     }
 
@@ -977,7 +963,10 @@ internal fun SourcesDrawerDialog(
                         text = "Show all",
                         isPrimary = false,
                         glowColor = Color.Transparent,
-                        onClick = onShowAllSources
+                        onClick = {
+                            pendingRefocusToList = true
+                            onShowAllSources()
+                        }
                     )
                 }
             }
@@ -1007,7 +996,10 @@ internal fun SourcesDrawerDialog(
                         text = "Retry",
                         isPrimary = false,
                         glowColor = Color.Transparent,
-                        onClick = onRetryFailedAddons
+                        onClick = {
+                            pendingRefocusToList = true
+                            onRetryFailedAddons()
+                        }
                     )
                 }
             }
@@ -1084,6 +1076,7 @@ internal fun SourcesDrawerDialog(
                                 isPrimary = true,
                                 glowColor = Color.Transparent,
                                 onClick = {
+                                    pendingRefocusToList = true
                                     onFilterSelectionChange(SourceDrawerFilterSelection())
                                 }
                             )
@@ -1110,12 +1103,20 @@ internal fun SourcesDrawerDialog(
                                 stream.url?.trim() == activeSourceUrl.trim()
                             }
                             val isLastPlayed = idx == lastPlayedIndex && !isActive
+                            val itemFocusMod = when {
+                                idx == 0 && idx == initialSourceIndex -> Modifier
+                                    .focusRequester(firstSourceFocus)
+                                    .focusRequester(activeFocus)
+                                idx == 0 -> Modifier.focusRequester(firstSourceFocus)
+                                idx == initialSourceIndex -> Modifier.focusRequester(activeFocus)
+                                else -> Modifier
+                            }
                             SourceDrawerRowItem(
                                 stream = stream,
                                 isPlayingNow = isActive,
                                 isLastPlayed = isLastPlayed,
                                 onSelect = onSelectSource,
-                                modifier = if (idx == initialSourceIndex) Modifier.focusRequester(activeFocus) else Modifier
+                                modifier = itemFocusMod
                             )
                         }
                     }
@@ -1159,6 +1160,16 @@ internal fun SourceDrawerRowItem(
     val detailTags = remember(stream.id) {
         buildList {
             stream.sizeLabel?.takeIf { it.isNotBlank() }?.let {
+                add(SourceSmallTag(text = it))
+            }
+            val formatLabel = stream.containerFormat?.takeIf { it.isNotBlank() }
+                ?: SourceFilterEngine.extractContainerFormat(
+                    url = stream.url,
+                    fileName = stream.fileName,
+                    title = stream.title,
+                    subtitle = stream.subtitle
+                )
+            formatLabel?.let {
                 add(SourceSmallTag(text = it))
             }
             stream.releaseType?.takeIf { it.isNotBlank() }?.let { rel ->

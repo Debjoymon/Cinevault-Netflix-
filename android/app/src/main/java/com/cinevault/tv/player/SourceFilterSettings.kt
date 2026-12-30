@@ -222,14 +222,20 @@ object SourceFilterEngine {
     private val REMUX_REGEX = Regex("(?<![a-z0-9])(?:remux|bdremux)(?![a-z0-9])")
     private val CAM_REGEX = Regex("(?<![a-z0-9])(?:cam|camrip|hdcam|hdts|telesync|telecine|tsrip)(?![a-z0-9])")
 
-    // Hard-blocked archive, Blu-ray M2TS/BDMV, and disc-image extensions anywhere in URL/metadata.
+    // Hard-blocked archive, Blu-ray/DVD disc, and unsupported non-ExoPlayer container extensions anywhere in URL/metadata.
     private val HARD_BLOCKED_CONTAINER_EXT_REGEX = Regex(
-        pattern = "\\.(?:zip|rar|7z|tar|gz|tgz|bz2|xz|iso|m2ts|mts|bdmv|mpls|clpi|ssif|par2|nzb|torrent)(?![a-z0-9])",
+        pattern = "\\.(?:zip|rar|7z|tar|gz|tgz|bz2|xz|iso|m2ts|mts|bdmv|mpls|clpi|ssif|vob|ifo|bup|wmv|asf|rmvb|mpg|mpeg|m2v|ogv|ogm|divx|f4v|swf|wtv|mxf|par2|nzb|torrent)(?![a-z0-9])",
         option = RegexOption.IGNORE_CASE
     )
     // Non-video file extensions rejected when they are the actual file extension at the end of a URL/filename.
     private val NON_VIDEO_END_EXT_REGEX = Regex(
-        pattern = "\\.(?:nfo|txt|md|srt|vtt|ass|ssa|sub|idx|sup|jpg|jpeg|png|webp|gif|bmp|pdf|exe|apk|dmg|mp3|flac|wav|aac|m4a|ogg|opus|sfv|md5|sha1|url|html|htm|json|xml|img|bin|nrg|mdf|cab|cue)$",
+        pattern = "\\.(?:nfo|txt|md|srt|vtt|ass|ssa|sub|idx|sup|jpg|jpeg|png|webp|gif|bmp|pdf|exe|apk|dmg|mp3|flac|wav|aac|m4a|ogg|opus|ac3|dts|eac3|sfv|md5|sha1|url|html|htm|json|xml|img|bin|nrg|mdf|cab|cue|rm|dat|dvr-ms|m3u|pls|part|tmp|bak|log|ini|cfg|msi|pkg|deb|rpm)$",
+        option = RegexOption.IGNORE_CASE
+    )
+    // Stricter metadata-line check excluding audio/subtitle release tokens (aac, flac, opus, sub, ac3, dts)
+    // so extensionless torrent names like "Movie.2024.1080p.WEB-DL.AAC" or "Movie.2024.Multi.Sub" are kept.
+    private val META_LINE_NON_VIDEO_END_EXT_REGEX = Regex(
+        pattern = "\\.(?:nfo|txt|md|srt|vtt|ass|ssa|idx|sup|jpg|jpeg|png|webp|gif|bmp|pdf|exe|apk|dmg|mp3|wav|m4a|ogg|sfv|md5|sha1|url|html|htm|json|xml|img|bin|nrg|mdf|cab|cue|rm|dat|dvr-ms|m3u|pls|part|tmp|bak|log|ini|cfg|msi|pkg|deb|rpm)$",
         option = RegexOption.IGNORE_CASE
     )
     private val UNSUPPORTED_PACK_HINT_REGEX = Regex(
@@ -238,10 +244,14 @@ object SourceFilterEngine {
     )
     private val SUPPORTED_VIDEO_EXT_SET = setOf(
         "mkv", "mp4", "m4v", "webm", "mov", "avi", "ts",
-        "mpg", "mpeg", "flv", "wmv", "vob", "ogv", "3gp",
-        "m3u8", "m3u", "mpd"
+        "flv", "3gp", "m3u8", "mpd"
     )
     private val EXPLICIT_TAIL_EXT_REGEX = Regex("\\.([a-z0-9]{2,5})$", RegexOption.IGNORE_CASE)
+    private val UNAMBIGUOUS_CONTAINER_EXT_REGEX = Regex(
+        pattern = "\\.(mkv|mp4|m4v|webm|mov|avi|flv|3gp|m3u8|mpd)(?![a-z0-9])",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val TS_TAIL_EXT_REGEX = Regex("(?<!hd)\\.ts$", RegexOption.IGNORE_CASE)
 
     private val SIZE_PARSE_REGEX = Regex("(\\d+(?:[.,]\\d+)?)\\s*(TiB|TB|GiB|GB|MiB|MB|KiB|KB)\\b", RegexOption.IGNORE_CASE)
 
@@ -431,10 +441,11 @@ object SourceFilterEngine {
             return true
         }
 
-        // Reject explicit non-video file extensions at the end of the URL path or filename
-        // (avoids false positives on valid MKV titles like "Movie.2024.Multi.Sub.mkv").
+        // Reject explicit non-video file extensions at the end of the URL path,
+        // and use the release-token-safe regex on filename so extensionless titles
+        // like "Movie.2024.1080p.WEB-DL.AAC" or "Movie.2024.Multi.Sub" are kept.
         if (NON_VIDEO_END_EXT_REGEX.containsMatchIn(urlTail) ||
-            NON_VIDEO_END_EXT_REGEX.containsMatchIn(cleanFileName)
+            META_LINE_NON_VIDEO_END_EXT_REGEX.containsMatchIn(cleanFileName)
         ) {
             return true
         }
@@ -449,7 +460,7 @@ object SourceFilterEngine {
         if (!hasKnownSupportedVideoExt) {
             val metaLines = listOfNotNull(title, subtitle)
                 .flatMap { it.lineSequence().map { line -> line.trim() }.toList() }
-            if (metaLines.any { line -> NON_VIDEO_END_EXT_REGEX.containsMatchIn(line) }) {
+            if (metaLines.any { line -> META_LINE_NON_VIDEO_END_EXT_REGEX.containsMatchIn(line) }) {
                 return true
             }
         }
@@ -467,6 +478,77 @@ object SourceFilterEngine {
         }
 
         return false
+    }
+
+    private fun containerLabelForExt(ext: String): String? = when (ext.lowercase(Locale.US)) {
+        "mkv" -> "MKV"
+        "mp4" -> "MP4"
+        "m4v" -> "M4V"
+        "avi" -> "AVI"
+        "webm" -> "WEBM"
+        "mov" -> "MOV"
+        "ts" -> "TS"
+        "flv" -> "FLV"
+        "3gp" -> "3GP"
+        "m3u8" -> "HLS"
+        "mpd" -> "DASH"
+        else -> null
+    }
+
+    fun extractContainerFormat(
+        url: String?,
+        fileName: String?,
+        title: String?,
+        subtitle: String?
+    ): String? {
+        val cleanFileName = fileName?.trim().orEmpty()
+        if (cleanFileName.isNotEmpty()) {
+            val fnExt = EXPLICIT_TAIL_EXT_REGEX.find(cleanFileName)?.groupValues?.getOrNull(1)
+            if (fnExt != null) {
+                containerLabelForExt(fnExt)?.let { return it }
+            }
+        }
+
+        val rawUrlPath = url
+            ?.substringBefore('?')
+            ?.substringBefore('#')
+            ?.let { path -> runCatching { URLDecoder.decode(path, "UTF-8") }.getOrDefault(path) }
+            .orEmpty()
+        val urlTail = rawUrlPath.substringAfterLast('/')
+        if (urlTail.isNotEmpty()) {
+            val urlExt = EXPLICIT_TAIL_EXT_REGEX.find(urlTail)?.groupValues?.getOrNull(1)
+            if (urlExt != null) {
+                containerLabelForExt(urlExt)?.let { return it }
+            }
+        }
+
+        val metaLines = listOfNotNull(title, subtitle)
+            .flatMap { it.lineSequence().map { line -> line.trim() }.toList() }
+            .filter { it.isNotEmpty() }
+
+        // Check unambiguous container extensions anywhere in filename, decoded URL, or metadata lines.
+        if (cleanFileName.isNotEmpty()) {
+            UNAMBIGUOUS_CONTAINER_EXT_REGEX.find(cleanFileName)?.groupValues?.getOrNull(1)
+                ?.let { containerLabelForExt(it) }
+                ?.let { return it }
+        }
+        if (rawUrlPath.isNotEmpty()) {
+            UNAMBIGUOUS_CONTAINER_EXT_REGEX.find(rawUrlPath)?.groupValues?.getOrNull(1)
+                ?.let { containerLabelForExt(it) }
+                ?.let { return it }
+        }
+        for (line in metaLines) {
+            UNAMBIGUOUS_CONTAINER_EXT_REGEX.find(line)?.groupValues?.getOrNull(1)
+                ?.let { containerLabelForExt(it) }
+                ?.let { return it }
+        }
+
+        // Only detect .ts at the very end of a trimmed metadata line (and not .hdts) to avoid Telesync false positives.
+        if (metaLines.any { line -> TS_TAIL_EXT_REGEX.containsMatchIn(line) }) {
+            return "TS"
+        }
+
+        return null
     }
 
     fun extractSourceName(stream: ParsedStream): String =

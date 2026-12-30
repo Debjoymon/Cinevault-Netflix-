@@ -105,13 +105,19 @@ class VideoSettingsStore(context: Context) {
 @OptIn(UnstableApi::class)
 internal fun buildSdrVideoEffects(mode: HdrToSdrMode): List<Effect> = when (mode) {
     HdrToSdrMode.OFF -> emptyList()
-    HdrToSdrMode.SDR_BALANCED -> listOf(
-        RgbAdjustment.Builder()
-            .setRedScale(1.06f)
-            .setGreenScale(1.06f)
-            .setBlueScale(1.06f)
-            .build()
-    )
+    // On Android 12+ (API 31+), KEY_COLOR_TRANSFER_REQUEST performs hardware HDR->SDR tone-mapping
+    // with zero OpenGL shader copy overhead; avoid extra GPU passes that can drop 4K frames on TV boxes.
+    HdrToSdrMode.SDR_BALANCED -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        emptyList()
+    } else {
+        listOf(
+            RgbAdjustment.Builder()
+                .setRedScale(1.06f)
+                .setGreenScale(1.06f)
+                .setBlueScale(1.06f)
+                .build()
+        )
+    }
     HdrToSdrMode.SDR_BRIGHT -> listOf(
         RgbAdjustment.Builder()
             .setRedScale(1.18f)
@@ -147,6 +153,17 @@ internal fun isHdrOrDolbyVisionFormat(format: Format): Boolean {
 internal fun isDolbyVisionProfile5(codecs: String?): Boolean {
     val lower = codecs?.trim()?.lowercase(Locale.US).orEmpty()
     return lower.startsWith("dvhe.05") || lower.startsWith("dvh1.05")
+}
+
+internal fun isDolbyVisionProfile7(codecs: String?): Boolean {
+    val lower = codecs?.trim()?.lowercase(Locale.US).orEmpty()
+    return lower.startsWith("dvhe.07") || lower.startsWith("dvh1.07")
+}
+
+internal fun isSoftwareDecoderName(name: String): Boolean {
+    return name.startsWith("c2.android.", ignoreCase = true) ||
+        name.startsWith("omx.google.", ignoreCase = true) ||
+        name.contains(".sw.", ignoreCase = true)
 }
 
 @OptIn(UnstableApi::class)
@@ -188,7 +205,8 @@ internal class HdrToSdrMediaCodecVideoRenderer(
     enableDecoderFallback: Boolean,
     eventHandler: Handler,
     eventListener: VideoRendererEventListener,
-    maxDroppedFramesToNotify: Int
+    maxDroppedFramesToNotify: Int,
+    private val preferHevcForBackwardCompatibleDv: Boolean = true
 ) : MediaCodecVideoRenderer(
     context,
     codecAdapterFactory,
@@ -213,22 +231,48 @@ internal class HdrToSdrMediaCodecVideoRenderer(
         if (isDolbyVisionProfile5(format.codecs)) {
             return defaultDecoders
         }
-        // For backward-compatible DV profiles (Profile 7, 8, 8.1, 8.4, 4), prefer HEVC base-layer decoders
-        // so the TV stays out of dark Dolby Vision mode and tone-maps HDR10 cleanly to bright SDR.
         val hevcDecoders = runCatching {
             mediaCodecSelector.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, false)
         }.getOrDefault(emptyList())
         if (hevcDecoders.isEmpty()) {
             return defaultDecoders
         }
-        val combined = ArrayList<MediaCodecInfo>(hevcDecoders.size + defaultDecoders.size)
+
+        if (preferHevcForBackwardCompatibleDv) {
+            // For backward-compatible DV profiles (Profile 7, 8, 8.1, 8.4, 4), prefer HEVC base-layer decoders
+            // so the TV stays out of dark Dolby Vision mode and tone-maps HDR10 cleanly to bright SDR.
+            val combined = ArrayList<MediaCodecInfo>(hevcDecoders.size + defaultDecoders.size)
+            val seenNames = HashSet<String>()
+            hevcDecoders.forEach { info ->
+                if (seenNames.add(info.name)) combined.add(info)
+            }
+            defaultDecoders.forEach { info ->
+                if (seenNames.add(info.name)) combined.add(info)
+            }
+            return combined
+        }
+
+        // In Native HDR mode: keep hardware DV decoders first, EXCEPT when no hardware DV decoder exists
+        // or the stream is Profile 7 (dual-layer Blu-ray remux) where hardware HEVC HDR10 avoids software lag.
+        val hwDv = defaultDecoders.filter { !it.softwareOnly && !isSoftwareDecoderName(it.name) }
+        val swDv = defaultDecoders.filter { it.softwareOnly || isSoftwareDecoderName(it.name) }
+        val hwHevc = hevcDecoders.filter { !it.softwareOnly && !isSoftwareDecoderName(it.name) }
+        val swHevc = hevcDecoders.filter { it.softwareOnly || isSoftwareDecoderName(it.name) }
+
+        val combined = ArrayList<MediaCodecInfo>(defaultDecoders.size + hevcDecoders.size)
         val seenNames = HashSet<String>()
-        hevcDecoders.forEach { info ->
-            if (seenNames.add(info.name)) combined.add(info)
+        val addUnique: (List<MediaCodecInfo>) -> Unit = { list ->
+            list.forEach { info -> if (seenNames.add(info.name)) combined.add(info) }
         }
-        defaultDecoders.forEach { info ->
-            if (seenNames.add(info.name)) combined.add(info)
+        if (hwDv.isEmpty() || isDolbyVisionProfile7(format.codecs)) {
+            addUnique(hwHevc)
+            addUnique(hwDv)
+        } else {
+            addUnique(hwDv)
+            addUnique(hwHevc)
         }
+        addUnique(swDv)
+        addUnique(swHevc)
         return combined
     }
 }

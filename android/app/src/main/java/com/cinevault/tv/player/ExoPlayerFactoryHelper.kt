@@ -2,6 +2,7 @@ package com.cinevault.tv.player
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -62,35 +63,44 @@ internal fun buildWiredExoPlayer(
 ): WiredExoPlayer {
     val preferPlatformSoftwareAudio = preferSoftwareAudioCodec ||
         audioDecoderMode == AudioDecoderMode.SOFTWARE_FIRST
-    val audioAwareMediaCodecSelector = if (preferPlatformSoftwareAudio) {
-        MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-            val defaultList = MediaCodecSelector.DEFAULT.getDecoderInfos(
-                mimeType,
-                requiresSecureDecoder,
-                requiresTunnelingDecoder
-            )
-            if (!mimeType.startsWith("audio/", ignoreCase = true) || defaultList.size <= 1) {
-                defaultList
-            } else {
-                val softwareFirst = ArrayList<MediaCodecInfo>(defaultList.size)
-                val hardwareFallback = ArrayList<MediaCodecInfo>(defaultList.size)
-                for (info in defaultList) {
-                    val isSoftwareCodec = info.softwareOnly ||
-                        info.name.startsWith("c2.android.", ignoreCase = true) ||
-                        info.name.startsWith("omx.google.", ignoreCase = true) ||
-                        info.name.contains(".sw.", ignoreCase = true)
-                    if (isSoftwareCodec) {
-                        softwareFirst.add(info)
-                    } else {
-                        hardwareFallback.add(info)
-                    }
+    val codecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+        val defaultList = MediaCodecSelector.DEFAULT.getDecoderInfos(
+            mimeType,
+            requiresSecureDecoder,
+            requiresTunnelingDecoder
+        )
+        if (defaultList.size <= 1) {
+            defaultList
+        } else if (mimeType.startsWith("video/", ignoreCase = true)) {
+            // Strictly prefer hardware video decoders so 1080p/4K streams never fall onto a sluggish SW codec.
+            val hardwareFirst = ArrayList<MediaCodecInfo>(defaultList.size)
+            val softwareFallback = ArrayList<MediaCodecInfo>(defaultList.size)
+            for (info in defaultList) {
+                val isSoftwareCodec = info.softwareOnly || isSoftwareDecoderName(info.name)
+                if (isSoftwareCodec) {
+                    softwareFallback.add(info)
+                } else {
+                    hardwareFirst.add(info)
                 }
-                softwareFirst.addAll(hardwareFallback)
-                softwareFirst
             }
+            hardwareFirst.addAll(softwareFallback)
+            hardwareFirst
+        } else if (preferPlatformSoftwareAudio && mimeType.startsWith("audio/", ignoreCase = true)) {
+            val softwareFirst = ArrayList<MediaCodecInfo>(defaultList.size)
+            val hardwareFallback = ArrayList<MediaCodecInfo>(defaultList.size)
+            for (info in defaultList) {
+                val isSoftwareCodec = info.softwareOnly || isSoftwareDecoderName(info.name)
+                if (isSoftwareCodec) {
+                    softwareFirst.add(info)
+                } else {
+                    hardwareFallback.add(info)
+                }
+            }
+            softwareFirst.addAll(hardwareFallback)
+            softwareFirst
+        } else {
+            defaultList
         }
-    } else {
-        MediaCodecSelector.DEFAULT
     }
 
     val renderersFactory = object : DefaultRenderersFactory(context) {
@@ -104,31 +114,23 @@ internal fun buildWiredExoPlayer(
             allowedVideoJoiningTimeMs: Long,
             out: ArrayList<Renderer>
         ) {
-            if (!hdrToSdrMode.isSdrConversionEnabled) {
-                super.buildVideoRenderers(
-                    context,
-                    extensionRendererMode,
-                    mediaCodecSelector,
-                    enableDecoderFallback,
-                    eventHandler,
-                    eventListener,
-                    allowedVideoJoiningTimeMs,
-                    out
-                )
-                return
+            val effectiveAdapterFactory = if (hdrToSdrMode.isSdrConversionEnabled) {
+                HdrToSdrCodecAdapterFactory(codecAdapterFactory)
+            } else {
+                codecAdapterFactory
             }
-            val sdrCodecAdapterFactory = HdrToSdrCodecAdapterFactory(codecAdapterFactory)
-            val sdrVideoRenderer = HdrToSdrMediaCodecVideoRenderer(
+            val videoRenderer = HdrToSdrMediaCodecVideoRenderer(
                 context = context,
-                codecAdapterFactory = sdrCodecAdapterFactory,
+                codecAdapterFactory = effectiveAdapterFactory,
                 mediaCodecSelector = mediaCodecSelector,
                 allowedJoiningTimeMs = allowedVideoJoiningTimeMs,
                 enableDecoderFallback = enableDecoderFallback,
                 eventHandler = eventHandler,
                 eventListener = eventListener,
-                maxDroppedFramesToNotify = MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY
+                maxDroppedFramesToNotify = MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                preferHevcForBackwardCompatibleDv = hdrToSdrMode.isSdrConversionEnabled
             )
-            out.add(sdrVideoRenderer)
+            out.add(videoRenderer)
         }
 
         override fun buildAudioSink(
@@ -180,11 +182,13 @@ internal fun buildWiredExoPlayer(
         }
     }
         .setExtensionRendererMode(audioDecoderMode.toExtensionRendererMode())
-        .setMediaCodecSelector(audioAwareMediaCodecSelector)
+        .setMediaCodecSelector(codecSelector)
         .setEnableDecoderFallback(true)
         .apply {
             if (disableAsyncMediaCodec) {
                 forceDisableMediaCodecAsynchronousQueueing()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                forceEnableMediaCodecAsynchronousQueueing()
             }
         }
 

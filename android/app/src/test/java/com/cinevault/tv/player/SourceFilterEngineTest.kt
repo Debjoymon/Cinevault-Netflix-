@@ -330,4 +330,139 @@ class SourceFilterEngineTest {
         )
         assertEquals(listOf("mkv"), result.matched.map { it.id })
     }
+
+    @Test
+    fun isUnsupportedOrNonVideoRaw_rejectsNonExoPlayerVideoContainers() {
+        val rejectedExts = listOf(
+            "wmv", "vob", "rmvb", "asf", "mpg", "mpeg",
+            "ogv", "divx", "mxf", "rm", "f4v", "m2ts",
+            "iso", "zip", "rar", "7z", "nfo", "srt"
+        )
+        for (ext in rejectedExts) {
+            assertTrue(
+                "Expected direct .$ext URL to be rejected",
+                SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                    url = "https://cdn.debrid.example/d/abc/Movie.2024.1080p.$ext",
+                    fileName = "Movie.2024.1080p.$ext",
+                    title = "1080p",
+                    subtitle = "3 GB"
+                )
+            )
+            assertTrue(
+                "Expected resolver URL with .$ext in metadata/fileName to be rejected",
+                SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                    url = "https://comet.example/resolve/token123",
+                    fileName = "Movie.2024.1080p.$ext",
+                    title = "Comet 1080p",
+                    subtitle = "Movie.2024.1080p.$ext\n3 GB"
+                )
+            )
+        }
+    }
+
+    @Test
+    fun isUnsupportedOrNonVideoRaw_keepsExoPlayerFormatsAndExtensionlessReleaseTitles() {
+        val playableExts = listOf("mkv", "mp4", "m4v", "avi", "webm", "mov", "ts", "flv", "3gp", "m3u8", "mpd")
+        for (ext in playableExts) {
+            assertFalse(
+                "Expected .$ext to be kept",
+                SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                    url = "https://cdn.debrid.example/d/abc/Movie.2024.1080p.$ext",
+                    fileName = "Movie.2024.1080p.$ext",
+                    title = "1080p",
+                    subtitle = "2.5 GB"
+                )
+            )
+        }
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/token123",
+                fileName = "Movie.2024.1080p.WEB-DL.AAC",
+                title = "Comet 1080p",
+                subtitle = "Movie.2024.1080p.WEB-DL.AAC\n2.1 GB"
+            )
+        )
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/token456",
+                fileName = "Movie.2024.1080p.BluRay.x265",
+                title = "Comet 1080p",
+                subtitle = "Movie.2024.1080p.BluRay.x265\n3.4 GB"
+            )
+        )
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/token789",
+                fileName = null,
+                title = "Comet 1080p",
+                subtitle = "Movie.2024.Multi.Sub\n3.4 GB"
+            )
+        )
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/token_flux",
+                fileName = "Movie.2024.1080p.AMZN.WEB-DL.FLUX",
+                title = "Comet 1080p",
+                subtitle = "Movie.2024.1080p.AMZN.WEB-DL.FLUX\n4.2 GB"
+            )
+        )
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/token_evo",
+                fileName = "Movie.2024.1080p.BluRay.x264.EVO",
+                title = "Comet 1080p",
+                subtitle = "Movie.2024.1080p.BluRay.x264.EVO\n5.1 GB"
+            )
+        )
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/token_res",
+                fileName = "Movie.2024.1080p",
+                title = "Comet 1080p",
+                subtitle = "Movie.2024.1080p\n2.8 GB"
+            )
+        )
+    }
+
+    @Test
+    fun extractContainerFormat_detectsLabelsAndAvoidsTelesyncFalsePositives() {
+        assertEquals("MKV", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/a.mkv", null, null, null))
+        assertEquals("MP4", SourceFilterEngine.extractContainerFormat("https://comet.example/resolve/1", "Film.2024.mp4", null, null))
+        assertEquals("AVI", SourceFilterEngine.extractContainerFormat("https://comet.example/resolve/1", null, "Film", "Film.avi\n1.4 GB"))
+        assertEquals("WEBM", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/clip.webm?token=1", null, null, null))
+        assertEquals("MOV", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/clip.mov", null, null, null))
+        assertEquals("M4V", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/clip.m4v", null, null, null))
+        assertEquals("TS", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/clip.ts", null, null, null))
+        assertEquals("TS", SourceFilterEngine.extractContainerFormat("https://comet.example/resolve/1", null, "Stream", "Clip.2024.ts\n800 MB"))
+        assertEquals("FLV", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/clip.flv", null, null, null))
+        assertEquals("HLS", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/master.m3u8", null, null, null))
+        assertEquals("DASH", SourceFilterEngine.extractContainerFormat("https://cdn.example.com/manifest.mpd", null, null, null))
+
+        // Must NOT misidentify Telesync (.TS / .HDTS) as MPEG-TS container
+        assertNull(
+            SourceFilterEngine.extractContainerFormat(
+                url = "https://comet.example/resolve/abc",
+                fileName = "Movie.2024.1080p.TS.x264",
+                title = "Movie TS",
+                subtitle = "Movie.2024.1080p.TS.x264\n1.8 GB"
+            )
+        )
+        assertEquals(
+            "MKV",
+            SourceFilterEngine.extractContainerFormat(
+                url = "https://comet.example/resolve/abc",
+                fileName = "Movie.2024.HDTS.mkv",
+                title = "Movie HDTS",
+                subtitle = "Movie.2024.HDTS.mkv\n1.8 GB"
+            )
+        )
+        assertNull(
+            SourceFilterEngine.extractContainerFormat(
+                url = "https://comet.example/resolve/abc",
+                fileName = "Movie.2024.HDTS",
+                title = "Movie HDTS",
+                subtitle = "Movie.2024.HDTS\n1.8 GB"
+            )
+        )
+    }
 }

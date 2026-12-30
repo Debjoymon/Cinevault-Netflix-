@@ -594,6 +594,7 @@ data class ParsedStream(
     val audioTags: List<String>,
     val sizeLabel: String?,
     val sizeBytes: Long = 0L,
+    val containerFormat: String? = null,
     val isHLS: Boolean,
     val isTorrent: Boolean,
     val incompatibilityReason: String?,

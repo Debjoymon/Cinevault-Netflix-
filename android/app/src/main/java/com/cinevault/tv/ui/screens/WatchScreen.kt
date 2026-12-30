@@ -1149,6 +1149,7 @@ fun WatchScreen(
                                 isHLS = selected.isHLS,
                                 requestHeaders = selected.requestHeaders
                             )
+                            autoLaunchedSession = true
                             showPlayer = true
                         }
                     },

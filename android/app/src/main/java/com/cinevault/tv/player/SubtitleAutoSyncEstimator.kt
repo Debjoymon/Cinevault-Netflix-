@@ -24,9 +24,10 @@ object SubtitleAutoSyncEstimator {
 
     private const val MIN_CUE_DEDUP_GAP_MS = 250L
     private const val BIN_SIZE_MS = 100L
-    private const val VOTE_TOLERANCE_MS = 300L
-    private const val REFINE_WINDOW_MS = 450L
+    private const val VOTE_TOLERANCE_MS = 400L
+    private const val REFINE_WINDOW_MS = 550L
     private const val MIN_CONFIDENCE_RATIO = 0.55f
+    private const val RELAXED_CONFIDENCE_RATIO = 0.45f
 
     private val SRT_OR_VTT_START_REGEX = Regex(
         """^\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{1,3})\s*-->"""
@@ -38,7 +39,18 @@ object SubtitleAutoSyncEstimator {
 
     fun parseFileCueStartTimesMs(file: File): List<Long> {
         if (!file.exists() || !file.isFile) return emptyList()
-        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return emptyList()
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return emptyList()
+        if (bytes.isEmpty()) return emptyList()
+        val raw = when {
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            else ->
+                String(bytes, Charsets.UTF_8)
+        }.removePrefix("\uFEFF")
         return parseCueStartTimesMs(raw)
     }
 
@@ -126,7 +138,9 @@ object SubtitleAutoSyncEstimator {
 
         if (matchedDeltas.size < minSampleCount) return null
         val confidence = matchedDeltas.size.toFloat() / samples.size.toFloat()
-        if (confidence < MIN_CONFIDENCE_RATIO) return null
+        val accepted = confidence >= MIN_CONFIDENCE_RATIO ||
+            (samples.size >= 5 && matchedDeltas.size >= 3 && confidence >= RELAXED_CONFIDENCE_RATIO)
+        if (!accepted) return null
 
         matchedDeltas.sort()
         val mid = matchedDeltas.size / 2

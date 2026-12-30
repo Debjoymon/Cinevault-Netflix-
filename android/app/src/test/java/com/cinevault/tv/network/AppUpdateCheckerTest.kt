@@ -73,4 +73,28 @@ class AppUpdateCheckerTest {
         val noApkJson = """{"tag_name":"v1.0.9","draft":false,"assets":[{"name":"notes.txt","browser_download_url":"https://example.com/notes.txt"}]}"""
         assertNull(AppUpdateChecker.parseGitHubReleaseJson(noApkJson))
     }
+
+    @Test
+    fun parseLatestReleaseTagAndExpandedAssetsBypassApiLimits() {
+        val webJson = """{"id":504175447,"tag_name":"v1.0.10","update_url":"/Debjoymon/Cinevault-Netflix-/releases/tag/v1.0.10"}"""
+        assertEquals(
+            "v1.0.10",
+            AppUpdateChecker.parseLatestReleaseTag(webJson, "https://github.com/Debjoymon/Cinevault-Netflix-/releases/tag/v1.0.10")
+        )
+        assertEquals(
+            "v1.0.10",
+            AppUpdateChecker.parseLatestReleaseTag("", "https://github.com/Debjoymon/Cinevault-Netflix-/releases/tag/v1.0.10")
+        )
+
+        val expandedHtml = """
+            <ul>
+              <li><a href="/Debjoymon/Cinevault-Netflix-/releases/download/v1.0.10/CineVault-AndroidTV-v1.0.10-debug.apk">debug</a></li>
+              <li><a href="/Debjoymon/Cinevault-Netflix-/releases/download/v1.0.10/CineVault-AndroidTV-v1.0.10-release.apk">release</a></li>
+            </ul>
+        """.trimIndent()
+        assertEquals(
+            "https://github.com/Debjoymon/Cinevault-Netflix-/releases/download/v1.0.10/CineVault-AndroidTV-v1.0.10-release.apk",
+            AppUpdateChecker.parseExpandedAssetsApkUrl(expandedHtml)
+        )
+    }
 }

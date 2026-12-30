@@ -1,5 +1,6 @@
 package com.cinevault.tv.player
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -82,5 +83,37 @@ class SubtitleAutoSyncAndAudioTest {
         assertTrue(AudioOutputMode.STEREO.isForcedStereo)
         assertFalse(AudioOutputMode.STEREO.isPassthrough)
         assertTrue(AudioOutputMode.PASSTHROUGH.isPassthrough)
+    }
+
+    @Test
+    fun parsesUtf16LeBomSubtitleFilesAccurately() {
+        val tempFile = File.createTempFile("cinevault_sub_utf16", ".srt")
+        try {
+            val content = "1\r\n00:00:05,250 --> 00:00:07,500\r\nHello\r\n\r\n2\r\n00:00:12,750 --> 00:00:15,000\r\nWorld\r\n"
+            val bom = byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+            tempFile.writeBytes(bom + content.toByteArray(Charsets.UTF_16LE))
+            assertEquals(listOf(5_250L, 12_750L), SubtitleAutoSyncEstimator.parseFileCueStartTimesMs(tempFile))
+        } finally {
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun handlesTranslatedSubtitleJitterAndSdhNoise() {
+        val external = listOf(10_000L, 22_000L, 38_000L, 55_000L, 70_000L)
+        // 3 dialogue lines shifted by +1.5s with up to ±350ms translation timing jitter, plus 3 unrelated SDH cues
+        val embeddedWithSdh = listOf(
+            3_000L,
+            11_800L, // +1800ms (+300 jitter)
+            16_500L, // SDH noise
+            23_180L, // +1180ms (-320 jitter)
+            29_400L, // SDH noise
+            39_520L  // +1520ms (+20 jitter)
+        )
+        val est = SubtitleAutoSyncEstimator.estimateOffsetMs(embeddedWithSdh, external)
+        assertNotNull(est)
+        assertEquals(1_500L, est!!.offsetMs)
+        assertEquals(3, est.matchedCount)
+        assertEquals(6, est.totalSamples)
     }
 }

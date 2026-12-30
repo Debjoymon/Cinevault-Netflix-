@@ -157,7 +157,6 @@ fun ExoPlayerScreen(
     val speedMeterSize by speedMeterSettings.size.collectAsState()
     val parallelConnections by playbackCacheSettings.parallelConnections.collectAsState()
     val rebufferCushion by playbackCacheSettings.rebufferCushion.collectAsState()
-    var speedMeterText by remember { mutableStateOf("0 KB/s") }
 
     var reloadSeed by remember(streamUrl) { mutableIntStateOf(0) }
     var pendingReloadSeed by remember(streamUrl) { mutableStateOf<Int?>(null) }
@@ -657,37 +656,6 @@ fun ExoPlayerScreen(
         }
     }
 
-    LaunchedEffect(speedMeterEnabled, engine) {
-        if (!speedMeterEnabled) return@LaunchedEffect
-        val uid = Process.myUid()
-        fun readRxBytes(): Long {
-            val uidBytes = TrafficStats.getUidRxBytes(uid)
-            if (uidBytes >= 0L) return uidBytes
-            val totalBytes = TrafficStats.getTotalRxBytes()
-            return if (totalBytes >= 0L) totalBytes else 0L
-        }
-        var lastBytes = readRxBytes()
-        var lastTimeMs = SystemClock.elapsedRealtime()
-        while (true) {
-            delay(1_000L)
-            val nowBytes = readRxBytes()
-            val nowTimeMs = SystemClock.elapsedRealtime()
-            val dtMs = (nowTimeMs - lastTimeMs).coerceAtLeast(1L)
-            val deltaBytes = (nowBytes - lastBytes).coerceAtLeast(0L)
-            val bytesPerSec = (deltaBytes * 1_000L) / dtMs
-            val speedPart = formatNetworkSpeed(bytesPerSec)
-            speedMeterText = if (engine.isParallelRamActive()) {
-                val activeConns = engine.parallelActiveConnections()
-                val bufSec = engine.bufferedAheadSeconds()
-                "$speedPart · ${activeConns}C · ${bufSec}s"
-            } else {
-                speedPart
-            }
-            lastBytes = nowBytes
-            lastTimeMs = nowTimeMs
-        }
-    }
-
     val isPlaying by engine.isPlaying.collectAsState()
     val isBuffering by engine.isBuffering.collectAsState()
     val hasRenderedFirstFrame by engine.hasRenderedFirstFrame.collectAsState()
@@ -1141,33 +1109,27 @@ fun ExoPlayerScreen(
             onActionFocused = { lastFocusedActionKey = it },
             onBackClick = { onCloseWithError(null) },
             onCycleHdrToSdrMode = { cycleHdrToSdrMode() },
-            onOpenSources = { showSourcePicker = true },
+            onOpenSources = {
+                engine.setControlsVisible(false)
+                showSourcePicker = true
+            },
             onOpenEpisodes = {
+                engine.setControlsVisible(false)
                 onSelectDrawerSeason?.invoke(currentSeason)
                 showEpisodePicker = true
             },
             onOpenAudioSubs = {
+                engine.setControlsVisible(false)
                 trackPickerInitialTab = 0
                 showTrackPicker = true
             }
         )
 
-        // Live Internet Speed Meter (upper-right corner, white text, size & toggle in Settings -> Playback)
+        // Live Internet Speed Meter (isolated composable so 1s updates never recompose ExoPlayerScreen/Surface)
         if (speedMeterEnabled && !showTrackPicker && !showSubtitleTimingStrip && !showEpisodePicker && !showSourcePicker && audioPlaybackError == null) {
-            Text(
-                text = speedMeterText,
-                maxLines = 1,
-                style = TextStyle(
-                    color = Color.White,
-                    fontSize = speedMeterSize.fontSizeSp.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.85f),
-                        offset = Offset(1.5f, 1.5f),
-                        blurRadius = 4f
-                    )
-                ),
+            PlayerSpeedMeterBadge(
+                engine = engine,
+                fontSizeSp = speedMeterSize.fontSizeSp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 24.dp, end = 36.dp)
@@ -1355,16 +1317,11 @@ fun ExoPlayerScreen(
                     activeDrawerSourceId = selected.id
                     if (selected.url != null && selected.url != streamUrl) {
                         showSourcePicker = false
+                        engine.setControlsVisible(false)
                         onSelectSource?.invoke(selected, posSeconds)
                     } else {
                         dismissSourcePickerAndRestoreFocus()
                     }
-                    Unit
-                }
-            }
-            val handleDismissSourceDrawer: () -> Unit = remember(engine) {
-                {
-                    dismissSourcePickerAndRestoreFocus()
                     Unit
                 }
             }
@@ -1384,8 +1341,64 @@ fun ExoPlayerScreen(
                 onShowAllSources = onShowAllSources,
                 onRetryFailedAddons = onRetryFailedAddons,
                 onSelectSource = handleSelectDrawerSource,
-                onDismiss = handleDismissSourceDrawer
+                onDismiss = { dismissSourcePickerAndRestoreFocus() }
             )
         }
     }
+}
+
+@Composable
+private fun PlayerSpeedMeterBadge(
+    engine: CineVaultExoEngine,
+    fontSizeSp: Int,
+    modifier: Modifier = Modifier
+) {
+    var speedMeterText by remember(engine) { mutableStateOf("0 KB/s") }
+
+    LaunchedEffect(engine) {
+        val uid = Process.myUid()
+        fun readRxBytes(): Long {
+            val uidBytes = TrafficStats.getUidRxBytes(uid)
+            if (uidBytes >= 0L) return uidBytes
+            val totalBytes = TrafficStats.getTotalRxBytes()
+            return if (totalBytes >= 0L) totalBytes else 0L
+        }
+        var lastBytes = readRxBytes()
+        var lastTimeMs = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(1_000L)
+            val nowBytes = readRxBytes()
+            val nowTimeMs = SystemClock.elapsedRealtime()
+            val dtMs = (nowTimeMs - lastTimeMs).coerceAtLeast(1L)
+            val deltaBytes = (nowBytes - lastBytes).coerceAtLeast(0L)
+            val bytesPerSec = (deltaBytes * 1_000L) / dtMs
+            val speedPart = formatNetworkSpeed(bytesPerSec)
+            speedMeterText = if (engine.isParallelRamActive()) {
+                val activeConns = engine.parallelActiveConnections()
+                val bufSec = engine.bufferedAheadSeconds()
+                "$speedPart · ${activeConns}C · ${bufSec}s"
+            } else {
+                speedPart
+            }
+            lastBytes = nowBytes
+            lastTimeMs = nowTimeMs
+        }
+    }
+
+    Text(
+        text = speedMeterText,
+        maxLines = 1,
+        style = TextStyle(
+            color = Color.White,
+            fontSize = fontSizeSp.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+            shadow = Shadow(
+                color = Color.Black.copy(alpha = 0.85f),
+                offset = Offset(1.5f, 1.5f),
+                blurRadius = 4f
+            )
+        ),
+        modifier = modifier
+    )
 }

@@ -16,6 +16,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -217,6 +218,8 @@ class CineVaultExoEngine(
     private var autoSyncProbeTargetSub: SubtitleTrackItem? = null
     private var autoSyncProbeStartSampleCount: Int = 0
     private var isProbingEmbeddedForAutoSync: Boolean = false
+    @Volatile
+    private var isEmbeddedTextTrackSelected: Boolean = false
 
     @Volatile
     private var textOutputRef: TextOutput? = null
@@ -260,6 +263,7 @@ class CineVaultExoEngine(
     private var midBufferStallSinceMs = 0L
     private var midBufferLastBufferedMs = -1L
     private var midBufferRecoveryCount = 0
+    private var consecutiveHeavyFrameDropEvents = 0
     private var behindLiveWindowRetries = 0
     private var pendingAutoTrackOverride = false
     private var containerProbeInFlight = false
@@ -377,6 +381,34 @@ class CineVaultExoEngine(
                 _isFfmpegAudioDecoder.value = false
                 _isSoftwareAudioDecoder.value = false
             }
+
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long
+            ) {
+                if (isReleased ||
+                    !hdrToSdrMode.isSdrConversionEnabled ||
+                    disableVideoEffects ||
+                    onVideoEffectsFallback == null ||
+                    !_isPlaying.value ||
+                    !_hasRenderedFirstFrame.value ||
+                    _isScrubbing.value
+                ) {
+                    consecutiveHeavyFrameDropEvents = 0
+                    return
+                }
+                if (droppedFrames >= 25 && elapsedMs in 1L..3_000L) {
+                    consecutiveHeavyFrameDropEvents += 1
+                    if (consecutiveHeavyFrameDropEvents >= 2) {
+                        consecutiveHeavyFrameDropEvents = 0
+                        capturePlaybackPosition()
+                        onVideoEffectsFallback.invoke("Heavy frame drops with GPU effects")
+                    }
+                } else {
+                    consecutiveHeavyFrameDropEvents = 0
+                }
+            }
         }
         exoPlayer.addAnalyticsListener(analyticsListener)
 
@@ -389,6 +421,7 @@ class CineVaultExoEngine(
         playerListener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (isReleased) return
+                consecutiveHeavyFrameDropEvents = 0
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
                         _isBuffering.value = true
@@ -457,9 +490,10 @@ class CineVaultExoEngine(
 
             override fun onCues(cueGroup: CueGroup) {
                 if (isReleased || cueGroup.cues.isEmpty()) return
-                val hasVisibleText = cueGroup.cues.any { !it.text.isNullOrBlank() }
-                if (!hasVisibleText) return
-                val observingEmbedded = attachedExternalSubtitle == null || isProbingEmbeddedForAutoSync
+                val hasVisibleCue = cueGroup.cues.any { !it.text.isNullOrBlank() || it.bitmap != null }
+                if (!hasVisibleCue) return
+                val observingEmbedded = isEmbeddedTextTrackSelected &&
+                    (attachedExternalSubtitle == null || isProbingEmbeddedForAutoSync)
                 if (!observingEmbedded) return
                 val posMs = currentPositionMs()
                 if (posMs <= 0L) return
@@ -473,8 +507,15 @@ class CineVaultExoEngine(
                     }
                     if (isProbingEmbeddedForAutoSync) {
                         val freshCount = embeddedCueOnsetsMs.size - autoSyncProbeStartSampleCount
+                        val externalTimes = cachedExternalCueStartTimesMs
                         if (embeddedCueOnsetsMs.size >= 3 && freshCount >= 2) {
-                            completeAutoSyncProbe()
+                            val estimate = SubtitleAutoSyncEstimator.estimateOffsetMs(
+                                embeddedOnsetsMs = embeddedCueOnsetsMs,
+                                externalCueStartTimesMs = externalTimes
+                            )
+                            if (estimate != null || freshCount >= 6) {
+                                completeAutoSyncProbe()
+                            }
                         }
                     }
                 }
@@ -575,6 +616,21 @@ class CineVaultExoEngine(
                     return
                 }
 
+                if (isDecoderError && onRecoverableRuntimeError != null) {
+                    capturePlaybackPosition()
+                    onRecoverableRuntimeError.invoke(ExoTrackMetadataHelper.formatPlaybackErrorMessage(error))
+                    return
+                }
+
+                if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED &&
+                    libassEnabled &&
+                    onContainerRetry != null
+                ) {
+                    capturePlaybackPosition()
+                    onContainerRetry.invoke(null, forcedMimeType, true, "Retrying with standard container reader")
+                    return
+                }
+
                 if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
                     !containerProbeInFlight
                 ) {
@@ -610,6 +666,9 @@ class CineVaultExoEngine(
                                 retryCb.invoke(null, forcedMimeType, true, "Retrying with standard container reader")
                                 return@launch
                             }
+                        } else if (probe == null && retryCb != null && libassEnabled) {
+                            retryCb.invoke(null, forcedMimeType, true, "Retrying with standard container reader")
+                            return@launch
                         }
 
                         val friendlyError = ExoTrackMetadataHelper.buildContainerUnsupportedMessage(probe, fallbackMsg)
@@ -633,6 +692,23 @@ class CineVaultExoEngine(
                     capturePlaybackPosition()
                     onRecoverableRuntimeError.invoke(msg)
                     return
+                }
+
+                val isRecoverableIoError = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                if (isRecoverableIoError && !bypassParallelRam && onTimeoutError != null) {
+                    val httpCode = generateSequence(error.cause) { it.cause }
+                        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                        .firstOrNull()
+                        ?.responseCode
+                    if (httpCode != 404 && httpCode != 410) {
+                        capturePlaybackPosition()
+                        onTimeoutError.invoke(msg)
+                        return
+                    }
                 }
 
                 onError?.invoke(msg)
@@ -1044,6 +1120,7 @@ class CineVaultExoEngine(
     private fun applySeekImmediate(seconds: Double, revealControls: Boolean) {
         val dur = _durationSeconds.value
         val clamped = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
+        consecutiveHeavyFrameDropEvents = 0
         exoPlayer.seekTo((clamped * 1000.0).toLong())
         preservedPositionMs = (clamped * 1000.0).toLong()
         _currentTimeSeconds.value = clamped
@@ -1371,6 +1448,7 @@ class CineVaultExoEngine(
 
         val subList = mutableListOf<ExoTrackOption>()
         var anyTextSelected = false
+        var anyEmbeddedTextSelected = false
         var sideloadedGroup: Tracks.Group? = null
         var sideloadedTrackIdx = -1
         var sideloadedSelected = false
@@ -1386,6 +1464,7 @@ class CineVaultExoEngine(
                     sideloadedSelected = selected
                     continue
                 }
+                if (selected) anyEmbeddedTextSelected = true
                 val info = ExoTrackMetadataHelper.buildTrackInfo(
                     fmt = fmt,
                     fallback = "Subtitle ${subList.size + 1}",
@@ -1406,20 +1485,21 @@ class CineVaultExoEngine(
             }
         }
         _subtitleTracks.value = subList
+        isEmbeddedTextTrackSelected = anyEmbeddedTextSelected
         _hasSelectedSubtitle.value = anyTextSelected || _selectedExternalSubtitleId.value != null
 
         // Ensure a sideloaded external subtitle stays selected even if an embedded MKV track had DEFAULT flag.
-        // Defer outside onTracksChanged to avoid re-entrant track selection updates during playback startup.
+        // Never fight an active embedded auto-sync probe!
         val extTarget = attachedExternalSubtitle
         val slGroup = sideloadedGroup
-        if (extTarget != null && slGroup != null && sideloadedTrackIdx >= 0 && !sideloadedSelected) {
+        if (!isProbingEmbeddedForAutoSync && extTarget != null && slGroup != null && sideloadedTrackIdx >= 0 && !sideloadedSelected) {
             val existingOverride = exoPlayer.trackSelectionParameters.overrides[slGroup.mediaTrackGroup]
             val alreadyTargeted = existingOverride != null && sideloadedTrackIdx in existingOverride.trackIndices
             if (!alreadyTargeted && !pendingAutoTrackOverride) {
                 pendingAutoTrackOverride = true
                 scope.launch {
                     pendingAutoTrackOverride = false
-                    if (isReleased || attachedExternalSubtitle?.id != extTarget.id) return@launch
+                    if (isReleased || isProbingEmbeddedForAutoSync || attachedExternalSubtitle?.id != extTarget.id) return@launch
                     exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -1647,6 +1727,109 @@ class CineVaultExoEngine(
         }
     }
 
+    private data class EmbeddedSyncCandidate(
+        val group: Tracks.Group,
+        val trackIndex: Int,
+        val score: Int,
+        val isLibassSsa: Boolean
+    )
+
+    private fun selectBestEmbeddedSyncReference(targetExtSub: SubtitleTrackItem?): EmbeddedSyncCandidate? {
+        val extLang = targetExtSub?.language?.let { SubtitleLanguageHelper.normalizeCode(it) }
+        var best: EmbeddedSyncCandidate? = null
+        for (group in lastTextGroups) {
+            for (tIdx in 0 until group.length) {
+                val fmt = group.getTrackFormat(tIdx)
+                if (fmt.id?.startsWith(ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX) == true) continue
+                if (!group.isTrackSupported(tIdx)) continue
+                val mime = fmt.sampleMimeType.orEmpty().lowercase(Locale.US)
+                val label = fmt.label.orEmpty().lowercase(Locale.US)
+                val isSsa = mime == MimeTypes.TEXT_SSA.lowercase(Locale.US) || mime == "text/x-ssa"
+                val isLibassIntercepted = assHandler != null && isSsa
+
+                var score = 0
+                score += when {
+                    isLibassIntercepted -> -1000
+                    mime == MimeTypes.APPLICATION_SUBRIP.lowercase(Locale.US) ||
+                        mime == MimeTypes.TEXT_VTT.lowercase(Locale.US) ||
+                        mime == MimeTypes.APPLICATION_TTML.lowercase(Locale.US) ||
+                        mime == MimeTypes.APPLICATION_CEA608.lowercase(Locale.US) ||
+                        mime == MimeTypes.APPLICATION_CEA708.lowercase(Locale.US) ||
+                        isSsa -> 100
+                    mime == MimeTypes.APPLICATION_PGS.lowercase(Locale.US) ||
+                        mime == MimeTypes.APPLICATION_VOBSUB.lowercase(Locale.US) ||
+                        mime == MimeTypes.APPLICATION_DVBSUBS.lowercase(Locale.US) -> 40
+                    else -> 20
+                }
+                if ((fmt.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || label.contains("forced")) {
+                    score -= 200
+                }
+                if ((fmt.roleFlags and C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND) != 0 || label.contains("sdh")) {
+                    score -= 20
+                }
+                val normLang = fmt.language?.let { SubtitleLanguageHelper.normalizeCode(it) }
+                if (normLang != null && (normLang == "en" || normLang == "eng" || (extLang != null && normLang == extLang))) {
+                    score += 15
+                }
+                if (best == null || score > best.score) {
+                    best = EmbeddedSyncCandidate(group, tIdx, score, isLibassIntercepted)
+                }
+            }
+        }
+        return best
+    }
+
+    private fun startEmbeddedAutoSyncProbe(
+        targetSub: SubtitleTrackItem,
+        userInitiated: Boolean,
+        resetSamplesIfNeeded: Boolean = false
+    ) {
+        if (isReleased || _isAutoSyncingSubtitles.value) return
+        val candidate = selectBestEmbeddedSyncReference(targetSub)
+        if (candidate == null) {
+            if (userInitiated) {
+                showStatusBanner("No compatible embedded subtitle track to sync against")
+            }
+            return
+        }
+        if (candidate.isLibassSsa) {
+            if (userInitiated) {
+                showStatusBanner("Embedded ASS uses libass — adjust timing manually")
+            }
+            return
+        }
+        if (!exoPlayer.playWhenReady) {
+            if (userInitiated) {
+                showStatusBanner("Resume playback to auto-sync subtitles")
+            }
+            return
+        }
+
+        if (resetSamplesIfNeeded) {
+            embeddedCueOnsetsMs.clear()
+        }
+        autoSyncProbeJob?.cancel()
+        autoSyncProbeTargetSub = targetSub
+        autoSyncProbeStartSampleCount = embeddedCueOnsetsMs.size
+        isProbingEmbeddedForAutoSync = true
+        _isAutoSyncingSubtitles.value = true
+        showStatusBanner("Auto-syncing subtitles to dialogue…")
+
+        // Temporarily observe the best embedded text track with zero seek or playback interruption
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(candidate.group.mediaTrackGroup, candidate.trackIndex))
+            .build()
+
+        autoSyncProbeJob = scope.launch {
+            delay(22_000L)
+            if (!isReleased && isProbingEmbeddedForAutoSync) {
+                completeAutoSyncProbe()
+            }
+        }
+    }
+
     fun autoSyncExternalSubtitleNow() {
         if (isReleased) return
         val currentExt = attachedExternalSubtitle
@@ -1679,28 +1862,11 @@ class CineVaultExoEngine(
                 if (applied) return@launch
             }
 
-            val refEmbedded = _subtitleTracks.value.firstOrNull() ?: return@launch
-            val refGroup = lastTextGroups.getOrNull(refEmbedded.groupIndex) ?: return@launch
-            autoSyncProbeJob?.cancel()
-            autoSyncProbeTargetSub = currentExt
-            autoSyncProbeStartSampleCount = embeddedCueOnsetsMs.size
-            isProbingEmbeddedForAutoSync = true
-            _isAutoSyncingSubtitles.value = true
-            showStatusBanner("Auto-syncing subtitles to dialogue…")
-
-            // Temporarily observe the embedded text track with zero seek or playback interruption
-            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(refGroup.mediaTrackGroup, refEmbedded.trackIndex))
-                .build()
-
-            autoSyncProbeJob = scope.launch {
-                delay(14_000L)
-                if (!isReleased && isProbingEmbeddedForAutoSync) {
-                    completeAutoSyncProbe()
-                }
-            }
+            startEmbeddedAutoSyncProbe(
+                targetSub = currentExt,
+                userInitiated = true,
+                resetSamplesIfNeeded = embeddedCueOnsetsMs.size >= 3
+            )
         }
     }
 
@@ -1825,6 +1991,27 @@ class CineVaultExoEngine(
                     applyAutoSyncEstimate(parsedCueTimes, showAlreadySyncedToast = false)
                 if (!autoSynced) {
                     showStatusBanner("Subtitles: $displayLang (${sub.addonName})")
+                    if (autoSyncExternalSubtitles &&
+                        _subtitleOffsetMs.value == 0L &&
+                        parsedCueTimes.size >= 3 &&
+                        _subtitleTracks.value.isNotEmpty() &&
+                        wasPlaying
+                    ) {
+                        scope.launch {
+                            delay(600L)
+                            if (!isReleased &&
+                                attachedExternalSubtitle?.id == sub.id &&
+                                _subtitleOffsetMs.value == 0L &&
+                                !_isAutoSyncingSubtitles.value
+                            ) {
+                                startEmbeddedAutoSyncProbe(
+                                    targetSub = sub,
+                                    userInitiated = false,
+                                    resetSamplesIfNeeded = false
+                                )
+                            }
+                        }
+                    }
                 }
             }.onFailure { err ->
                 _selectedExternalSubtitleId.value = attachedExternalSubtitle?.id

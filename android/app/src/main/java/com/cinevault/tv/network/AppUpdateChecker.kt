@@ -93,6 +93,42 @@ object AppUpdateChecker {
     private const val UPDATES_CACHE_SUBDIR = "updates"
     private val json = Json { ignoreUnknownKeys = true }
 
+    private val APK_HREF_REGEX = Regex("href=\"([^\"]+\\.apk)\"", RegexOption.IGNORE_CASE)
+
+    internal fun parseLatestReleaseTag(rawJson: String, finalUrl: String): String? {
+        val fromJson = runCatching {
+            json.parseToJsonElement(rawJson).jsonObject["tag_name"]?.jsonPrimitive?.contentOrNull?.trim()
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        if (fromJson != null) return fromJson
+
+        val tagMarker = "/releases/tag/"
+        val idx = finalUrl.indexOf(tagMarker)
+        if (idx >= 0) {
+            return finalUrl.substring(idx + tagMarker.length)
+                .substringBefore('?')
+                .substringBefore('#')
+                .trim()
+                .takeIf { it.isNotEmpty() }
+        }
+        return null
+    }
+
+    internal fun parseExpandedAssetsApkUrl(html: String): String? {
+        val hrefs = APK_HREF_REGEX.findAll(html)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (hrefs.isEmpty()) return null
+        val preferred = hrefs.firstOrNull { href ->
+            href.contains("release", ignoreCase = true) && !href.contains("debug", ignoreCase = true)
+        } ?: hrefs.first()
+        return if (preferred.startsWith("http://", ignoreCase = true) || preferred.startsWith("https://", ignoreCase = true)) {
+            preferred
+        } else {
+            "https://github.com${if (preferred.startsWith('/')) preferred else "/$preferred"}"
+        }
+    }
+
     internal fun parseGitHubReleaseJson(rawJson: String): AppUpdateInfo? {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
         if (root["draft"]?.jsonPrimitive?.booleanOrNull == true) return null
@@ -149,11 +185,128 @@ object AppUpdateChecker {
         return if (safe.endsWith(".apk", ignoreCase = true)) safe else "$safe.apk"
     }
 
+    /**
+     * Checks for updates using GitHub's rate-limit-free web endpoint (`github.com/<repo>/releases/latest`)
+     * first so users on shared ISP / CGNAT IPs never hit `api.github.com`'s 60 req/hr unauthenticated cap.
+     * When a newer release exists, enriches release notes & size from the API if available, seamlessly
+     * falling back to `expanded_assets` and direct release APK URLs if the API is rate-limited.
+     */
     suspend fun checkForUpdate(
         client: OkHttpClient,
         currentVersion: String = BuildConfig.VERSION_NAME,
         repo: String = DEFAULT_GITHUB_REPO
     ): AppUpdateCheckResult = withContext(Dispatchers.IO) {
+        val webLatestUrl = "https://github.com/$repo/releases/latest"
+        val webRequest = Request.Builder()
+            .url(webLatestUrl)
+            .header("Accept", "application/json")
+            .header("User-Agent", "CineVault-TV/$currentVersion")
+            .get()
+            .build()
+
+        runCatching {
+            val latestTag = client.newCall(webRequest).execute().use { response ->
+                when (response.code) {
+                    200 -> {
+                        val body = response.body?.string().orEmpty()
+                        parseLatestReleaseTag(body, response.request.url.toString())
+                    }
+                    404 -> return@withContext AppUpdateCheckResult.Error(
+                        "Release feed unavailable (private repo or no published release)."
+                    )
+                    else -> null
+                }
+            }
+
+            if (latestTag == null) {
+                return@withContext checkViaApiFallback(client, currentVersion, repo)
+            }
+
+            if (!AppVersionComparator.isNewerVersion(latestTag, currentVersion)) {
+                return@withContext AppUpdateCheckResult.UpToDate(
+                    currentVersion = currentVersion,
+                    latestTag = latestTag
+                )
+            }
+
+            // A newer version is available! Try API for rich release notes + exact file size,
+            // and fall back to rate-limit-free expanded_assets HTML if API quota is exhausted.
+            val apiInfo = fetchTagFromApi(client, currentVersion, repo, latestTag)
+            if (apiInfo != null) {
+                return@withContext AppUpdateCheckResult.UpdateAvailable(apiInfo)
+            }
+
+            val apkUrl = fetchApkUrlFromExpandedAssets(client, currentVersion, repo, latestTag)
+                ?: "https://github.com/$repo/releases/download/$latestTag/CineVault-AndroidTV-$latestTag-release.apk"
+            val fileName = sanitizeFileName(apkUrl.substringAfterLast('/'))
+            AppUpdateCheckResult.UpdateAvailable(
+                AppUpdateInfo(
+                    tagName = latestTag,
+                    versionName = AppVersionComparator.normalize(latestTag),
+                    releaseTitle = "CineVault TV $latestTag",
+                    releaseNotes = "A newer version of CineVault TV ($latestTag) is ready to install.",
+                    apkDownloadUrl = apkUrl,
+                    apkFileName = fileName,
+                    apkSizeBytes = 0L,
+                    publishedAt = "",
+                    htmlUrl = "https://github.com/$repo/releases/tag/$latestTag"
+                )
+            )
+        }.getOrElse { err ->
+            AppUpdateCheckResult.Error(err.localizedMessage ?: "Network error while checking updates.")
+        }
+    }
+
+    private fun fetchTagFromApi(
+        client: OkHttpClient,
+        currentVersion: String,
+        repo: String,
+        tagName: String
+    ): AppUpdateInfo? {
+        val request = Request.Builder()
+            .url("https://api.github.com/repos/$repo/releases/tags/$tagName")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "CineVault-TV/$currentVersion")
+            .get()
+            .build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (response.code == 200) {
+                    parseGitHubReleaseJson(response.body?.string().orEmpty())
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun fetchApkUrlFromExpandedAssets(
+        client: OkHttpClient,
+        currentVersion: String,
+        repo: String,
+        tagName: String
+    ): String? {
+        val request = Request.Builder()
+            .url("https://github.com/$repo/releases/expanded_assets/$tagName")
+            .header("User-Agent", "CineVault-TV/$currentVersion")
+            .get()
+            .build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (response.code == 200) {
+                    parseExpandedAssetsApkUrl(response.body?.string().orEmpty())
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun checkViaApiFallback(
+        client: OkHttpClient,
+        currentVersion: String,
+        repo: String
+    ): AppUpdateCheckResult {
         val url = "https://api.github.com/repos/$repo/releases/latest"
         val request = Request.Builder()
             .url(url)
@@ -162,29 +315,25 @@ object AppUpdateChecker {
             .get()
             .build()
 
-        runCatching {
-            client.newCall(request).execute().use { response ->
-                when (response.code) {
-                    200 -> {
-                        val body = response.body?.string().orEmpty()
-                        val info = parseGitHubReleaseJson(body)
-                            ?: return@withContext AppUpdateCheckResult.Error("No release APK found.")
-                        if (AppVersionComparator.isNewerVersion(info.tagName, currentVersion)) {
-                            AppUpdateCheckResult.UpdateAvailable(info)
-                        } else {
-                            AppUpdateCheckResult.UpToDate(
-                                currentVersion = currentVersion,
-                                latestTag = info.tagName
-                            )
-                        }
+        return client.newCall(request).execute().use { response ->
+            when (response.code) {
+                200 -> {
+                    val body = response.body?.string().orEmpty()
+                    val info = parseGitHubReleaseJson(body)
+                        ?: return AppUpdateCheckResult.Error("No release APK found.")
+                    if (AppVersionComparator.isNewerVersion(info.tagName, currentVersion)) {
+                        AppUpdateCheckResult.UpdateAvailable(info)
+                    } else {
+                        AppUpdateCheckResult.UpToDate(
+                            currentVersion = currentVersion,
+                            latestTag = info.tagName
+                        )
                     }
-                    404 -> AppUpdateCheckResult.Error("Release feed unavailable (private repo or no published release).")
-                    403 -> AppUpdateCheckResult.Error("GitHub rate limit reached. Try again later.")
-                    else -> AppUpdateCheckResult.Error("Update check failed (HTTP ${response.code}).")
                 }
+                404 -> AppUpdateCheckResult.Error("Release feed unavailable (private repo or no published release).")
+                403, 429 -> AppUpdateCheckResult.Error("GitHub rate limit reached. Try again later.")
+                else -> AppUpdateCheckResult.Error("Update check failed (HTTP ${response.code}).")
             }
-        }.getOrElse { err ->
-            AppUpdateCheckResult.Error(err.localizedMessage ?: "Network error while checking updates.")
         }
     }
 
