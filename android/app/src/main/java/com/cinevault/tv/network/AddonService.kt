@@ -784,7 +784,7 @@ object AddonService {
     private val AUDIO_71_REGEX = Regex("(?<![a-z0-9])7\\.1(?![a-z0-9])")
     private val AUDIO_51_REGEX = Regex("(?<![a-z0-9])5\\.1(?![a-z0-9])")
     private val AUDIO_20_REGEX = Regex("(?<![a-z0-9])2\\.0(?![a-z0-9])")
-    private val VIDEO_EXT_REGEX = Regex("\\.(?:mkv|mp4|m4v|avi|mov|ts|m2ts|webm|flv|wmv)$", RegexOption.IGNORE_CASE)
+    private val VIDEO_EXT_REGEX = Regex("\\.(?:mkv|mp4|m4v|avi|mov|ts|webm|flv|wmv)$", RegexOption.IGNORE_CASE)
     private val RES_4K_FALLBACK_REGEX = Regex("(?<![a-z0-9])(?:4k|uhd)(?![a-z0-9])")
     private val RES_TOKEN_STRIP_REGEX = Regex("(?i)(?<![a-z0-9])(?:2160p|4k|uhd|1080[pi]|720p|480p|576p|sd)(?![a-z0-9])")
     private val STAT_LINE_PREFIX_REGEX = Regex("^(?:👤|💾|⚙️?|🔍|🌐|🔊|📦|⚡|🕒|🌱|🧲)")
@@ -951,8 +951,9 @@ object AddonService {
                     }
                     val body = res.body?.string().orEmpty()
                     val decoded = json.decodeFromString<StreamListResponse>(body)
-                    val parsed = decoded.streams.orEmpty().mapIndexed { idx, raw ->
-                        parseRawStream(raw, addon.manifest.name, idx)
+                    val parsed = decoded.streams.orEmpty().mapIndexedNotNull { idx, raw ->
+                        val item = parseRawStream(raw, addon.manifest.name, idx)
+                        if (SourceFilterEngine.isUnsupportedOrNonVideoStream(item)) null else item
                     }
                     StreamAddonAttempt(
                         streams = parsed,

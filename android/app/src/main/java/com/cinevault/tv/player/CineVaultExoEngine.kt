@@ -78,7 +78,6 @@ class CineVaultExoEngine(
     private val preferSafeStereoAudio: Boolean = false,
     private val preferSoftwareAudioCodec: Boolean = false,
     private val disableAsyncMediaCodec: Boolean = false,
-    private val safeTsExtractionMode: Boolean = false,
     autoPrepare: Boolean = true,
     bypassParallelRam: Boolean = false,
     private val parallelRamSession: ParallelRamSession? = null,
@@ -88,8 +87,6 @@ class CineVaultExoEngine(
     private val onRecoverableRuntimeError: ((String) -> Unit)? = null,
     private val onRecoverableAudioError: ((isAudioTrackError: Boolean, codecLabel: String?) -> Boolean)? = null,
     private val onVideoEffectsFallback: ((String) -> Unit)? = null,
-    private val introStartSeconds: Double? = null,
-    private val introEndSeconds: Double? = null,
     private val recapStartSeconds: Double? = null,
     private val recapEndSeconds: Double? = null,
     private val requestHeaders: Map<String, String> = emptyMap(),
@@ -153,11 +150,17 @@ class CineVaultExoEngine(
     private val _skipFlashSeconds = MutableStateFlow(0)
     val skipFlashSeconds: StateFlow<Int> = _skipFlashSeconds.asStateFlow()
 
+    private val _scrubTargetSeconds = MutableStateFlow<Double?>(null)
+    val scrubTargetSeconds: StateFlow<Double?> = _scrubTargetSeconds.asStateFlow()
+
+    private val _scrubDeltaSeconds = MutableStateFlow(0)
+    val scrubDeltaSeconds: StateFlow<Int> = _scrubDeltaSeconds.asStateFlow()
+
+    private val _isScrubbing = MutableStateFlow(false)
+    val isScrubbing: StateFlow<Boolean> = _isScrubbing.asStateFlow()
+
     private val _statusBannerText = MutableStateFlow<String?>(null)
     val statusBannerText: StateFlow<String?> = _statusBannerText.asStateFlow()
-
-    private val _shouldShowSkipIntro = MutableStateFlow(false)
-    val shouldShowSkipIntro: StateFlow<Boolean> = _shouldShowSkipIntro.asStateFlow()
 
     private val _shouldShowSkipRecap = MutableStateFlow(false)
     val shouldShowSkipRecap: StateFlow<Boolean> = _shouldShowSkipRecap.asStateFlow()
@@ -222,7 +225,6 @@ class CineVaultExoEngine(
     private var resolvedContentLengthBytes: Long = 0L
     private var activeVideoFormat: Format? = null
     private var didShowResumeBanner = !shouldShowResumeBanner
-    private var introDismissed = false
     private var recapDismissed = false
     private var didUserOverrideSubtitleInSession = initialSelectedExternalSubtitle != null
     private var didAutoSelectPreferredExternal = false
@@ -248,6 +250,8 @@ class CineVaultExoEngine(
     private var pauseInfoJob: Job? = null
     private var skipPromptsHideJob: Job? = null
     private var flashJob: Job? = null
+    private var pendingSeekJob: Job? = null
+    private var scrubBarHideJob: Job? = null
     private var bannerJob: Job? = null
     private var countdownJob: Job? = null
     private var tickerJob: Job? = null
@@ -271,7 +275,6 @@ class CineVaultExoEngine(
             preferSafeStereoAudio = preferSafeStereoAudio,
             preferSoftwareAudioCodec = preferSoftwareAudioCodec,
             disableAsyncMediaCodec = disableAsyncMediaCodec,
-            safeTsExtractionMode = safeTsExtractionMode,
             bypassParallelRam = bypassParallelRam,
             parallelRamSession = parallelRamSession,
             bufferConfig = bufferConfig,
@@ -856,15 +859,6 @@ class CineVaultExoEngine(
         }
     }
 
-    private fun resolvedIntroWindow(dur: Double): ClosedFloatingPointRange<Double>? {
-        val explicitStart = introStartSeconds
-        val explicitEnd = introEndSeconds
-        if (explicitStart != null && explicitEnd != null && explicitEnd > explicitStart) {
-            return explicitStart..explicitEnd
-        }
-        return if (dur > 180.0) 8.0..90.0 else null
-    }
-
     private fun resolvedRecapWindow(): ClosedFloatingPointRange<Double>? {
         val start = recapStartSeconds
         val end = recapEndSeconds
@@ -877,16 +871,13 @@ class CineVaultExoEngine(
     private fun updateSkipIntroVisibility() {
         val cur = _currentTimeSeconds.value
         val recapWindow = resolvedRecapWindow()
-        val inIntro = false // Skip Intro disabled for now
         val inRecap = !recapDismissed && recapWindow != null && cur in recapWindow
-        val wasAnyEligible = _shouldShowSkipIntro.value || _shouldShowSkipRecap.value
-        val isAnyEligible = inIntro || inRecap
-        _shouldShowSkipIntro.value = false
+        val wasEligible = _shouldShowSkipRecap.value
         _shouldShowSkipRecap.value = inRecap
-        if (isAnyEligible && !wasAnyEligible) {
+        if (inRecap && !wasEligible) {
             _skipPromptsVisible.value = true
             restartSkipPromptsAutoHideTimer()
-        } else if (!isAnyEligible) {
+        } else if (!inRecap) {
             skipPromptsHideJob?.cancel()
             _skipPromptsVisible.value = false
         }
@@ -894,10 +885,10 @@ class CineVaultExoEngine(
 
     private fun restartSkipPromptsAutoHideTimer() {
         skipPromptsHideJob?.cancel()
-        if (isReleased || (!_shouldShowSkipIntro.value && !_shouldShowSkipRecap.value)) return
+        if (isReleased || !_shouldShowSkipRecap.value) return
         skipPromptsHideJob = scope.launch {
             delay(SKIP_PROMPT_AUTO_HIDE_MS)
-            if (!isReleased && (_shouldShowSkipIntro.value || _shouldShowSkipRecap.value)) {
+            if (!isReleased && _shouldShowSkipRecap.value) {
                 _skipPromptsVisible.value = false
             }
         }
@@ -905,7 +896,7 @@ class CineVaultExoEngine(
 
     fun notifyUserInput() {
         if (isReleased) return
-        if (_shouldShowSkipIntro.value || _shouldShowSkipRecap.value) {
+        if (_shouldShowSkipRecap.value) {
             _skipPromptsVisible.value = true
             restartSkipPromptsAutoHideTimer()
         }
@@ -948,26 +939,65 @@ class CineVaultExoEngine(
         }
     }
 
-    fun play() {
+    fun play(revealControls: Boolean = true) {
         if (isReleased) return
+        commitPendingSeekIfAny()
         exoPlayer.play()
-        showControlsTemporarily()
+        if (revealControls) {
+            showControlsTemporarily()
+        } else {
+            resetAutoHideTimerIfNeeded()
+        }
     }
 
-    fun pause() {
+    fun pause(revealControls: Boolean = true) {
         if (isReleased) return
+        commitPendingSeekIfAny()
         exoPlayer.pause()
         persistCurrentProgress(force = true)
-        showControlsTemporarily(keepVisibleIfPaused = true)
+        if (revealControls) {
+            showControlsTemporarily(keepVisibleIfPaused = true)
+        }
     }
 
-    fun togglePlayPause() {
+    fun togglePlayPause(revealControls: Boolean = true) {
         if (isReleased) return
-        if (exoPlayer.isPlaying) pause() else play()
+        if (exoPlayer.isPlaying) pause(revealControls) else play(revealControls)
     }
 
-    fun seekToSeconds(seconds: Double, revealControls: Boolean = true) {
-        if (isReleased) return
+    fun commitPendingSeekIfAny(): Boolean {
+        if (isReleased) return false
+        val target = _scrubTargetSeconds.value ?: return false
+        val hadUncommitted = pendingSeekJob?.isActive == true
+        pendingSeekJob?.cancel()
+        pendingSeekJob = null
+        scrubBarHideJob?.cancel()
+        scrubBarHideJob = null
+        if (hadUncommitted) {
+            applySeekImmediate(target, revealControls = false)
+        }
+        _scrubTargetSeconds.value = null
+        _scrubDeltaSeconds.value = 0
+        _isScrubbing.value = false
+        return hadUncommitted
+    }
+
+    fun cancelPendingSeek(): Boolean {
+        if (isReleased) return false
+        val wasScrubbing = _scrubTargetSeconds.value != null || pendingSeekJob?.isActive == true
+        pendingSeekJob?.cancel()
+        pendingSeekJob = null
+        scrubBarHideJob?.cancel()
+        scrubBarHideJob = null
+        _scrubTargetSeconds.value = null
+        _scrubDeltaSeconds.value = 0
+        _isScrubbing.value = false
+        _skipFlashDirection.value = 0
+        _skipFlashSeconds.value = 0
+        return wasScrubbing
+    }
+
+    private fun applySeekImmediate(seconds: Double, revealControls: Boolean) {
         val dur = _durationSeconds.value
         val clamped = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
         exoPlayer.seekTo((clamped * 1000.0).toLong())
@@ -985,14 +1015,62 @@ class CineVaultExoEngine(
         syncPauseInfoTimer()
     }
 
+    fun seekToSeconds(seconds: Double, revealControls: Boolean = true) {
+        if (isReleased) return
+        pendingSeekJob?.cancel()
+        pendingSeekJob = null
+        scrubBarHideJob?.cancel()
+        scrubBarHideJob = null
+        _scrubTargetSeconds.value = null
+        _scrubDeltaSeconds.value = 0
+        _isScrubbing.value = false
+        applySeekImmediate(seconds, revealControls = revealControls)
+    }
+
     fun skipBy(deltaSeconds: Double, showFlash: Boolean = true) {
         if (isReleased) return
         val dur = _durationSeconds.value
-        val base = _currentTimeSeconds.value
-        val target = if (dur > 0.0) (base + deltaSeconds).coerceIn(0.0, dur) else (base + deltaSeconds).coerceAtLeast(0.0)
-        seekToSeconds(target, revealControls = false)
+        val target = computeNextScrubTargetSeconds(
+            currentSeconds = _currentTimeSeconds.value,
+            pendingScrubSeconds = _scrubTargetSeconds.value,
+            durationSeconds = dur,
+            deltaSeconds = deltaSeconds
+        )
+        val deltaInt = deltaSeconds.toInt()
+        val prevDelta = _scrubDeltaSeconds.value
+        val nextDelta = if (_scrubTargetSeconds.value != null &&
+            ((prevDelta >= 0 && deltaInt >= 0) || (prevDelta <= 0 && deltaInt <= 0))
+        ) {
+            prevDelta + deltaInt
+        } else {
+            deltaInt
+        }
+
+        _scrubTargetSeconds.value = target
+        _scrubDeltaSeconds.value = nextDelta
+        _isScrubbing.value = true
+        _showPauseInfo.value = false
+        resetAutoHideTimerIfNeeded()
+
+        scrubBarHideJob?.cancel()
+        pendingSeekJob?.cancel()
+        pendingSeekJob = scope.launch {
+            delay(SEEK_DEBOUNCE_MS)
+            if (isReleased) return@launch
+            val commitTarget = _scrubTargetSeconds.value ?: return@launch
+            applySeekImmediate(commitTarget, revealControls = false)
+            scrubBarHideJob?.cancel()
+            scrubBarHideJob = scope.launch {
+                delay(SCRUB_BAR_LINGER_MS)
+                if (!isReleased && pendingSeekJob?.isActive != true) {
+                    _scrubTargetSeconds.value = null
+                    _scrubDeltaSeconds.value = 0
+                    _isScrubbing.value = false
+                }
+            }
+        }
+
         if (showFlash) {
-            val deltaInt = deltaSeconds.toInt()
             val dir = if (deltaSeconds >= 0) 1 else -1
             _skipFlashSeconds.value = if (_skipFlashDirection.value == dir) {
                 _skipFlashSeconds.value + deltaInt
@@ -1009,18 +1087,6 @@ class CineVaultExoEngine(
                 }
             }
         }
-    }
-
-    fun skipIntro() {
-        if (isReleased) return
-        val dur = _durationSeconds.value
-        if (dur <= 0.0) return
-        introDismissed = true
-        val endTarget = resolvedIntroWindow(dur)?.endInclusive ?: 90.0
-        updateSkipIntroVisibility()
-        val target = (dur - 5.0).coerceAtMost(endTarget)
-        seekToSeconds(target, revealControls = true)
-        showStatusBanner("Skipped Intro")
     }
 
     fun skipRecap() {
@@ -1592,6 +1658,8 @@ class CineVaultExoEngine(
         pauseInfoJob?.cancel()
         skipPromptsHideJob?.cancel()
         flashJob?.cancel()
+        pendingSeekJob?.cancel()
+        scrubBarHideJob?.cancel()
         bannerJob?.cancel()
         countdownJob?.cancel()
         externalSubLoadJob?.cancel()
@@ -1607,7 +1675,24 @@ class CineVaultExoEngine(
 
     companion object {
         val SUPPORTED_PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        internal const val SEEK_DEBOUNCE_MS = 380L
+        private const val SCRUB_BAR_LINGER_MS = 550L
         private const val CONTROLS_AUTO_HIDE_MS = 5_000L
+
+        internal fun computeNextScrubTargetSeconds(
+            currentSeconds: Double,
+            pendingScrubSeconds: Double?,
+            durationSeconds: Double,
+            deltaSeconds: Double
+        ): Double {
+            val base = pendingScrubSeconds ?: currentSeconds
+            val raw = base + deltaSeconds
+            return if (durationSeconds > 0.0) {
+                raw.coerceIn(0.0, durationSeconds)
+            } else {
+                raw.coerceAtLeast(0.0)
+            }
+        }
         private const val SKIP_PROMPT_AUTO_HIDE_MS = 10_000L
         private const val PAUSE_INFO_DELAY_MS = 9_000L
         private const val UP_NEXT_CREDITS_WINDOW_SEC = 30

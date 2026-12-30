@@ -13,7 +13,6 @@ import com.cinevault.tv.model.CrewMember
 import com.cinevault.tv.model.EpisodeItem
 import com.cinevault.tv.model.ExternalIDs
 import com.cinevault.tv.model.Genre
-import com.cinevault.tv.model.ImdbMetaSummary
 import com.cinevault.tv.model.LastEpisodeInfo
 import com.cinevault.tv.model.MIN_TOPIC_TITLE_COUNT
 import com.cinevault.tv.model.MediaItem
@@ -208,7 +207,6 @@ class TMDBService(
     private val platformRegionCache = LruCache<String, String>(24)
     private val cardChipsCache = LruCache<String, List<CardChip>>(100)
     private val reviewsCache = LruCache<String, List<TitleReview>>(60)
-    private val imdbSummaryCache = LruCache<String, ImdbMetaSummary>(80)
     private val keywordIdCache = ConcurrentHashMap<String, Int>()
     private val browseTopicCache = ConcurrentHashMap<String, ResolvedBrowseTopic>()
     private val browseTopicsCacheFile by lazy { File(appContext.filesDir, "browse_topics_cache_v1.json") }
@@ -569,17 +567,6 @@ class TMDBService(
     )
 
     @Serializable
-    private data class CinemetaMeta(
-        val imdbRating: String? = null,
-        val awards: String? = null
-    )
-
-    @Serializable
-    private data class CinemetaResponse(
-        val meta: CinemetaMeta? = null
-    )
-
-    @Serializable
     private data class SeasonResponse(val episodes: List<EpisodeItem> = emptyList())
 
     @Serializable
@@ -821,15 +808,6 @@ class TMDBService(
         cachedHomeFeed = merged
         saveHomeFeedToDisk(keySnapshot, merged)
         return merged
-    }
-
-    suspend fun fetchHomeFeed(forceRefresh: Boolean = false): HomeFeed {
-        val keySnapshot = effectiveKey
-        if (!forceRefresh && cachedHomeFeed?.isFullFeed == true && cachedHomeFeedKey == keySnapshot) {
-            return cachedHomeFeed!!
-        }
-        val initial = fetchInitialHomeFeed(priority = "home", bypassHttpCache = forceRefresh)
-        return fetchRemainingHomeFeed(base = initial, priority = "home", bypassHttpCache = forceRefresh)
     }
 
     private fun tagMediaType(items: List<MediaItem>, type: String): List<MediaItem> =
@@ -1737,9 +1715,6 @@ class TMDBService(
         return reviewsCache.get("$type:$id")
     }
 
-    suspend fun fetchReviews(id: Int, mediaType: MediaType): List<TitleReview> =
-        fetchReviewsPage(id = id, mediaType = mediaType, page = 1).items
-
     suspend fun fetchReviewsPage(
         id: Int,
         mediaType: MediaType,
@@ -1790,48 +1765,6 @@ class TMDBService(
             page = (response?.page ?: safePage).coerceAtLeast(safePage),
             totalPages = (response?.totalPages ?: safePage).coerceAtLeast(safePage).coerceAtMost(20)
         )
-    }
-
-    fun cachedImdbSummary(imdbId: String?, mediaType: MediaType): ImdbMetaSummary? {
-        val cleanId = imdbId?.trim()?.takeIf { it.startsWith("tt") } ?: return null
-        val type = if (mediaType == MediaType.TV) "series" else "movie"
-        return imdbSummaryCache.get("$type:$cleanId")
-    }
-
-    suspend fun fetchImdbSummary(imdbId: String?, mediaType: MediaType): ImdbMetaSummary? {
-        if (mediaType == MediaType.PERSON) return null
-        val cleanId = imdbId?.trim()?.takeIf { it.startsWith("tt") } ?: return null
-        val type = if (mediaType == MediaType.TV) "series" else "movie"
-        val cacheKey = "$type:$cleanId"
-        imdbSummaryCache.get(cacheKey)?.let { return it }
-
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val request = Request.Builder()
-                    .url("https://v3-cinemeta.strem.io/meta/$type/$cleanId.json")
-                    .header("Accept", "application/json")
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use null
-                    val body = response.body?.string().orEmpty()
-                    if (body.isBlank()) return@use null
-                    val meta = json.decodeFromString<CinemetaResponse>(body).meta ?: return@use null
-                    val ratingText = meta.imdbRating?.trim()?.takeIf {
-                        it.isNotEmpty() && !it.equals("N/A", ignoreCase = true)
-                    }
-                    val rating = ratingText?.toDoubleOrNull()?.takeIf { it > 0.0 }
-                    val awards = meta.awards?.trim()?.takeIf {
-                        it.isNotEmpty() && !it.equals("N/A", ignoreCase = true)
-                    }
-                    if (rating == null && awards == null) return@use null
-                    ImdbMetaSummary(
-                        rating = rating,
-                        ratingText = ratingText?.takeIf { rating != null },
-                        awards = awards
-                    ).also { imdbSummaryCache.put(cacheKey, it) }
-                }
-            }.getOrNull()
-        }
     }
 
     private fun cleanReviewText(input: String): String {

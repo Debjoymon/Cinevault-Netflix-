@@ -2,6 +2,7 @@ package com.cinevault.tv.data
 
 import android.content.Context
 import com.cinevault.tv.model.InstalledAddon
+import com.cinevault.tv.model.LastPlayedStreamRecord
 import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
@@ -78,12 +79,13 @@ class LibraryStore(
             _recentSearches.value = emptyList()
             _dismissedIds.value = emptySet()
             _watchedEpisodes.value = emptySet()
+            _lastPlayedStreams.value = emptyMap()
             entriesDirty = false
             recentDirty = false
             continueDirty = false
             searchesDirty = false
-            dismissedDirty = false
             watchedEpisodesDirty = false
+            lastPlayedStreamsDirty = false
             _isHydrated.value = false
             switchGeneration
         }
@@ -95,6 +97,7 @@ class LibraryStore(
             val loadedSearches = loadSearches(newSuffix)
             val loadedDismissed = loadDismissed(newSuffix)
             val loadedWatchedEpisodes = loadWatchedEpisodes(newSuffix)
+            val loadedLastPlayed = loadLastPlayedStreams(newSuffix)
             val watchNextSnapshot: List<PlaybackProgressItem>? = synchronized(stateLock) {
                 if (switchGeneration != gen) {
                     null
@@ -103,8 +106,9 @@ class LibraryStore(
                     if (!recentDirty) _recentHistory.value = loadedRecent
                     if (!continueDirty) _continueWatching.value = loadedContinue
                     if (!searchesDirty) _recentSearches.value = loadedSearches
-                    if (!dismissedDirty) _dismissedIds.value = loadedDismissed
+                    _dismissedIds.value = loadedDismissed
                     if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
+                    if (!lastPlayedStreamsDirty) _lastPlayedStreams.value = loadedLastPlayed
                     _isHydrated.value = true
                     _continueWatching.value
                 }
@@ -128,16 +132,16 @@ class LibraryStore(
     private var continueDirty = false
     private var searchesDirty = false
     private var addonsDirty = false
-    private var dismissedDirty = false
     private var watchedEpisodesDirty = false
+    private var lastPlayedStreamsDirty = false
 
     private val entriesKey get() = "cinevault.tv.library.entries.v1" + suffix
     private val recentKey get() = "cinevault.tv.library.recent.v1" + suffix
     private val continueWatchingKey get() = "cinevault.tv.library.continueWatching.v1" + suffix
     private val searchesKey get() = "cinevault.tv.searches.v1" + suffix
     private val addonsKey = "cinevault.tv.addons.v1"
-    private val dismissedKey get() = "cinevault.tv.dismissed.v1" + suffix
     private val watchedEpisodesKey get() = "cinevault.tv.library.watchedEpisodes.v1" + suffix
+    private val lastPlayedStreamsKey get() = "cinevault.tv.library.lastPlayedStreams.v1" + suffix
 
     private val _entries = MutableStateFlow<Map<String, LibraryEntry>>(emptyMap())
     val entries: StateFlow<Map<String, LibraryEntry>> = _entries.asStateFlow()
@@ -160,6 +164,9 @@ class LibraryStore(
     private val _watchedEpisodes = MutableStateFlow<Set<String>>(emptySet())
     val watchedEpisodes: StateFlow<Set<String>> = _watchedEpisodes.asStateFlow()
 
+    private val _lastPlayedStreams = MutableStateFlow<Map<String, LastPlayedStreamRecord>>(emptyMap())
+    val lastPlayedStreams: StateFlow<Map<String, LastPlayedStreamRecord>> = _lastPlayedStreams.asStateFlow()
+
     private val _isHydrated = MutableStateFlow(false)
     val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
 
@@ -173,6 +180,7 @@ class LibraryStore(
             val loadedAddons = loadAddons()
             val loadedDismissed = loadDismissed(initSuffix)
             val loadedWatchedEpisodes = loadWatchedEpisodes(initSuffix)
+            val loadedLastPlayed = loadLastPlayedStreams(initSuffix)
             synchronized(stateLock) {
                 if (!addonsDirty) _addons.value = loadedAddons
                 if (switchGeneration == initGen) {
@@ -180,8 +188,9 @@ class LibraryStore(
                     if (!recentDirty) _recentHistory.value = loadedRecent
                     if (!continueDirty) _continueWatching.value = loadedContinue
                     if (!searchesDirty) _recentSearches.value = loadedSearches
-                    if (!dismissedDirty) _dismissedIds.value = loadedDismissed
+                    _dismissedIds.value = loadedDismissed
                     if (!watchedEpisodesDirty) _watchedEpisodes.value = loadedWatchedEpisodes
+                    if (!lastPlayedStreamsDirty) _lastPlayedStreams.value = loadedLastPlayed
                     _isHydrated.value = true
                 }
             }
@@ -222,6 +231,11 @@ class LibraryStore(
             ?.let { json.decodeFromString<Set<String>>(it) }
     }.getOrNull() ?: emptySet()
 
+    private fun loadLastPlayedStreams(targetSuffix: String = suffix): Map<String, LastPlayedStreamRecord> = runCatching {
+        prefs.getString("cinevault.tv.library.lastPlayedStreams.v1$targetSuffix", null)
+            ?.let { json.decodeFromString<Map<String, LastPlayedStreamRecord>>(it) }
+    }.getOrNull() ?: emptyMap()
+
     private fun persistEntries(map: Map<String, LibraryEntry>) {
         synchronized(stateLock) { entriesDirty = true }
         val snapshot = map.toMap()
@@ -256,13 +270,6 @@ class LibraryStore(
         ioScope.launch { prefs.edit().putString(addonsKey, json.encodeToString(snapshot)).apply() }
     }
 
-    private fun persistDismissed(ids: Set<String>) {
-        synchronized(stateLock) { dismissedDirty = true }
-        val snapshot = ids.toSet()
-        val key = dismissedKey
-        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
-    }
-
     private fun persistWatchedEpisodes(keys: Set<String>) {
         synchronized(stateLock) { watchedEpisodesDirty = true }
         val snapshot = keys.toSet()
@@ -270,18 +277,64 @@ class LibraryStore(
         ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
 
-    fun episodeWatchKey(tmdbId: Int, season: Int, episode: Int): String = "$tmdbId:S${season}E${episode}"
-
-    fun isEpisodeWatched(tmdbId: Int, season: Int, episode: Int): Boolean =
-        _watchedEpisodes.value.contains(episodeWatchKey(tmdbId, season, episode))
-
-    fun toggleEpisodeWatched(tmdbId: Int, season: Int, episode: Int) {
-        val key = episodeWatchKey(tmdbId, season, episode)
-        val current = _watchedEpisodes.value
-        val next = if (current.contains(key)) current - key else current + key
-        _watchedEpisodes.value = next
-        persistWatchedEpisodes(next)
+    private fun persistLastPlayedStreams(map: Map<String, LastPlayedStreamRecord>) {
+        synchronized(stateLock) { lastPlayedStreamsDirty = true }
+        val snapshot = map.toMap()
+        val key = lastPlayedStreamsKey
+        ioScope.launch { prefs.edit().putString(key, json.encodeToString(snapshot)).apply() }
     }
+
+    fun lastPlayedStreamKey(tmdbId: Int, mediaType: MediaType, season: Int?, episode: Int?): String =
+        if (mediaType == MediaType.TV && season != null && episode != null) {
+            "tv:$tmdbId:S${season}E${episode}"
+        } else {
+            "${mediaType.rawValue}:$tmdbId"
+        }
+
+    fun lastPlayedStream(
+        tmdbId: Int,
+        mediaType: MediaType,
+        season: Int?,
+        episode: Int?
+    ): LastPlayedStreamRecord? {
+        if (tmdbId <= 0) return null
+        val key = lastPlayedStreamKey(tmdbId, mediaType, season, episode)
+        _lastPlayedStreams.value[key]?.let { return it }
+        // Fallback to existing Continue Watching entry so legacy items immediately match on resume
+        val prog = savedProgress(tmdbId, mediaType, season, episode) ?: return null
+        if (prog.streamURLString.isBlank()) return null
+        return LastPlayedStreamRecord(
+            streamUrl = prog.streamURLString,
+            addonName = prog.streamTitle,
+            updatedAtMillis = prog.updatedAtMillis
+        )
+    }
+
+    fun recordLastPlayedStream(
+        tmdbId: Int,
+        mediaType: MediaType,
+        season: Int?,
+        episode: Int?,
+        record: LastPlayedStreamRecord
+    ) {
+        if (tmdbId <= 0) return
+        val key = lastPlayedStreamKey(tmdbId, mediaType, season, episode)
+        val updated = LinkedHashMap<String, LastPlayedStreamRecord>(_lastPlayedStreams.value.size + 1)
+        updated.putAll(_lastPlayedStreams.value)
+        updated[key] = record
+        val trimmed = if (updated.size > 100) {
+            updated.entries
+                .sortedByDescending { it.value.updatedAtMillis }
+                .take(100)
+                .associate { it.key to it.value }
+        } else {
+            updated
+        }
+        _lastPlayedStreams.value = trimmed
+        persistLastPlayedStreams(trimmed)
+    }
+
+    fun episodeWatchKey(tmdbId: Int, season: Int, episode: Int): String = "$tmdbId:S${season}E${episode}"
 
     fun markSeasonWatched(tmdbId: Int, season: Int, episodeNumbers: List<Int>, watched: Boolean) {
         if (episodeNumbers.isEmpty()) return
@@ -291,19 +344,6 @@ class LibraryStore(
         if (next == current) return
         _watchedEpisodes.value = next
         persistWatchedEpisodes(next)
-    }
-
-    fun dismissItem(item: MediaItem) {
-        val key = keyFor(item)
-        if (_dismissedIds.value.contains(key)) return
-        val next = _dismissedIds.value + key
-        _dismissedIds.value = next
-        persistDismissed(next)
-    }
-
-    fun clearDismissed() {
-        _dismissedIds.value = emptySet()
-        persistDismissed(emptySet())
     }
 
     // MARK: - Playback Progress
@@ -426,33 +466,6 @@ class LibraryStore(
         commitOrPrune(current.copy(isWatched = !current.isWatched, updatedAtMillis = System.currentTimeMillis()))
     }
 
-    fun setWatchedDetails(item: MediaItem, watched: Boolean, rating: Int?, note: String) {
-        val current = ensureEntry(item)
-        val validRating = rating?.takeIf { it in 1..10 }
-        commitOrPrune(
-            current.copy(
-                isWatched = watched,
-                personalRating = validRating,
-                note = note.take(500),
-                updatedAtMillis = System.currentTimeMillis()
-            )
-        )
-    }
-
-    fun filteredEntries(tab: LibraryTabKind, sort: LibrarySortMode): List<LibraryEntry> {
-        val base = when (tab) {
-            LibraryTabKind.WATCHLIST -> _entries.value.values.filter { it.isWatchlist }
-            LibraryTabKind.FAVORITES -> _entries.value.values.filter { it.isFavorite }
-            LibraryTabKind.WATCHED -> _entries.value.values.filter { it.isWatched }
-            LibraryTabKind.RECENT -> return emptyList()
-        }
-        return when (sort) {
-            LibrarySortMode.RECENT -> base.sortedByDescending { it.updatedAtMillis }
-            LibrarySortMode.RATING -> base.sortedByDescending { it.voteAverage ?: 0.0 }
-            LibrarySortMode.YEAR -> base.sortedByDescending { it.year }
-        }
-    }
-
     fun clearTab(tab: LibraryTabKind) {
         when (tab) {
             LibraryTabKind.RECENT -> {
@@ -516,11 +529,6 @@ class LibraryStore(
         val next = (listOf(trimmed) + _recentSearches.value.filterNot { it.equals(trimmed, ignoreCase = true) }).take(8)
         _recentSearches.value = next
         persistSearches(next)
-    }
-
-    fun clearRecentSearches() {
-        _recentSearches.value = emptyList()
-        persistSearches(emptyList())
     }
 
     // MARK: - Stremio Addons

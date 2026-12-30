@@ -174,26 +174,14 @@ class StreamDataSourceManager(
             baseUpstreamFactory
         }
 
-        val storedZipDetectionState = StoredZipDetectionState()
-        val m2tsDetectionState = M2tsDetectionState()
         return DataSource.Factory {
             val rawDataSource = runCatching { streamFactory.createDataSource() }
                 .getOrElse { baseUpstreamFactory.createDataSource() }
-            val trackedDataSource = if (onContentLengthResolved != null) {
+            if (onContentLengthResolved != null) {
                 ContentLengthTrackingDataSource(rawDataSource, onContentLengthResolved)
             } else {
                 rawDataSource
             }
-            val zipUnwrapped = StoredZipDataSource(
-                delegate = trackedDataSource,
-                detectionState = storedZipDetectionState,
-                primaryStreamUrl = primaryStreamUrl
-            )
-            M2tsToTsDataSource(
-                delegate = zipUnwrapped,
-                detectionState = m2tsDetectionState,
-                primaryStreamUrl = primaryStreamUrl
-            )
         }
     }
 
@@ -373,16 +361,6 @@ class StreamDataSourceManager(
             }
         } else if (slice.size >= 189 && slice[0] == 0x47.toByte() && slice[188] == 0x47.toByte()) {
             return true
-        }
-        // Blu-ray M2TS (192-byte packets with 4-byte arrival timestamp)
-        if (slice.size >= 389) {
-            for (offset in 4 until 196) {
-                if (slice[offset] == 0x47.toByte() &&
-                    offset + 384 < slice.size &&
-                    slice[offset + 192] == 0x47.toByte() &&
-                    slice[offset + 384] == 0x47.toByte()
-                ) return true
-            }
         }
         return false
     }

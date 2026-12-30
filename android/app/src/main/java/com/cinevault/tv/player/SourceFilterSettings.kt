@@ -6,6 +6,7 @@ import com.cinevault.tv.model.ParsedStream
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.net.URLDecoder
 import java.util.Locale
 
 enum class SourceExcludeTag(
@@ -78,7 +79,6 @@ data class SourceFilterConfig(
     val excludedSources: Set<String> = emptySet(),
     val preferredLanguages: List<String> = emptyList(),
     val sortPriority: SourceSortPriority = SourceSortPriority.BIGGEST_SIZE,
-    val autoPlayFirstSource: Boolean = true,
     val preloadSourcesOnDetail: Boolean = true
 )
 
@@ -113,7 +113,6 @@ class SourceFilterStore(context: Context) {
             .distinct()
 
         val sortPriority = SourceSortPriority.fromPref(prefs.getString(KEY_SORT_PRIORITY, null))
-        val autoPlay = prefs.getBoolean(KEY_AUTO_PLAY_FIRST, true)
         val preloadOnDetail = prefs.getBoolean(KEY_PRELOAD_SOURCES_ON_DETAIL, true)
 
         return SourceFilterConfig(
@@ -121,7 +120,6 @@ class SourceFilterStore(context: Context) {
             excludedSources = excludedSources,
             preferredLanguages = langs,
             sortPriority = sortPriority,
-            autoPlayFirstSource = autoPlay,
             preloadSourcesOnDetail = preloadOnDetail
         )
     }
@@ -135,7 +133,6 @@ class SourceFilterStore(context: Context) {
             .putString(KEY_EXCLUDED_SOURCES, next.excludedSources.joinToString("\n"))
             .putString(KEY_PREFERRED_LANGS, next.preferredLanguages.joinToString(","))
             .putString(KEY_SORT_PRIORITY, next.sortPriority.prefValue)
-            .putBoolean(KEY_AUTO_PLAY_FIRST, next.autoPlayFirstSource)
             .putBoolean(KEY_PRELOAD_SOURCES_ON_DETAIL, next.preloadSourcesOnDetail)
             .apply()
     }
@@ -191,10 +188,6 @@ class SourceFilterStore(context: Context) {
         update { it.copy(sortPriority = priority) }
     }
 
-    fun setAutoPlayFirstSource(enabled: Boolean) {
-        update { it.copy(autoPlayFirstSource = enabled) }
-    }
-
     fun setPreloadSourcesOnDetail(enabled: Boolean) {
         update { it.copy(preloadSourcesOnDetail = enabled) }
     }
@@ -209,7 +202,6 @@ class SourceFilterStore(context: Context) {
         private const val KEY_EXCLUDED_SOURCES = "excluded_sources"
         private const val KEY_PREFERRED_LANGS = "preferred_languages"
         private const val KEY_SORT_PRIORITY = "sort_priority"
-        private const val KEY_AUTO_PLAY_FIRST = "auto_play_first_source"
         private const val KEY_PRELOAD_SOURCES_ON_DETAIL = "preload_sources_on_detail"
     }
 }
@@ -229,6 +221,27 @@ object SourceFilterEngine {
     private val HEVC_REGEX = Regex("(?<![a-z0-9])(?:hevc|h[ ._-]?265|x265)(?![a-z0-9])")
     private val REMUX_REGEX = Regex("(?<![a-z0-9])(?:remux|bdremux)(?![a-z0-9])")
     private val CAM_REGEX = Regex("(?<![a-z0-9])(?:cam|camrip|hdcam|hdts|telesync|telecine|tsrip)(?![a-z0-9])")
+
+    // Hard-blocked archive, Blu-ray M2TS/BDMV, and disc-image extensions anywhere in URL/metadata.
+    private val HARD_BLOCKED_CONTAINER_EXT_REGEX = Regex(
+        pattern = "\\.(?:zip|rar|7z|tar|gz|tgz|bz2|xz|iso|m2ts|mts|bdmv|mpls|clpi|ssif|par2|nzb|torrent)(?![a-z0-9])",
+        option = RegexOption.IGNORE_CASE
+    )
+    // Non-video file extensions rejected when they are the actual file extension at the end of a URL/filename.
+    private val NON_VIDEO_END_EXT_REGEX = Regex(
+        pattern = "\\.(?:nfo|txt|md|srt|vtt|ass|ssa|sub|idx|sup|jpg|jpeg|png|webp|gif|bmp|pdf|exe|apk|dmg|mp3|flac|wav|aac|m4a|ogg|opus|sfv|md5|sha1|url|html|htm|json|xml|img|bin|nrg|mdf|cab|cue)$",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val UNSUPPORTED_PACK_HINT_REGEX = Regex(
+        pattern = "(?:stored\\s+as\\s+zip|zip\\s+archive|rar\\s+archive|compressed\\s+archive|bdmv[/\\\\]stream)",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val SUPPORTED_VIDEO_EXT_SET = setOf(
+        "mkv", "mp4", "m4v", "webm", "mov", "avi", "ts",
+        "mpg", "mpeg", "flv", "wmv", "vob", "ogv", "3gp",
+        "m3u8", "m3u", "mpd"
+    )
+    private val EXPLICIT_TAIL_EXT_REGEX = Regex("\\.([a-z0-9]{2,5})$", RegexOption.IGNORE_CASE)
 
     private val SIZE_PARSE_REGEX = Regex("(\\d+(?:[.,]\\d+)?)\\s*(TiB|TB|GiB|GB|MiB|MB|KiB|KB)\\b", RegexOption.IGNORE_CASE)
 
@@ -387,6 +400,75 @@ object SourceFilterEngine {
         return preferredLanguages.size
     }
 
+    fun isUnsupportedOrNonVideoStream(stream: ParsedStream): Boolean =
+        isUnsupportedOrNonVideoRaw(
+            url = stream.url,
+            fileName = stream.fileName,
+            title = stream.title,
+            subtitle = stream.subtitle
+        )
+
+    fun isUnsupportedOrNonVideoRaw(
+        url: String?,
+        fileName: String?,
+        title: String?,
+        subtitle: String?
+    ): Boolean {
+        val rawUrlPath = url
+            ?.substringBefore('?')
+            ?.substringBefore('#')
+            ?.let { path -> runCatching { URLDecoder.decode(path, "UTF-8") }.getOrDefault(path) }
+            .orEmpty()
+        val urlTail = rawUrlPath.substringAfterLast('/')
+        val cleanFileName = fileName?.trim().orEmpty()
+        val combinedMeta = "${title.orEmpty()} ${subtitle.orEmpty()} $cleanFileName"
+
+        // Always reject archives (.zip, .rar, .7z, .iso), Blu-ray M2TS/BDMV, and torrent/pack hints.
+        if (HARD_BLOCKED_CONTAINER_EXT_REGEX.containsMatchIn(rawUrlPath) ||
+            HARD_BLOCKED_CONTAINER_EXT_REGEX.containsMatchIn(combinedMeta) ||
+            UNSUPPORTED_PACK_HINT_REGEX.containsMatchIn(combinedMeta)
+        ) {
+            return true
+        }
+
+        // Reject explicit non-video file extensions at the end of the URL path or filename
+        // (avoids false positives on valid MKV titles like "Movie.2024.Multi.Sub.mkv").
+        if (NON_VIDEO_END_EXT_REGEX.containsMatchIn(urlTail) ||
+            NON_VIDEO_END_EXT_REGEX.containsMatchIn(cleanFileName)
+        ) {
+            return true
+        }
+
+        // Check individual lines in title/subtitle when a line itself is a non-video filename
+        // and neither the URL nor filename has a supported video extension.
+        val urlTailExt = EXPLICIT_TAIL_EXT_REGEX.find(urlTail)?.groupValues?.getOrNull(1)?.lowercase(Locale.US)
+        val fileNameExt = EXPLICIT_TAIL_EXT_REGEX.find(cleanFileName)?.groupValues?.getOrNull(1)?.lowercase(Locale.US)
+        val hasKnownSupportedVideoExt = (urlTailExt != null && urlTailExt in SUPPORTED_VIDEO_EXT_SET) ||
+            (fileNameExt != null && fileNameExt in SUPPORTED_VIDEO_EXT_SET)
+
+        if (!hasKnownSupportedVideoExt) {
+            val metaLines = listOfNotNull(title, subtitle)
+                .flatMap { it.lineSequence().map { line -> line.trim() }.toList() }
+            if (metaLines.any { line -> NON_VIDEO_END_EXT_REGEX.containsMatchIn(line) }) {
+                return true
+            }
+        }
+
+        // If the URL tail itself looks like an explicit file with an extension (not a domain or route token),
+        // require it to be a known playable video/manifest extension.
+        if (urlTailExt != null &&
+            urlTailExt.any { it.isLetter() } &&
+            urlTailExt !in SUPPORTED_VIDEO_EXT_SET &&
+            urlTailExt !in setOf("php", "asp", "aspx", "jsp", "do", "cgi")
+        ) {
+            val looksLikeFilePath = urlTail.contains(' ') || urlTail.count { it == '.' } >= 2 ||
+                cleanFileName.endsWith(".$urlTailExt", ignoreCase = true)
+            if (looksLikeFilePath) return true
+        }
+
+        return false
+    }
+
     fun extractSourceName(stream: ParsedStream): String =
         stream.addonName.trim().ifEmpty { "Unknown" }
 
@@ -394,7 +476,8 @@ object SourceFilterEngine {
         playableStreams: List<ParsedStream>,
         config: SourceFilterConfig
     ): FilteredSourcesResult {
-        if (playableStreams.isEmpty()) {
+        val supportedStreams = playableStreams.filterNot { isUnsupportedOrNonVideoStream(it) }
+        if (supportedStreams.isEmpty()) {
             return FilteredSourcesResult(matched = emptyList(), excludedCount = 0)
         }
 
@@ -406,10 +489,10 @@ object SourceFilterEngine {
             .toHashSet()
         val hasExcludedSources = excludedSourceKeys.isNotEmpty()
         val hasPreferredLangs = config.preferredLanguages.isNotEmpty()
-        val scored = ArrayList<ScoredStream>(playableStreams.size)
+        val scored = ArrayList<ScoredStream>(supportedStreams.size)
         var excludedCount = 0
 
-        playableStreams.forEachIndexed { originalIndex, stream ->
+        supportedStreams.forEachIndexed { originalIndex, stream ->
             if (hasExcludedSources && extractSourceName(stream).lowercase(Locale.US) in excludedSourceKeys) {
                 excludedCount += 1
                 return@forEachIndexed

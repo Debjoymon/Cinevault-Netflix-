@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,8 +69,10 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.model.EpisodeItem
+import com.cinevault.tv.model.LastPlayedStreamRecord
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.network.FailedAddonInfo
+import com.cinevault.tv.player.LastPlayedStreamMatcher
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.ui.components.CineFilterDropdown
 import com.cinevault.tv.ui.components.CineInteractiveSurface
@@ -77,7 +81,6 @@ import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
-import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineErrorBorder
 import com.cinevault.tv.ui.theme.CineErrorContainer
 import com.cinevault.tv.ui.theme.CineErrorSoft
@@ -85,10 +88,8 @@ import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineInfo
 import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineOnAccent
-import com.cinevault.tv.ui.theme.CineOverlayScrim
 import com.cinevault.tv.ui.theme.CineSuccess
 import com.cinevault.tv.ui.theme.CineSuccessSoft
-import com.cinevault.tv.ui.theme.CineSurface
 import com.cinevault.tv.ui.theme.CineTextBody
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
@@ -142,22 +143,35 @@ internal fun EpisodesDrawerDialog(
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
+            .background(Color.Black.copy(alpha = 0.24f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            .padding(top = 14.dp, bottom = 14.dp, end = 16.dp)
     ) {
         val isCompact = maxWidth < 800.dp || maxHeight <= 500.dp
         val drawerWidth = (maxWidth * 0.44f).coerceIn(280.dp, 480.dp)
-        val drawerPad = if (isCompact) 18.dp else 24.dp
-        Column(
+        val drawerPad = if (isCompact) 16.dp else 22.dp
+        Box(
             modifier = Modifier
                 .width(drawerWidth)
                 .fillMaxHeight()
                 .focusGroup()
-                .background(CineOverlayScrim)
-                .border(1.dp, Color.White.copy(alpha = 0.12f))
+                .clip(GlassDrawerShape)
+                .background(GlassDrawerBackground)
+                .border(1.dp, GlassDrawerBorderBrush, GlassDrawerShape)
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(horizontal = drawerPad, vertical = if (isCompact) 20.dp else 26.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(GlassDrawerSpecularRim)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = drawerPad, vertical = if (isCompact) 18.dp else 22.dp)
+            ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,6 +261,7 @@ internal fun EpisodesDrawerDialog(
                 else -> {
                     LazyColumn(
                         state = listState,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -268,6 +283,7 @@ internal fun EpisodesDrawerDialog(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -315,12 +331,12 @@ internal fun EpisodeDrawerRowItem(
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
-        containerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.14f) else CineCard,
-        focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.22f) else CineSurface,
+        containerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.16f) else GlassRowResting,
+        focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.28f) else GlassRowFocused,
         borderWidth = borderWidth,
         borderColor = borderColor,
         glowColor = Color.Transparent,
-        focusedScale = 1.02f,
+        focusedScale = 1.015f,
         focusedElevation = 0.dp,
         cornerRadius = 8.dp,
         pulseGlow = false,
@@ -485,6 +501,7 @@ internal fun SourcesDrawerDialog(
     sources: List<ParsedStream>,
     activeSourceUrl: String,
     activeSourceId: String? = null,
+    lastPlayedRecord: LastPlayedStreamRecord? = null,
     filterSelection: SourceDrawerFilterSelection = SourceDrawerFilterSelection(),
     onFilterSelectionChange: (SourceDrawerFilterSelection) -> Unit = {},
     isLoading: Boolean,
@@ -696,7 +713,10 @@ internal fun SourcesDrawerDialog(
             displayedSources.indexOfFirst { it.url?.trim() == normalizedActive }
         }
     }
-    val initialSourceIndex = if (activeIndex >= 0) activeIndex else if (displayedSources.isNotEmpty()) 0 else -1
+    val lastPlayedIndex = remember(displayedSources, lastPlayedRecord) {
+        LastPlayedStreamMatcher.findMatchingStreamIndex(displayedSources, lastPlayedRecord)
+    }
+    val initialSourceIndex = if (activeIndex >= 0) activeIndex else if (lastPlayedIndex >= 0) lastPlayedIndex else if (displayedSources.isNotEmpty()) 0 else -1
     val hasActiveFilter = selectedRes != "All" ||
         selectedAudio != "All" ||
         selectedSource != "All" ||
@@ -729,23 +749,36 @@ internal fun SourcesDrawerDialog(
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
+            .background(Color.Black.copy(alpha = 0.24f))
             .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            .padding(top = 14.dp, bottom = 14.dp, end = 16.dp)
     ) {
         val isCompact = maxWidth < 800.dp || maxHeight <= 500.dp
         val drawerWidth = (maxWidth * 0.50f).coerceIn(320.dp, 540.dp)
         val drawerPad = if (isCompact) 16.dp else 22.dp
         val fitFiltersSingleRow = drawerWidth >= 340.dp
-        Column(
+        Box(
             modifier = Modifier
                 .width(drawerWidth)
                 .fillMaxHeight()
                 .focusGroup()
-                .background(CineOverlayScrim)
-                .border(1.dp, Color.White.copy(alpha = 0.12f))
+                .clip(GlassDrawerShape)
+                .background(GlassDrawerBackground)
+                .border(1.dp, GlassDrawerBorderBrush, GlassDrawerShape)
                 .pointerInput(Unit) { detectTapGestures { } }
-                .padding(horizontal = drawerPad, vertical = if (isCompact) 20.dp else 26.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(GlassDrawerSpecularRim)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = drawerPad, vertical = if (isCompact) 18.dp else 22.dp)
+            ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1060,6 +1093,7 @@ internal fun SourcesDrawerDialog(
                 else -> {
                     LazyColumn(
                         state = listState,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1075,9 +1109,11 @@ internal fun SourcesDrawerDialog(
                             } else {
                                 stream.url?.trim() == activeSourceUrl.trim()
                             }
+                            val isLastPlayed = idx == lastPlayedIndex && !isActive
                             SourceDrawerRowItem(
                                 stream = stream,
                                 isPlayingNow = isActive,
+                                isLastPlayed = isLastPlayed,
                                 onSelect = onSelectSource,
                                 modifier = if (idx == initialSourceIndex) Modifier.focusRequester(activeFocus) else Modifier
                             )
@@ -1085,6 +1121,7 @@ internal fun SourcesDrawerDialog(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1099,6 +1136,7 @@ private data class SourceSmallTag(
 internal fun SourceDrawerRowItem(
     stream: ParsedStream,
     isPlayingNow: Boolean,
+    isLastPlayed: Boolean = false,
     onSelect: (ParsedStream) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1153,17 +1191,19 @@ internal fun SourceDrawerRowItem(
     }
 
     val containerColor = when {
-        isFocused && isPlayingNow -> CineAccentRed.copy(alpha = 0.24f)
-        isFocused -> CineSurface
-        isPlayingNow -> CineAccentRed.copy(alpha = 0.14f)
-        else -> CineCard
+        isFocused && isPlayingNow -> CineAccentRed.copy(alpha = 0.28f)
+        isFocused -> GlassRowFocused
+        isPlayingNow -> CineAccentRed.copy(alpha = 0.16f)
+        isLastPlayed -> CineGold.copy(alpha = 0.10f)
+        else -> GlassRowResting
     }
     val borderColor = when {
         isFocused -> Color.White
         isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
-        else -> CineBorder
+        isLastPlayed -> CineGold.copy(alpha = 0.55f)
+        else -> GlassRowBorder
     }
-    val borderWidth = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp
+    val borderWidth = if (isFocused) 1.5.dp else if (isPlayingNow || isLastPlayed) 1.25.dp else 1.dp
 
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1181,7 +1221,7 @@ internal fun SourceDrawerRowItem(
             )
             .padding(horizontal = 13.dp, vertical = 10.dp)
     ) {
-        if (isPlayingNow || stream.resolution != null || displayAddon.isNotEmpty()) {
+        if (isPlayingNow || isLastPlayed || stream.resolution != null || displayAddon.isNotEmpty()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1199,6 +1239,30 @@ internal fun SourceDrawerRowItem(
                             .background(CineAccentRed)
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
+                } else if (isLastPlayed) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .clip(SOURCE_BADGE_SHAPE)
+                            .background(CineGold.copy(alpha = 0.22f))
+                            .border(0.75.dp, CineGold.copy(alpha = 0.72f), SOURCE_BADGE_SHAPE)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = CineGold,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = "LAST PLAYED",
+                            color = CineGold,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
                 }
                 stream.resolution?.let { res ->
                     Text(

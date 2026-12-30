@@ -68,6 +68,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
+import com.cinevault.tv.model.LastPlayedStreamRecord
 import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.network.FailedAddonInfo
@@ -106,6 +107,8 @@ fun ExoPlayerScreen(
     onSelectDrawerSeason: ((Int) -> Unit)? = null,
     onSelectEpisode: ((EpisodeItem) -> Unit)? = null,
     availableSources: List<ParsedStream> = emptyList(),
+    activeSourceId: String? = null,
+    lastPlayedRecord: LastPlayedStreamRecord? = null,
     isLoadingSources: Boolean = false,
     pendingAddonCount: Int = 0,
     failedAddons: List<FailedAddonInfo> = emptyList(),
@@ -123,8 +126,6 @@ fun ExoPlayerScreen(
     backdropUrl: String? = null,
     logoUrl: String? = null,
     synopsis: String? = null,
-    introStartSeconds: Double? = null,
-    introEndSeconds: Double? = null,
     recapStartSeconds: Double? = null,
     recapEndSeconds: Double? = null,
     requestHeaders: Map<String, String> = emptyMap(),
@@ -172,7 +173,6 @@ fun ExoPlayerScreen(
     var sessionPreferSafeAudio by remember(streamUrl) { mutableStateOf(false) }
     var sessionPreferSoftwareAudioCodec by remember(streamUrl) { mutableStateOf(false) }
     var sessionDisableAsyncMediaCodec by remember(streamUrl) { mutableStateOf(false) }
-    var sessionSafeTsExtraction by remember(streamUrl) { mutableStateOf(false) }
     var sessionBypassParallelRam by remember(streamUrl) { mutableStateOf(false) }
     var pendingRecoveryBanner by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingStartPosMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
@@ -317,7 +317,6 @@ fun ExoPlayerScreen(
             preferSafeStereoAudio = sessionPreferSafeAudio,
             preferSoftwareAudioCodec = sessionPreferSoftwareAudioCodec,
             disableAsyncMediaCodec = sessionDisableAsyncMediaCodec,
-            safeTsExtractionMode = sessionSafeTsExtraction,
             autoPrepare = false,
             bypassParallelRam = sessionBypassParallelRam || parallelRamSession == null,
             parallelRamSession = if (sessionBypassParallelRam) null else parallelRamSession,
@@ -382,7 +381,6 @@ fun ExoPlayerScreen(
                             sessionDisableLibass = true
                             sessionDisableVideoEffects = true
                             sessionHdrToSdrOverride = HdrToSdrMode.OFF
-                            sessionSafeTsExtraction = true
                             sessionBypassParallelRam = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
@@ -397,7 +395,6 @@ fun ExoPlayerScreen(
                             sessionDisableLibass = true
                             sessionDisableVideoEffects = true
                             sessionHdrToSdrOverride = HdrToSdrMode.OFF
-                            sessionSafeTsExtraction = true
                             sessionBypassParallelRam = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
@@ -477,8 +474,6 @@ fun ExoPlayerScreen(
                     )
                 }
             },
-            introStartSeconds = introStartSeconds,
-            introEndSeconds = introEndSeconds,
             recapStartSeconds = recapStartSeconds,
             recapEndSeconds = recapEndSeconds,
             requestHeaders = requestHeaders,
@@ -682,6 +677,7 @@ fun ExoPlayerScreen(
     val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
     val skipFlash by engine.skipFlashDirection.collectAsState()
     val skipFlashSeconds by engine.skipFlashSeconds.collectAsState()
+    val isScrubbing by engine.isScrubbing.collectAsState()
     val statusBanner by engine.statusBannerText.collectAsState()
     val shouldShowSkipRecap by engine.shouldShowSkipRecap.collectAsState()
     val skipPromptsVisible by engine.skipPromptsVisible.collectAsState()
@@ -822,6 +818,13 @@ fun ExoPlayerScreen(
                 val isBackLikeKey = keyCode == AndroidKeyEvent.KEYCODE_BACK ||
                     keyCode == AndroidKeyEvent.KEYCODE_ESCAPE ||
                     keyCode == AndroidKeyEvent.KEYCODE_BUTTON_B
+                // Holding Back counts as one single press so it never exits the player AND the screen underneath.
+                if (isBackLikeKey && event.nativeKeyEvent.repeatCount > 0) {
+                    return@onPreviewKeyEvent true
+                }
+                if (isBackLikeKey && engine.cancelPendingSeek()) {
+                    return@onPreviewKeyEvent true
+                }
                 if (showPauseInfo && !isBackLikeKey) {
                     engine.dismissPauseInfo()
                 }
@@ -833,15 +836,21 @@ fun ExoPlayerScreen(
                 when (keyCode) {
                     AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                     AndroidKeyEvent.KEYCODE_SPACE -> {
-                        engine.togglePlayPause()
+                        if (event.nativeKeyEvent.repeatCount == 0) {
+                            engine.togglePlayPause(revealControls = showControls)
+                        }
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
-                        engine.play()
+                        if (event.nativeKeyEvent.repeatCount == 0) {
+                            engine.play(revealControls = showControls)
+                        }
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                        engine.pause()
+                        if (event.nativeKeyEvent.repeatCount == 0) {
+                            engine.pause(revealControls = showControls)
+                        }
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
@@ -898,7 +907,9 @@ fun ExoPlayerScreen(
                         if (!showControls && isRootFocused) {
                             if (event.nativeKeyEvent.repeatCount == 0) {
                                 consumeNextOkKeyUp = true
-                                engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                                if (!engine.commitPendingSeekIfAny()) {
+                                    engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                                }
                             }
                             true
                         } else {
@@ -983,8 +994,8 @@ fun ExoPlayerScreen(
                 }
         )
 
-        // Mid-playback buffering indicator (only after first frame is rendered)
-        if (hasRenderedFirstFrame && isBuffering && !showControls && audioPlaybackError == null) {
+        // Mid-playback buffering indicator (suppressed while actively scrubbing so rapid seeks never flash a spinner)
+        if (hasRenderedFirstFrame && isBuffering && !showControls && !isScrubbing && audioPlaybackError == null) {
             CircularProgressIndicator(
                 color = CineAccentRed,
                 strokeWidth = 3.5.dp,
@@ -1025,12 +1036,26 @@ fun ExoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Skip Flash HUD (cumulative -10s / +10s)
-        PlayerSkipFlashHud(
-            skipFlash = skipFlash,
-            skipFlashSeconds = skipFlashSeconds,
+        // Minimal gliding scrub bar when seeking with controls hidden
+        PlayerMinimalScrubBar(
+            engine = engine,
+            enabled = !showControls &&
+                !showPauseInfo &&
+                !showTrackPicker &&
+                !showEpisodePicker &&
+                !showSourcePicker &&
+                audioPlaybackError == null,
             modifier = Modifier.fillMaxSize()
         )
+
+        // Skip Flash HUD (shown when full controls are open or duration is unknown)
+        if (showControls || engine.durationSeconds.value <= 0.0) {
+            PlayerSkipFlashHud(
+                skipFlash = skipFlash,
+                skipFlashSeconds = skipFlashSeconds,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Status Toast Banner (e.g. Zoom mode, Track switched, Resumed)
         PlayerStatusBanner(
@@ -1273,7 +1298,8 @@ fun ExoPlayerScreen(
                 title = title,
                 sources = availableSources,
                 activeSourceUrl = streamUrl,
-                activeSourceId = activeDrawerSourceId,
+                activeSourceId = activeDrawerSourceId ?: activeSourceId,
+                lastPlayedRecord = lastPlayedRecord,
                 filterSelection = sourceDrawerFilter,
                 onFilterSelectionChange = { sourceDrawerFilter = it },
                 isLoading = isLoadingSources,

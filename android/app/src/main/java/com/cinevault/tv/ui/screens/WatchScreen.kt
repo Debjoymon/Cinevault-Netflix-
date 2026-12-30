@@ -76,6 +76,7 @@ import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.network.FailedAddonInfo
 import com.cinevault.tv.player.FilteredSourcesResult
+import com.cinevault.tv.player.LastPlayedStreamMatcher
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.components.requestFocusWithRetry
@@ -139,12 +140,22 @@ fun WatchScreen(
         }
     }
     val initialFilterConfig = remember(target.id) { sourceFilterConfig }
+    val initialLastPlayedRecord = remember(target.id, selectedSeason, selectedEpisode) {
+        store.lastPlayedStream(
+            tmdbId = target.tmdbId,
+            mediaType = target.mediaType,
+            season = if (target.mediaType == MediaType.TV) selectedSeason else null,
+            episode = if (target.mediaType == MediaType.TV) selectedEpisode else null
+        )
+    }
     val initialCachedFilterResult = remember(target.id) {
         val direct = initialCachedResult?.streams.orEmpty().filter { it.isDirectInAppPlayable }
         if (direct.isEmpty()) {
             null
         } else {
-            SourceFilterEngine.filterAndSort(direct, initialFilterConfig)
+            val base = SourceFilterEngine.filterAndSort(direct, initialFilterConfig)
+            val prioritized = LastPlayedStreamMatcher.prioritizeForResume(base.matched, initialLastPlayedRecord)
+            base.copy(matched = prioritized)
         }
     }
     val initialCachedPlayable = initialCachedFilterResult?.matched?.firstOrNull()
@@ -200,6 +211,21 @@ fun WatchScreen(
     var bypassSourceFilters by remember(target.id) { mutableStateOf(false) }
 
     var activeStream by remember(target.id) { mutableStateOf(initialAutoStream) }
+    var activeParsedStream by remember(target.id) {
+        mutableStateOf(
+            if (initialResumeStream != null) {
+                LastPlayedStreamMatcher.findMatchingStream(
+                    initialCachedFilterResult?.matched.orEmpty(),
+                    initialLastPlayedRecord
+                )
+            } else {
+                initialCachedPlayable
+            }
+        )
+    }
+    var lastPlayedRecordForDrawer by remember(target.id, selectedSeason, selectedEpisode) {
+        mutableStateOf(initialLastPlayedRecord)
+    }
     var activeStreamSeason by remember(target.id) { mutableIntStateOf(selectedSeason) }
     var activeStreamEpisode by remember(target.id) { mutableIntStateOf(selectedEpisode) }
     var activeStreamEpisodeTitle by remember(target.id) { mutableStateOf(target.episodeTitle) }
@@ -449,6 +475,7 @@ fun WatchScreen(
         activeStreamSeason = season
         activeStreamEpisode = episode
         activeStreamEpisodeTitle = episodeTitle
+        activeParsedStream = stream
         activeStream = StreamItem(
             title = target.title,
             providerName = stream.addonName,
@@ -613,7 +640,14 @@ fun WatchScreen(
                 isLoadingStreams = !state.isComplete
                 isInitialStreamFetchInFlight = !state.isComplete
 
-                val sortedMatches = filterPlayable(state.streams).matched
+                val rawSortedMatches = filterPlayable(state.streams).matched
+                val currentLastPlayed = store.lastPlayedStream(
+                    tmdbId = target.tmdbId,
+                    mediaType = target.mediaType,
+                    season = seasonArg,
+                    episode = episodeArg
+                )
+                val sortedMatches = LastPlayedStreamMatcher.prioritizeForResume(rawSortedMatches, currentLastPlayed)
                 if (sortedMatches.isNotEmpty()) {
                     failoverQueue = orderedFailoverCandidates(failoverQueue, sortedMatches)
                 }
@@ -840,11 +874,19 @@ fun WatchScreen(
                                 } else {
                                     episodes
                                 }
-                                val freshPlayable = fetchAddonStreams(
+                                val freshPlayableRaw = fetchAddonStreams(
                                     resolvedImdb = imdbId,
                                     seasonOverride = ep.seasonNumber,
                                     episodeOverride = ep.episodeNumber
                                 )
+                                val epLastPlayed = store.lastPlayedStream(
+                                    tmdbId = target.tmdbId,
+                                    mediaType = target.mediaType,
+                                    season = ep.seasonNumber,
+                                    episode = ep.episodeNumber
+                                )
+                                lastPlayedRecordForDrawer = epLastPlayed
+                                val freshPlayable = LastPlayedStreamMatcher.prioritizeForResume(freshPlayableRaw, epLastPlayed)
                                 val nextParsed = freshPlayable.firstOrNull()
                                 switchingEpisodeLabel = null
                                 failedStreamUrls = emptySet()
@@ -1006,6 +1048,7 @@ fun WatchScreen(
                                 failoverJob = scope.launch {
                                     delay(250L)
                                     if (!showPlayer) return@launch
+                                    activeParsedStream = nextStream
                                     activeStream = StreamItem(
                                         title = target.title,
                                         providerName = nextStream.addonName,
@@ -1060,6 +1103,8 @@ fun WatchScreen(
                         }
                     },
                     availableSources = playableStreams,
+                    activeSourceId = activeParsedStream?.id,
+                    lastPlayedRecord = lastPlayedRecordForDrawer,
                     isLoadingSources = isLoadingStreams,
                     pendingAddonCount = pendingAddonCount,
                     failedAddons = failedAddons,
@@ -1081,6 +1126,17 @@ fun WatchScreen(
                             playbackError = null
                             failedStreamUrls = failedStreamUrls - newUrl
                             resumeSecondsForPlayer = currentPosSec.takeIf { it > 0.0 } ?: resumeSecondsForPlayer
+                            activeParsedStream?.let { previous ->
+                                lastPlayedRecordForDrawer = LastPlayedStreamMatcher.recordFromStream(previous)
+                            }
+                            activeParsedStream = selected
+                            store.recordLastPlayedStream(
+                                tmdbId = target.tmdbId,
+                                mediaType = target.mediaType,
+                                season = if (target.mediaType == MediaType.TV) activeStreamSeason else null,
+                                episode = if (target.mediaType == MediaType.TV) activeStreamEpisode else null,
+                                record = LastPlayedStreamMatcher.recordFromStream(selected)
+                            )
                             activeStream = StreamItem(
                                 title = target.title,
                                 providerName = selected.addonName,
@@ -1103,6 +1159,23 @@ fun WatchScreen(
                     onFirstFrameRendered = {
                         switchingEpisodeLabel = null
                         didCompleteInitialReveal = true
+                        val playedStream = activeParsedStream ?: playableStreams.firstOrNull {
+                            it.url?.trim() == stream.url.trim()
+                        }
+                        if (playedStream != null) {
+                            activeParsedStream = playedStream
+                            val rec = LastPlayedStreamMatcher.recordFromStream(playedStream)
+                            if (lastPlayedRecordForDrawer == null) {
+                                lastPlayedRecordForDrawer = rec
+                            }
+                            store.recordLastPlayedStream(
+                                tmdbId = target.tmdbId,
+                                mediaType = target.mediaType,
+                                season = if (target.mediaType == MediaType.TV) activeStreamSeason else null,
+                                episode = if (target.mediaType == MediaType.TV) activeStreamEpisode else null,
+                                record = rec
+                            )
+                        }
                     }
                 )
             }

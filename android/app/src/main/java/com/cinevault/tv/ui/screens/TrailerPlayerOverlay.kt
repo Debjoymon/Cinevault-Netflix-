@@ -1,11 +1,16 @@
 package com.cinevault.tv.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Forward10
@@ -65,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +83,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.player.NonInteractiveTrailerHost
+import com.cinevault.tv.player.installTrailerWebViewCrashGuard
 import com.cinevault.tv.ui.components.requestFocusWithRetry
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineOnAccent
@@ -87,6 +95,32 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.Abs
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import kotlinx.coroutines.delay
+
+internal fun launchYouTubeExternal(context: Context, videoKey: String): Boolean {
+    val cleanKey = videoKey.trim()
+    if (cleanKey.isEmpty()) return false
+    val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$cleanKey")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(appIntent)
+        return true
+    } catch (_: ActivityNotFoundException) {
+        // Fall through to standard HTTPS YouTube URL (resolved by YouTube TV app or browser)
+    } catch (_: Exception) {
+        // Fall through to web intent
+    }
+    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$cleanKey")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return try {
+        context.startActivity(webIntent)
+        true
+    } catch (_: Exception) {
+        Toast.makeText(context, "YouTube app is not available on this device.", Toast.LENGTH_SHORT).show()
+        false
+    }
+}
 
 /**
  * Full-screen Android TV trailer player opened from Trailers & More.
@@ -101,6 +135,7 @@ internal fun FullScreenTrailerPlayerOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var ytPlayer by remember(video.key) { mutableStateOf<YouTubePlayer?>(null) }
     var ytViewRef by remember(video.key) { mutableStateOf<YouTubePlayerView?>(null) }
@@ -353,10 +388,21 @@ internal fun FullScreenTrailerPlayerOverlay(
                 factory = { ctx ->
                     NonInteractiveTrailerHost(ctx).apply {
                         setBackgroundColor(AndroidColor.BLACK)
+                        val handleOverlayRendererGone: () -> Unit = {
+                            val deadView = ytViewRef
+                            ytViewRef = null
+                            ytPlayer = null
+                            runCatching { (deadView?.parent as? ViewGroup)?.removeView(deadView) }
+                            runCatching { deadView?.release() }
+                            isLoading = false
+                            isPlaying = false
+                            hasError = true
+                            hudVisible = true
+                        }
                         val playerView = YouTubePlayerView(ctx).apply {
                             enableAutomaticInitialization = false
                             setBackgroundColor(AndroidColor.BLACK)
-                            configureNonFocusableTrailerWebView(this)
+                            configureNonFocusableTrailerWebView(this, handleOverlayRendererGone)
                         }
                         ytViewRef = playerView
 
@@ -372,8 +418,14 @@ internal fun FullScreenTrailerPlayerOverlay(
                                 object : AbstractYouTubePlayerListener() {
                                     override fun onReady(youTubePlayer: YouTubePlayer) {
                                         ytPlayer = youTubePlayer
+                                        installTrailerWebViewCrashGuard(playerView, handleOverlayRendererGone)
                                         applyMuteToPlayer(youTubePlayer, isMuted)
-                                        youTubePlayer.loadVideo(video.key, 0f)
+                                        runCatching { youTubePlayer.loadVideo(video.key, 0f) }
+                                            .onFailure {
+                                                isLoading = false
+                                                hasError = true
+                                                hudVisible = true
+                                            }
                                     }
 
                                     override fun onStateChange(
@@ -404,7 +456,7 @@ internal fun FullScreenTrailerPlayerOverlay(
                                             }
                                             PlayerConstants.PlayerState.VIDEO_CUED -> {
                                                 applyMuteToPlayer(youTubePlayer, isMuted)
-                                                youTubePlayer.play()
+                                                runCatching { youTubePlayer.play() }
                                             }
                                             PlayerConstants.PlayerState.ENDED -> {
                                                 isLoading = false
@@ -515,7 +567,7 @@ internal fun FullScreenTrailerPlayerOverlay(
                     modifier = Modifier.padding(32.dp)
                 ) {
                     Text(
-                        text = "Unable to play this trailer",
+                        text = "Unable to play this trailer in-app",
                         color = Color.White,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
@@ -532,10 +584,20 @@ internal fun FullScreenTrailerPlayerOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TrailerHudActionChip(
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            label = "Open in YouTube",
+                            isAccent = true,
+                            onClick = {
+                                if (launchYouTubeExternal(context, video.key)) {
+                                    onClose()
+                                }
+                            },
+                            modifier = Modifier.focusRequester(retryFocusRequester)
+                        )
+                        TrailerHudActionChip(
                             icon = Icons.Default.Refresh,
                             label = "Retry",
-                            onClick = ::retryPlayback,
-                            modifier = Modifier.focusRequester(retryFocusRequester)
+                            onClick = ::retryPlayback
                         )
                         TrailerHudActionChip(
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -702,6 +764,14 @@ internal fun FullScreenTrailerPlayerOverlay(
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         TrailerHudActionChip(
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            label = "Open in YouTube",
+                            onClick = {
+                                runCatching { ytPlayer?.pause() }
+                                launchYouTubeExternal(context, video.key)
+                            }
+                        )
+                        TrailerHudActionChip(
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             label = "Back",
                             onClick = onClose
@@ -724,11 +794,12 @@ private fun TrailerHudIconButton(
     var isFocused by remember { mutableStateOf(false) }
     val size = if (isPrimary) 52.dp else 44.dp
     val bgColor = when {
-        isFocused -> Color.White
-        isPrimary -> Color.White.copy(alpha = 0.22f)
-        else -> Color.White.copy(alpha = 0.12f)
+        isFocused && isPrimary -> CineAccentRed.copy(alpha = 0.88f)
+        isFocused -> Color.White.copy(alpha = 0.22f)
+        isPrimary -> Color.White.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.08f)
     }
-    val iconTint = if (isFocused) Color.Black else Color.White
+    val iconTint = Color.White
 
     Box(
         contentAlignment = Alignment.Center,
@@ -744,7 +815,7 @@ private fun TrailerHudIconButton(
             .border(
                 border = BorderStroke(
                     width = if (isFocused) 2.dp else 1.dp,
-                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.24f)
+                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.22f)
                 ),
                 shape = CircleShape
             )
@@ -774,12 +845,23 @@ private fun TrailerHudActionChip(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    isAccent: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val shape = CineShapes.Control
-    val bgColor = if (isFocused) Color.White else Color.White.copy(alpha = 0.14f)
-    val contentColor = if (isFocused) Color.Black else Color.White
+    val bgColor = when {
+        isFocused && isAccent -> CineAccentRed.copy(alpha = 0.90f)
+        isFocused -> Color.White.copy(alpha = 0.22f)
+        isAccent -> CineAccentRed.copy(alpha = 0.26f)
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+    val borderColor = when {
+        isFocused -> Color.White
+        isAccent -> CineAccentRed.copy(alpha = 0.72f)
+        else -> Color.White.copy(alpha = 0.20f)
+    }
+    val contentColor = Color.White
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -794,7 +876,7 @@ private fun TrailerHudActionChip(
             .background(bgColor)
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) Color.White else Color.White.copy(alpha = 0.24f),
+                color = borderColor,
                 shape = shape
             )
             .focusProperties {
@@ -826,33 +908,39 @@ private fun TrailerHudActionChip(
     }
 }
 
-private fun configureNonFocusableTrailerWebView(view: View) {
-    view.isFocusable = false
-    view.isFocusableInTouchMode = false
-    view.isClickable = false
-    view.isLongClickable = false
-    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-    view.setOnKeyListener { _, _, _ -> false }
-    if (view is WebView) {
-        runCatching {
-            view.settings.mediaPlaybackRequiresUserGesture = false
-        }
-    }
-    if (view.hasFocus()) {
-        view.clearFocus()
-    }
-    if (view is ViewGroup) {
-        view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        for (i in 0 until view.childCount) {
-            configureNonFocusableTrailerWebView(view.getChildAt(i))
-        }
-        view.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
-            override fun onChildViewAdded(parent: View?, child: View?) {
-                if (child != null) configureNonFocusableTrailerWebView(child)
+private fun configureNonFocusableTrailerWebView(
+    view: View,
+    onRendererGone: () -> Unit
+) {
+    runCatching {
+        view.isFocusable = false
+        view.isFocusableInTouchMode = false
+        view.isClickable = false
+        view.isLongClickable = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.setOnKeyListener { _, _, _ -> false }
+        if (view is WebView) {
+            runCatching {
+                view.settings.mediaPlaybackRequiresUserGesture = false
             }
+            installTrailerWebViewCrashGuard(view, onRendererGone)
+        }
+        if (view.hasFocus()) {
+            view.clearFocus()
+        }
+        if (view is ViewGroup) {
+            view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            for (i in 0 until view.childCount) {
+                configureNonFocusableTrailerWebView(view.getChildAt(i), onRendererGone)
+            }
+            view.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent: View?, child: View?) {
+                    if (child != null) configureNonFocusableTrailerWebView(child, onRendererGone)
+                }
 
-            override fun onChildViewRemoved(parent: View?, child: View?) = Unit
-        })
+                override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+            })
+        }
     }
 }
 

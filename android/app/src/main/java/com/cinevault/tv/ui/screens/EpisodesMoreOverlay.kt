@@ -440,7 +440,7 @@ internal fun EpisodesMoreOverlay(
                 )
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(top = 34.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 34.dp, bottom = 16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRestorer()
@@ -607,7 +607,7 @@ internal fun EpisodesMoreOverlay(
                         LazyColumn(
                             state = episodeListState,
                             verticalArrangement = Arrangement.spacedBy(20.dp),
-                            contentPadding = PaddingValues(top = vPad + 12.dp, bottom = vPad + 28.dp),
+                            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = vPad + 12.dp, bottom = vPad + 28.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -679,7 +679,7 @@ internal fun EpisodesMoreOverlay(
                         LazyColumn(
                             state = trailerListState,
                             verticalArrangement = Arrangement.spacedBy(20.dp),
-                            contentPadding = PaddingValues(top = vPad + 12.dp, bottom = vPad + 28.dp),
+                            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = vPad + 12.dp, bottom = vPad + 28.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()

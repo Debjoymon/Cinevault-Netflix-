@@ -347,7 +347,10 @@ data class EpisodeItem(
     val name: String,
     val overview: String? = null,
     @SerialName("still_path") val stillPath: String? = null,
-    val runtime: Int? = null
+    val runtime: Int? = null,
+    @SerialName("vote_average") val voteAverage: Double? = null,
+    @SerialName("vote_count") val voteCount: Int? = null,
+    @SerialName("air_date") val airDate: String? = null
 ) {
     val stillURL: String?
         get() = stillPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
@@ -418,6 +421,18 @@ data class WatchTarget(
     val id: String
         get() = "${mediaType.rawValue}:$tmdbId:${season ?: 0}:${episode ?: 0}"
 }
+
+@Immutable
+@Serializable
+data class LastPlayedStreamRecord(
+    val streamId: String? = null,
+    val streamUrl: String? = null,
+    val addonName: String = "",
+    val fileName: String? = null,
+    val title: String = "",
+    val subtitle: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
 
 // MARK: - Continue Watching
 
@@ -712,11 +727,4 @@ data class TitleReview(
     val content: String,
     val createdAt: String?,
     val source: ReviewSource = ReviewSource.TMDB
-)
-
-@Immutable
-data class ImdbMetaSummary(
-    val rating: Double?,
-    val ratingText: String?,
-    val awards: String?
 )

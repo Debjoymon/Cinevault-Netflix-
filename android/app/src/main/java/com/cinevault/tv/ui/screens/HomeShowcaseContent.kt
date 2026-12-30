@@ -2,6 +2,7 @@
 
 package com.cinevault.tv.ui.screens
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -173,6 +174,25 @@ internal fun TVShowcaseHomeContent(
     var handledFocusTrigger by remember { mutableIntStateOf(focusContentTrigger) }
     var snapToken by remember { mutableIntStateOf(0) }
     var lastCategory by remember { mutableStateOf(category) }
+    var isRapidScrolling by remember { mutableStateOf(false) }
+    var navGlideNonce by remember { mutableIntStateOf(0) }
+    var lastNavKeyUptimeMs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(navGlideNonce) {
+        if (navGlideNonce == 0) return@LaunchedEffect
+        delay(260L)
+        isRapidScrolling = false
+    }
+
+    fun noteDirectionalNavKey(repeatCount: Int) {
+        val now = SystemClock.uptimeMillis()
+        val delta = now - lastNavKeyUptimeMs
+        lastNavKeyUptimeMs = now
+        if (repeatCount > 0 || delta in 1L..190L) {
+            isRapidScrolling = true
+            navGlideNonce++
+        }
+    }
 
     val heroSourceRow = remember(rows) {
         rows.firstOrNull { !it.isContinueWatching && !it.isPlatformRow && it.items.isNotEmpty() }
@@ -293,8 +313,8 @@ internal fun TVShowcaseHomeContent(
         }
     }
 
-    // Continuously persist showcase position per category so Back navigation and tab switches
-    // restore the exact hero button or row/card without ever jumping to the top.
+    // Continuously persist showcase position per category (debounced during rapid D-pad hold)
+    // so Back navigation and tab switches restore the exact hero button or row/card without frame hitch.
     LaunchedEffect(
         category,
         lastCategory,
@@ -307,6 +327,9 @@ internal fun TVShowcaseHomeContent(
         rows
     ) {
         if (!isCategorySynced || lastCategory != category || rows.isEmpty()) return@LaunchedEffect
+        if (isRapidScrolling) {
+            delay(160L)
+        }
         val activeRow = rows.getOrNull(safeActiveRow)
         val col = activeRow?.let { (selectedColByRowId[it.id] ?: 0).coerceIn(0, (it.itemCount - 1).coerceAtLeast(0)) } ?: 0
         val activeKey = if (!isHeroActive && activeRow != null && activeRow.itemCount > 0) {
@@ -333,12 +356,12 @@ internal fun TVShowcaseHomeContent(
         )
     }
 
-    val autoplayAllowed = remember(autoplayPreviews, isRouteActive, networkConnected) {
+    val autoplayAllowed = remember(autoplayPreviews, isRouteActive, networkConnected, isRapidScrolling) {
         TrailerRepository.canAutoplay(
             context = context,
             autoplaySettingEnabled = autoplayPreviews && isRouteActive,
             networkMonitor = app.networkMonitor,
-            isScrollingFast = false,
+            isScrollingFast = isRapidScrolling,
             isHeroTrailerPlaying = false
         )
     }
@@ -679,8 +702,10 @@ internal fun TVShowcaseHomeContent(
                             else -> false
                         }
                     } else if (event.type == KeyEventType.KeyDown) {
+                        val repeat = event.nativeKeyEvent.repeatCount
                         when (event.key) {
                             Key.DirectionLeft -> {
+                                noteDirectionalNavKey(repeat)
                                 if (curRow.itemCount > 0) {
                                     val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, curRow.itemCount - 1)
                                     if (cIdx > 0) {
@@ -690,6 +715,7 @@ internal fun TVShowcaseHomeContent(
                                 true
                             }
                             Key.DirectionRight -> {
+                                noteDirectionalNavKey(repeat)
                                 if (curRow.itemCount > 0) {
                                     val maxIdx = curRow.itemCount - 1
                                     val cIdx = (selectedColByRowId[curRow.id] ?: 0).coerceIn(0, maxIdx)
@@ -708,6 +734,7 @@ internal fun TVShowcaseHomeContent(
                                 true
                             }
                             Key.DirectionUp -> {
+                                noteDirectionalNavKey(repeat)
                                 if (rIdx == 0) {
                                     if (latestHeroItem != null) {
                                         isHeroActive = true
@@ -722,6 +749,7 @@ internal fun TVShowcaseHomeContent(
                                 }
                             }
                             Key.DirectionDown -> {
+                                noteDirectionalNavKey(repeat)
                                 if (rIdx < currentRows.lastIndex) {
                                     activeRowByCategory[latestCategory] = rIdx + 1
                                 }
@@ -886,6 +914,7 @@ internal fun TVShowcaseHomeContent(
                                     cardHeight = cardHeight,
                                     progressByKey = progressByKey,
                                     autoplayAllowed = autoplayAllowed,
+                                    isRapidScrolling = isRapidScrolling,
                                     trailerRepository = trailerRepository,
                                     trailerPlayerHolder = trailerPlayerHolder,
                                     onTapCard = { col ->

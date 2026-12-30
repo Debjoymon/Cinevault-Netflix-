@@ -212,4 +212,98 @@ class SourceFilterEngineTest {
         )
         assertEquals(listOf("hin_tag", "eng_regex", "eng_first", "other"), result.matched.map { it.id })
     }
+
+    @Test
+    fun isUnsupportedOrNonVideoRaw_rejectsZipM2tsArchivesAndNonVideoFiles() {
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://cdn.debrid.example/d/abc/Movie.2024.2160p.zip",
+                fileName = "Movie.2024.2160p.zip",
+                title = "4K Remux",
+                subtitle = "60 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://addon.example/resolve/realdebrid/hash/0",
+                fileName = null,
+                title = "4K Remux · Stored as zip",
+                subtitle = "55 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://cdn.debrid.example/d/abc/00800.m2ts",
+                fileName = "00800.m2ts",
+                title = "4K BluRay",
+                subtitle = "BDMV/STREAM/00800.m2ts"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://cdn.debrid.example/d/abc/movie.rar",
+                fileName = "movie.rar",
+                title = "Movie",
+                subtitle = "12 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://cdn.debrid.example/d/abc/release.nfo",
+                fileName = "release.nfo",
+                title = "Info",
+                subtitle = "4 KB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://cdn.debrid.example/d/abc/subtitles.srt",
+                fileName = "subtitles.srt",
+                title = "English Sub",
+                subtitle = "80 KB"
+            )
+        )
+    }
+
+    @Test
+    fun isUnsupportedOrNonVideoRaw_keepsValidVideosAndExtensionlessResolverUrls() {
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://cdn.debrid.example/d/abc/Movie.2024.2160p.BluRay.Remux.Multi.Sub.mkv",
+                fileName = "Movie.2024.2160p.BluRay.Remux.Multi.Sub.mkv",
+                title = "4K Remux HDR10",
+                subtitle = "60 GB · Dual Audio"
+            )
+        )
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://torrentio.strem.fun/resolve/realdebrid/KEY/HASH/null/0",
+                fileName = null,
+                title = "Torrentio 4K",
+                subtitle = "Movie.2024.2160p.WEB-DL.DDP5.1.H.265.mp4"
+            )
+        )
+        assertFalse(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/playback/token123",
+                fileName = null,
+                title = "Comet 1080p",
+                subtitle = "1080p WEB-DL English 4.5 GB"
+            )
+        )
+    }
+
+    @Test
+    fun filterAndSort_dropsUnsupportedZipM2tsAndNonVideoStreams() {
+        val validMkv = makeStream(id = "mkv", title = "Movie 4K", subtitle = "Movie.2024.2160p.mkv", sizeBytes = 40_000L)
+        val zipPack = makeStream(id = "zip", title = "Movie 4K Stored as zip", subtitle = "Movie.2024.zip", sizeBytes = 60_000L)
+        val m2tsDisc = makeStream(id = "m2ts", title = "Movie BluRay", subtitle = "00001.m2ts", sizeBytes = 65_000L)
+        val nfoFile = makeStream(id = "nfo", title = "Release Info", subtitle = "movie.nfo", sizeBytes = 100L)
+
+        val result = SourceFilterEngine.filterAndSort(
+            listOf(validMkv, zipPack, m2tsDisc, nfoFile),
+            SourceFilterConfig()
+        )
+        assertEquals(listOf("mkv"), result.matched.map { it.id })
+    }
 }

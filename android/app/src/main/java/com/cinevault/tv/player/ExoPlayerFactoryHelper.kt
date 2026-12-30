@@ -26,7 +26,6 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.factory.AssRenderersFactory
 import io.github.peerless2012.ass.media.kt.withAssMkvSupport
@@ -53,7 +52,6 @@ internal fun buildWiredExoPlayer(
     preferSafeStereoAudio: Boolean,
     preferSoftwareAudioCodec: Boolean,
     disableAsyncMediaCodec: Boolean,
-    safeTsExtractionMode: Boolean = false,
     bypassParallelRam: Boolean,
     parallelRamSession: ParallelRamSession?,
     bufferConfig: ExoBufferConfig,
@@ -274,20 +272,7 @@ internal fun buildWiredExoPlayer(
 
     val loadErrorHandlingPolicy = ResilientLoadErrorHandlingPolicy(8)
 
-    // Blu-ray M2TS H.264/HEVC streams already include mandatory Access Unit Delimiters (AUDs).
-    // Avoid FLAG_DETECT_ACCESS_UNITS (splits multi-slice Blu-ray frames & triggers Media3 1.8.0
-    // ReorderingBufferQueue IAE on un-timestamped SEI) and FLAG_ALLOW_NON_IDR_KEYFRAMES (feeds
-    // open-GOP non-IDR references into hardware decoders, causing ERROR_CODE_FAILED_RUNTIME_CHECK).
-    val tsExtractorFlags = if (safeTsExtractionMode) {
-        0
-    } else {
-        DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
-    }
-    val tsTimestampSearchBytes = 4096 * 188
-
     val baseExtractorsFactory = DefaultExtractorsFactory()
-        .setTsExtractorFlags(tsExtractorFlags)
-        .setTsExtractorTimestampSearchBytes(tsTimestampSearchBytes)
 
     var wiredAssHandler: AssHandler? = null
     var wiredRenderersFactory: RenderersFactory = renderersFactory
@@ -302,8 +287,6 @@ internal fun buildWiredExoPlayer(
             }
             val candidateParserFactory = AssSubtitleParserFactory(handler)
             val candidateExtractors = DefaultExtractorsFactory()
-                .setTsExtractorFlags(tsExtractorFlags)
-                .setTsExtractorTimestampSearchBytes(tsTimestampSearchBytes)
                 .withAssMkvSupport(candidateParserFactory, handler)
             val candidateMediaSource = DefaultMediaSourceFactory(dataSourceFactory, candidateExtractors)
                 .setSubtitleParserFactory(candidateParserFactory)

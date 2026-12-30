@@ -76,6 +76,9 @@ import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -150,6 +153,7 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
 
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
+    val detailsTrailerEnabled by layoutStore.detailsTrailerEnabled.collectAsState()
     val isMuted by layoutStore.trailerMuted.collectAsState()
     val networkConnected by app.networkMonitor.isConnected.collectAsState()
     val addons by store.addons.collectAsState()
@@ -236,6 +240,11 @@ fun DetailScreen(
     var showMoreLikeThisOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
     var showCastCrewStudiosOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
     var showReviewsOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
+    var showRatingsMapOverlay by rememberSaveable(uniqueMediaKey) { mutableStateOf(false) }
+    var ratingsMapSeasons by remember(uniqueMediaKey) {
+        mutableStateOf<Map<Int, List<com.cinevault.tv.model.EpisodeItem>>>(emptyMap())
+    }
+    var isLoadingRatingsMap by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     val cachedReviewsSnapshot = remember(uniqueMediaKey) { ScreenSessionCache.getReviews(uniqueMediaKey) }
     var reviews by remember(uniqueMediaKey) {
@@ -885,7 +894,8 @@ fun DetailScreen(
         )
     }
 
-    val youtubeVideos = remember(allVideos, trailer) {
+    val youtubeVideos = remember(allVideos, trailer, detailsTrailerEnabled) {
+        if (!detailsTrailerEnabled) return@remember emptyList()
         val combined = if (allVideos.isNotEmpty()) allVideos else listOfNotNull(trailer)
         combined.asSequence()
             .filter { it.site.equals("YouTube", ignoreCase = true) && it.key.isNotBlank() }
@@ -906,8 +916,9 @@ fun DetailScreen(
             .toList()
     }
 
-    val activeTrailerVideo = manualTrailerVideo ?: trailer
-    val trailerSource: TrailerSource? = remember(activeTrailerVideo) {
+    val activeTrailerVideo = if (detailsTrailerEnabled) (manualTrailerVideo ?: trailer) else null
+    val trailerSource: TrailerSource? = remember(activeTrailerVideo, detailsTrailerEnabled) {
+        if (!detailsTrailerEnabled) return@remember null
         activeTrailerVideo?.takeIf { it.site.equals("YouTube", ignoreCase = true) && it.key.isNotBlank() }
             ?.let { TrailerSource.YouTube(it.key) }
     }
@@ -916,8 +927,10 @@ fun DetailScreen(
     val isPlayerPlaying by playerHolder.isPlaying.collectAsState()
     val playbackEndedCount by playerHolder.playbackEndedCount.collectAsState()
     val hasPlayerError by playerHolder.hasError.collectAsState()
+    var trailerAutoplayCancelledByNav by remember(uniqueMediaKey) { mutableStateOf(false) }
 
     val canAutoplayTrailer = remember(
+        detailsTrailerEnabled,
         isRouteActive,
         isLifecycleResumed,
         isDetailLoaded,
@@ -925,15 +938,21 @@ fun DetailScreen(
         activeFullScreenTrailer,
         autoplayPreviews,
         manualTrailerVideo,
+        trailerAutoplayCancelledByNav,
         networkConnected
     ) {
-        isRouteActive &&
-            isLifecycleResumed &&
-            isDetailLoaded &&
-            !isLaunchingWatch &&
-            activeFullScreenTrailer == null &&
-            (autoplayPreviews || manualTrailerVideo != null) &&
-            networkConnected
+        shouldAutoplayDetailTrailer(
+            detailsTrailerEnabled = detailsTrailerEnabled,
+            autoplayPreviews = autoplayPreviews,
+            isRouteActive = isRouteActive,
+            isLifecycleResumed = isLifecycleResumed,
+            isDetailLoaded = isDetailLoaded,
+            isLaunchingWatch = isLaunchingWatch,
+            hasFullScreenTrailer = activeFullScreenTrailer != null,
+            hasManualTrailer = manualTrailerVideo != null,
+            cancelledByNavigation = trailerAutoplayCancelledByNav,
+            networkConnected = networkConnected
+        )
     }
 
     val resolvedTitle = movieDetail?.title ?: showDetail?.name ?: item.displayTitle
@@ -1007,6 +1026,7 @@ fun DetailScreen(
     val playFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val castCrewStudiosFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val episodesMoreFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
+    val ratingsMapFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val moreLikeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val reviewsFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val addFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
@@ -1017,12 +1037,63 @@ fun DetailScreen(
     val hasMuteButton = trailerSource != null && !hasPlayerError
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
     val showEpisodesOrTrailersButton = (isTV && showSeasonsSection) || (!isTV && youtubeVideos.isNotEmpty())
+    val showRatingsMapButton = isTV && showSeasonsSection
     val hasActiveOverlay = showEpisodesMoreOverlay ||
+        showRatingsMapOverlay ||
         showMoreLikeThisOverlay ||
         showCastCrewStudiosOverlay ||
         showReviewsOverlay ||
         activeReview != null ||
         activeFullScreenTrailer != null
+
+    // Fetch all season episodes in parallel when Ratings Map opens (reusing cached seasons immediately).
+    LaunchedEffect(showRatingsMapOverlay, uniqueMediaKey, seasonNumbers) {
+        if (!showRatingsMapOverlay || !isTV || seasonNumbers.isEmpty()) return@LaunchedEffect
+        val initialMap = LinkedHashMap<Int, List<com.cinevault.tv.model.EpisodeItem>>(seasonNumbers.size)
+        seasonNumbers.forEach { sNum ->
+            val cached = if (sNum == selectedSeason && episodes.isNotEmpty()) {
+                episodes
+            } else {
+                ScreenSessionCache.getEpisodes(uniqueMediaKey, sNum)
+            }
+            if (!cached.isNullOrEmpty()) {
+                initialMap[sNum] = cached
+            }
+        }
+        if (initialMap.isNotEmpty()) {
+            ratingsMapSeasons = ratingsMapSeasons + initialMap
+        }
+        val missing = seasonNumbers.filter { ratingsMapSeasons[it].isNullOrEmpty() }
+        if (missing.isEmpty()) {
+            isLoadingRatingsMap = false
+            return@LaunchedEffect
+        }
+        isLoadingRatingsMap = true
+        try {
+            val fetchedPairs = coroutineScope {
+                missing.map { sNum ->
+                    async {
+                        val loaded = try {
+                            tmdb.fetchSeasonEpisodes(item.id, sNum)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        if (loaded.isNotEmpty()) {
+                            ScreenSessionCache.putEpisodes(uniqueMediaKey, sNum, loaded)
+                        }
+                        sNum to loaded
+                    }
+                }.awaitAll()
+            }
+            val merged = LinkedHashMap<Int, List<com.cinevault.tv.model.EpisodeItem>>(ratingsMapSeasons)
+            fetchedPairs.forEach { (sNum, eps) -> merged[sNum] = eps }
+            ratingsMapSeasons = merged
+        } finally {
+            isLoadingRatingsMap = false
+        }
+    }
 
     var hasHeroFocus by remember(uniqueMediaKey) { mutableStateOf(false) }
     var lastFocusedHeroSlot by rememberSaveable(uniqueMediaKey) { mutableStateOf("play") }
@@ -1035,15 +1106,19 @@ fun DetailScreen(
         hasActiveOverlay,
         isDetailLoaded,
         showEpisodesOrTrailersButton,
+        showRatingsMapButton,
         hasMuteButton
     ) {
         if (!isRouteActive || hasActiveOverlay) return@LaunchedEffect
-        if (lastFocusedHeroSlot == "episodes" && !showEpisodesOrTrailersButton && !isDetailLoaded) {
+        if ((lastFocusedHeroSlot == "episodes" && !showEpisodesOrTrailersButton && !isDetailLoaded) ||
+            (lastFocusedHeroSlot == "ratingsMap" && !showRatingsMapButton && !isDetailLoaded)
+        ) {
             return@LaunchedEffect
         }
         val expectedSlot = when (lastFocusedHeroSlot) {
             "mute" -> if (hasMuteButton) "mute" else "play"
             "episodes" -> if (showEpisodesOrTrailersButton) "episodes" else "play"
+            "ratingsMap" -> if (showRatingsMapButton) "ratingsMap" else "play"
             else -> lastFocusedHeroSlot
         }
         val targetRequester = when (expectedSlot) {
@@ -1053,6 +1128,7 @@ fun DetailScreen(
             "mute" -> muteFocusRequester
             "cast" -> castCrewStudiosFocusRequester
             "episodes" -> episodesMoreFocusRequester
+            "ratingsMap" -> ratingsMapFocusRequester
             "moreLike" -> moreLikeFocusRequester
             "reviews" -> reviewsFocusRequester
             else -> playFocusRequester
@@ -1096,6 +1172,11 @@ fun DetailScreen(
                 heroFocusGuard.arm("episodes")
                 showEpisodesMoreOverlay = false
             }
+            showRatingsMapOverlay -> {
+                lastFocusedHeroSlot = "ratingsMap"
+                heroFocusGuard.arm("ratingsMap")
+                showRatingsMapOverlay = false
+            }
             showMoreLikeThisOverlay -> {
                 lastFocusedHeroSlot = "moreLike"
                 heroFocusGuard.arm("moreLike")
@@ -1118,8 +1199,21 @@ fun DetailScreen(
             .background(CineObsidian)
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown) {
+                    val isBackLike = keyEvent.key == Key.Back ||
+                        keyEvent.key == Key.Escape ||
+                        keyEvent.key == Key.ButtonB
+                    if (isBackLike && keyEvent.nativeKeyEvent.repeatCount > 0) {
+                        return@onPreviewKeyEvent true
+                    }
                     isCinematicFaded = false
                     remoteActivityNonce++
+                    val isDpadNavKey = keyEvent.key == Key.DirectionUp ||
+                        keyEvent.key == Key.DirectionDown ||
+                        keyEvent.key == Key.DirectionLeft ||
+                        keyEvent.key == Key.DirectionRight
+                    if (isDpadNavKey && !hasActiveOverlay && manualTrailerVideo == null && !(activePlayerKey == detailCardKey && isPlayerPlaying)) {
+                        trailerAutoplayCancelledByNav = true
+                    }
                     if (hasActiveOverlay && (keyEvent.key == Key.Escape || keyEvent.key == Key.ButtonB)) {
                         handleDetailBack()
                         return@onPreviewKeyEvent true
@@ -1136,12 +1230,20 @@ fun DetailScreen(
         val heroHeight = maxHeight
         val heroActionWidth = (maxWidth * 0.32f).coerceIn(240.dp, 380.dp)
 
-        // Start trailer ~1s after backdrop is shown (or immediately when selected from Trailers overlay)
-        LaunchedEffect(detailCardKey, canAutoplayTrailer, hasActiveOverlay, trailerSource, manualTrailerVideo, activeFullScreenTrailer) {
+        // Start trailer after dwell (or immediately when selected from Trailers overlay).
+        // When Details trailers are disabled in Playback settings, zero YouTube/Chromium work runs.
+        LaunchedEffect(detailCardKey, detailsTrailerEnabled, canAutoplayTrailer, hasActiveOverlay, trailerSource, manualTrailerVideo, activeFullScreenTrailer) {
             val source = trailerSource
+            if (!detailsTrailerEnabled) {
+                if (activePlayerKey == detailCardKey) {
+                    playerHolder.stopAndDetach(detailCardKey, releaseYouTubePlayer = true)
+                }
+                return@LaunchedEffect
+            }
             if (!canAutoplayTrailer || source == null) {
                 if (isLaunchingWatch || activeFullScreenTrailer != null || (!autoplayPreviews && manualTrailerVideo == null) || source == null) {
-                    playerHolder.stopAndDetach(detailCardKey)
+                    val releaseWebView = isLaunchingWatch || activeFullScreenTrailer != null
+                    playerHolder.stopAndDetach(detailCardKey, releaseYouTubePlayer = releaseWebView)
                 } else {
                     playerHolder.pause(detailCardKey)
                 }
@@ -1154,8 +1256,14 @@ fun DetailScreen(
             if (playerHolder.activeCardKey.value == detailCardKey && manualTrailerVideo == null) {
                 playerHolder.resume(detailCardKey, muted = isMuted, disableCaptions = true)
             } else {
-                if (manualTrailerVideo == null) delay(650L)
-                if (!hasActiveOverlay && isLifecycleResumed && isRouteActive && !isLaunchingWatch) {
+                if (manualTrailerVideo == null) delay(850L)
+                if (!hasActiveOverlay &&
+                    isLifecycleResumed &&
+                    isRouteActive &&
+                    !isLaunchingWatch &&
+                    detailsTrailerEnabled &&
+                    (!trailerAutoplayCancelledByNav || manualTrailerVideo != null)
+                ) {
                     playerHolder.play(
                         cardKey = detailCardKey,
                         source = source,
@@ -1172,7 +1280,8 @@ fun DetailScreen(
             }
         }
 
-        val shouldAttachVideo = isRouteActive &&
+        val shouldAttachVideo = detailsTrailerEnabled &&
+            isRouteActive &&
             isDetailLoaded &&
             !isLaunchingWatch &&
             (autoplayPreviews || manualTrailerVideo != null) &&
@@ -1355,6 +1464,7 @@ fun DetailScreen(
             sourcePreviewText = sourcePreviewText,
             sourcePreviewState = sourcePreviewState,
             showEpisodesOrTrailersButton = showEpisodesOrTrailersButton,
+            showRatingsMapButton = showRatingsMapButton,
             addFocusRequester = addFocusRequester,
             likeFocusRequester = likeFocusRequester,
             watchedFocusRequester = watchedFocusRequester,
@@ -1362,6 +1472,7 @@ fun DetailScreen(
             playFocusRequester = playFocusRequester,
             castCrewStudiosFocusRequester = castCrewStudiosFocusRequester,
             episodesMoreFocusRequester = episodesMoreFocusRequester,
+            ratingsMapFocusRequester = ratingsMapFocusRequester,
             moreLikeFocusRequester = moreLikeFocusRequester,
             reviewsFocusRequester = reviewsFocusRequester,
             onHeroFocusChanged = { focused -> hasHeroFocus = focused },
@@ -1391,6 +1502,10 @@ fun DetailScreen(
                 lastFocusedHeroSlot = "episodes"
                 episodesMoreInitialPaneName = (if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS).name
                 showEpisodesMoreOverlay = true
+            },
+            onRatingsMapClick = {
+                lastFocusedHeroSlot = "ratingsMap"
+                showRatingsMapOverlay = true
             },
             onMoreLikeThisClick = {
                 lastFocusedHeroSlot = "moreLike"
@@ -1512,6 +1627,41 @@ fun DetailScreen(
         }
 
         AnimatedVisibility(
+            visible = showRatingsMapOverlay,
+            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = isRouteActive && showRatingsMapOverlay }
+        ) {
+            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
+                RatingsMapOverlay(
+                    title = resolvedTitle,
+                    year = resolvedYear,
+                    backdropUrl = resolvedArt,
+                    seasonNumbers = seasonNumbers,
+                    seasonEpisodes = ratingsMapSeasons,
+                    isLoading = isLoadingRatingsMap,
+                    watchedEpisodeKeys = watchedEpisodes,
+                    isShowWatched = isTitleWatched,
+                    tmdbId = item.id,
+                    isRouteActive = isRouteActive && showRatingsMapOverlay,
+                    onPlayEpisode = { ep ->
+                        val matchesProgress = activeProgress?.season == ep.seasonNumber &&
+                            activeProgress.episode == ep.episodeNumber &&
+                            activeProgress.progressFraction in 0.02..0.92
+                        launchWatch(
+                            season = ep.seasonNumber,
+                            episode = ep.episodeNumber,
+                            episodeTitle = ep.name,
+                            resumeSeconds = if (matchesProgress) activeProgress?.positionSeconds else null
+                        )
+                    }
+                )
+            }
+        }
+
+        AnimatedVisibility(
             visible = showEpisodesMoreOverlay,
             enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
@@ -1597,9 +1747,9 @@ fun DetailScreen(
                     )
                 },
                 onPlayVideo = { video ->
-                    // Stop background hero preview and play the selected video in the full-screen trailer player,
-                    // keeping Trailers & More open underneath so Back returns directly to this video card.
-                    playerHolder.stopAndDetach(detailCardKey)
+                    // Release the background hero WebView before opening the full-screen trailer player so
+                    // two YouTube Chromium WebViews never coexist in TV RAM, and keep Trailers & More underneath.
+                    playerHolder.stopAndDetach(detailCardKey, releaseYouTubePlayer = true)
                     activeFullScreenTrailer = video
                 }
             )
@@ -1615,6 +1765,27 @@ fun DetailScreen(
             )
         }
     }
+}
+
+internal fun shouldAutoplayDetailTrailer(
+    detailsTrailerEnabled: Boolean,
+    autoplayPreviews: Boolean,
+    isRouteActive: Boolean,
+    isLifecycleResumed: Boolean,
+    isDetailLoaded: Boolean,
+    isLaunchingWatch: Boolean,
+    hasFullScreenTrailer: Boolean,
+    hasManualTrailer: Boolean,
+    cancelledByNavigation: Boolean,
+    networkConnected: Boolean
+): Boolean {
+    if (!detailsTrailerEnabled) return false
+    if (!isRouteActive || !isLifecycleResumed || !isDetailLoaded || isLaunchingWatch || hasFullScreenTrailer) {
+        return false
+    }
+    if (!networkConnected) return false
+    if (hasManualTrailer) return true
+    return autoplayPreviews && !cancelledByNavigation
 }
 
 internal fun detectQualityBadge(streamTitle: String?): String {

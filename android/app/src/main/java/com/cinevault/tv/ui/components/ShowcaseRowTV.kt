@@ -330,6 +330,7 @@ fun ShowcaseRowTV(
     cardHeight: Dp,
     progressByKey: Map<String, PlaybackProgressItem>,
     autoplayAllowed: Boolean,
+    isRapidScrolling: Boolean = false,
     trailerRepository: TrailerRepository,
     trailerPlayerHolder: TrailerPreviewPlayerHolder,
     onTapCard: (Int) -> Unit,
@@ -381,12 +382,12 @@ fun ShowcaseRowTV(
     var activeMetadata by remember(activeItemKey) {
         mutableStateOf(trailerRepository.quickFallbackMetadata(activeItem))
     }
-    LaunchedEffect(activeItemKey, isRowActive, isRouteActive) {
+    LaunchedEffect(activeItemKey, isRowActive, isRouteActive, isRapidScrolling) {
         val quick = trailerRepository.quickFallbackMetadata(activeItem)
         activeMetadata = quick
         quick.logoUrl?.let { if (prefetchedLogos[activeItemKey] != it) prefetchedLogos[activeItemKey] = it }
         quick.backdropUrl?.let { if (prefetchedBackdrops[activeItemKey] != it) prefetchedBackdrops[activeItemKey] = it }
-        if (!isRowActive || !isRouteActive) return@LaunchedEffect
+        if (!isRowActive || !isRouteActive || isRapidScrolling) return@LaunchedEffect
         delay(220L)
         val resolved = trailerRepository.resolvePreviewMetadata(activeItem, allowNetwork = true)
         activeMetadata = resolved
@@ -453,8 +454,8 @@ fun ShowcaseRowTV(
     }
 
     // Debounced Coil prefetch for nearby w342 posters and w780 backdrops so fast D-pad scrolling stays fluid.
-    LaunchedEffect(safeSelectedCol, isRowActive, isAdjacentRow, isRouteActive, items.size) {
-        if (!isRouteActive || (!isRowActive && !isAdjacentRow)) return@LaunchedEffect
+    LaunchedEffect(safeSelectedCol, isRowActive, isAdjacentRow, isRouteActive, items.size, isRapidScrolling) {
+        if (!isRouteActive || (!isRowActive && !isAdjacentRow) || isRapidScrolling) return@LaunchedEffect
         delay(120L)
         val loader = context.imageLoader
         val backdropRange = if (isRowActive) (safeSelectedCol - 1)..(safeSelectedCol + 1) else safeSelectedCol..safeSelectedCol
@@ -476,10 +477,10 @@ fun ShowcaseRowTV(
     // Start gentle Ken Burns motion after settling, and play inline preview trailer after 3 seconds of dwell.
     var settledOnCard by remember(activeItemKey) { mutableStateOf(false) }
     var dwellForTrailer by remember(activeItemKey) { mutableStateOf(false) }
-    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, autoplayAllowed) {
+    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, autoplayAllowed, isRapidScrolling) {
         settledOnCard = false
         dwellForTrailer = false
-        if (!isRowActive || !isContentFocused || !isRouteActive) return@LaunchedEffect
+        if (!isRowActive || !isContentFocused || !isRouteActive || isRapidScrolling) return@LaunchedEffect
         delay(240L)
         settledOnCard = true
         if (!autoplayAllowed) return@LaunchedEffect
@@ -498,8 +499,8 @@ fun ShowcaseRowTV(
     var loadedRemoteChips by remember(row.id) { mutableStateOf<List<CardChip>>(emptyList()) }
     var dwellForChips by remember(activeItemKey) { mutableStateOf(false) }
 
-    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching) {
-        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
+    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching, isRapidScrolling) {
+        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching || isRapidScrolling) {
             return@LaunchedEffect
         }
         delay(280L)
@@ -510,9 +511,9 @@ fun ShowcaseRowTV(
             loadedRemoteChips = chips
         }
     }
-    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching) {
+    LaunchedEffect(activeItemKey, isRowActive, isContentFocused, isRouteActive, row.isContinueWatching, isRapidScrolling) {
         dwellForChips = false
-        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching) {
+        if (!isRowActive || !isContentFocused || !isRouteActive || row.isContinueWatching || isRapidScrolling) {
             return@LaunchedEffect
         }
         delay(380L)

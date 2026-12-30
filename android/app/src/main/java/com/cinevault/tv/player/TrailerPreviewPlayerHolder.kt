@@ -1,19 +1,27 @@
 package com.cinevault.tv.player
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Rect
 import android.media.AudioAttributes as AndroidAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -65,6 +73,109 @@ class NonInteractiveTrailerHost(context: Context) : FrameLayout(context) {
     override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
     override fun onTouchEvent(event: MotionEvent?): Boolean = false
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean = false
+}
+
+/**
+ * Wraps an embedded YouTube WebView's WebViewClient on Android 8+ so Chromium renderer crashes
+ * or Android TV Low-Memory-Killer evictions never terminate the host CineVault TV app process.
+ */
+private class CrashSafeTrailerWebViewClient(
+    private val delegate: WebViewClient?,
+    private val onRendererGone: () -> Unit
+) : WebViewClient() {
+    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+        runCatching { onRendererGone() }
+        return true
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+        return if (delegate != null) {
+            delegate.shouldOverrideUrlLoading(view, request)
+        } else {
+            super.shouldOverrideUrlLoading(view, request)
+        }
+    }
+
+    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+        if (delegate != null) {
+            delegate.onPageStarted(view, url, favicon)
+        } else {
+            super.onPageStarted(view, url, favicon)
+        }
+    }
+
+    override fun onPageFinished(view: WebView?, url: String?) {
+        if (delegate != null) {
+            delegate.onPageFinished(view, url)
+        } else {
+            super.onPageFinished(view, url)
+        }
+    }
+
+    override fun onLoadResource(view: WebView?, url: String?) {
+        if (delegate != null) {
+            delegate.onLoadResource(view, url)
+        } else {
+            super.onLoadResource(view, url)
+        }
+    }
+
+    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+        return if (delegate != null) {
+            delegate.shouldInterceptRequest(view, request)
+        } else {
+            super.shouldInterceptRequest(view, request)
+        }
+    }
+
+    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+        if (delegate != null) {
+            delegate.onReceivedError(view, request, error)
+        } else {
+            super.onReceivedError(view, request, error)
+        }
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        errorResponse: WebResourceResponse?
+    ) {
+        if (delegate != null) {
+            delegate.onReceivedHttpError(view, request, errorResponse)
+        } else {
+            super.onReceivedHttpError(view, request, errorResponse)
+        }
+    }
+
+    override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+        if (delegate != null) {
+            delegate.onReceivedSslError(view, handler, error)
+        } else {
+            super.onReceivedSslError(view, handler, error)
+        }
+    }
+}
+
+internal fun installTrailerWebViewCrashGuard(
+    root: View?,
+    onRendererGone: () -> Unit
+) {
+    if (root == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    runCatching {
+        if (root is WebView) {
+            val current = root.webViewClient
+            if (current !is CrashSafeTrailerWebViewClient) {
+                root.webViewClient = CrashSafeTrailerWebViewClient(current, onRendererGone)
+            }
+            return
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                installTrailerWebViewCrashGuard(root.getChildAt(i), onRendererGone)
+            }
+        }
+    }
 }
 
 /**
@@ -204,23 +315,45 @@ class TrailerPreviewPlayerHolder(
         if (existing != null) {
             (existing.parent as? ViewGroup)?.removeView(existing)
             disableFocusRecursively(existing)
+            installTrailerWebViewCrashGuard(existing) { handleYouTubeRenderProcessGone() }
             return existing
         }
-        val created = YouTubePlayerView(context).apply {
+        val created = YouTubePlayerView(appContext).apply {
             enableAutomaticInitialization = false
             setBackgroundColor(AndroidColor.TRANSPARENT)
             installFocusGuard(this)
+            installTrailerWebViewCrashGuard(this) { handleYouTubeRenderProcessGone() }
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
-                    v.post { flushPendingYouTubeOnAttach(v) }
+                    v.post {
+                        installTrailerWebViewCrashGuard(v) { handleYouTubeRenderProcessGone() }
+                        flushPendingYouTubeOnAttach(v)
+                    }
                 }
 
                 override fun onViewDetachedFromWindow(v: View) = Unit
             })
         }
         youTubePlayerView = created
-        initializeYouTubeView(created, context)
+        initializeYouTubeView(created, appContext)
         return created
+    }
+
+    private fun handleYouTubeRenderProcessGone() {
+        if (isReleased) return
+        youTubeInitializing = false
+        pendingYouTubeKey = null
+        currentYouTubeKey = null
+        activeYouTubePlayer = null
+        val deadView = youTubePlayerView
+        youTubePlayerView = null
+        if (deadView != null) {
+            runCatching { (deadView.parent as? ViewGroup)?.removeView(deadView) }
+            runCatching { deadView.release() }
+        }
+        _isVideoReady.value = false
+        _isPlaying.value = false
+        _hasError.value = true
     }
 
     private fun flushPendingYouTubeOnAttach(view: View) {
@@ -228,24 +361,30 @@ class TrailerPreviewPlayerHolder(
         val yt = activeYouTubePlayer ?: return
         val src = currentSource as? TrailerSource.YouTube ?: return
         if (currentActiveCardKey == null) return
-        applyYouTubeMuteState(yt, currentMuted)
-        val queued = pendingYouTubeKey
-        if (queued != null) {
-            currentYouTubeKey = queued
-            pendingYouTubeKey = null
-            yt.loadVideo(queued, 0f)
-        } else if (currentYouTubeKey == src.videoKey && !_isVideoReady.value) {
-            yt.play()
-        } else if (currentYouTubeKey != src.videoKey) {
-            currentYouTubeKey = src.videoKey
-            yt.loadVideo(src.videoKey, 0f)
-        }
-        if (!currentMuted) {
-            scheduleYouTubeUnmuteVerify(yt)
-        }
-        if (currentDisableCaptions) {
-            applyYouTubeCaptionsDisabled()
-            scheduleYouTubeCaptionsVerify()
+        runCatching {
+            applyYouTubeMuteState(yt, currentMuted)
+            val queued = pendingYouTubeKey
+            if (queued != null) {
+                currentYouTubeKey = queued
+                pendingYouTubeKey = null
+                yt.loadVideo(queued, 0f)
+            } else if (currentYouTubeKey == src.videoKey && !_isVideoReady.value) {
+                yt.play()
+            } else if (currentYouTubeKey != src.videoKey) {
+                currentYouTubeKey = src.videoKey
+                yt.loadVideo(src.videoKey, 0f)
+            }
+            if (!currentMuted) {
+                scheduleYouTubeUnmuteVerify(yt)
+            }
+            if (currentDisableCaptions) {
+                applyYouTubeCaptionsDisabled()
+                scheduleYouTubeCaptionsVerify()
+            }
+        }.onFailure {
+            _isVideoReady.value = false
+            _isPlaying.value = false
+            _hasError.value = true
         }
     }
 
@@ -305,32 +444,35 @@ class TrailerPreviewPlayerHolder(
      * without overwriting internal ViewGroup.OnHierarchyChangeListener hooks.
      */
     private fun disableFocusRecursively(view: View) {
-        if (view.isFocusable) view.isFocusable = false
-        if (view.isFocusableInTouchMode) view.isFocusableInTouchMode = false
-        if (view.isClickable) view.isClickable = false
-        if (view.isLongClickable) view.isLongClickable = false
-        if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        }
-        if (configuredViews.add(view)) {
-            view.setOnKeyListener { _, _, _ -> false }
-        }
-        if (view is WebView) {
-            runCatching {
-                if (view.settings.mediaPlaybackRequiresUserGesture) {
-                    view.settings.mediaPlaybackRequiresUserGesture = false
+        runCatching {
+            if (view.isFocusable) view.isFocusable = false
+            if (view.isFocusableInTouchMode) view.isFocusableInTouchMode = false
+            if (view.isClickable) view.isClickable = false
+            if (view.isLongClickable) view.isLongClickable = false
+            if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+                view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            if (configuredViews.add(view)) {
+                view.setOnKeyListener { _, _, _ -> false }
+            }
+            if (view is WebView) {
+                runCatching {
+                    if (view.settings.mediaPlaybackRequiresUserGesture) {
+                        view.settings.mediaPlaybackRequiresUserGesture = false
+                    }
                 }
+                installTrailerWebViewCrashGuard(view) { handleYouTubeRenderProcessGone() }
             }
-        }
-        if (view.hasFocus()) {
-            view.clearFocus()
-        }
-        if (view is ViewGroup) {
-            if (view.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
-                view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            if (view.hasFocus()) {
+                view.clearFocus()
             }
-            for (i in 0 until view.childCount) {
-                disableFocusRecursively(view.getChildAt(i))
+            if (view is ViewGroup) {
+                if (view.descendantFocusability != ViewGroup.FOCUS_BLOCK_DESCENDANTS) {
+                    view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                }
+                for (i in 0 until view.childCount) {
+                    disableFocusRecursively(view.getChildAt(i))
+                }
             }
         }
     }
@@ -353,15 +495,19 @@ class TrailerPreviewPlayerHolder(
                         youTubeInitializing = false
                         if (isReleased) return
                         activeYouTubePlayer = youTubePlayer
-                        applyYouTubeMuteState(youTubePlayer, currentMuted)
-                        if (currentDisableCaptions) {
-                            applyYouTubeCaptionsDisabled()
-                        }
-                        val queued = pendingYouTubeKey
-                        if (queued != null && currentActiveCardKey != null && !isPaused) {
-                            currentYouTubeKey = queued
-                            pendingYouTubeKey = null
-                            youTubePlayer.loadVideo(queued, 0f)
+                        runCatching {
+                            applyYouTubeMuteState(youTubePlayer, currentMuted)
+                            if (currentDisableCaptions) {
+                                applyYouTubeCaptionsDisabled()
+                            }
+                            val queued = pendingYouTubeKey
+                            if (queued != null && currentActiveCardKey != null && !isPaused) {
+                                currentYouTubeKey = queued
+                                pendingYouTubeKey = null
+                                youTubePlayer.loadVideo(queued, 0f)
+                            }
+                        }.onFailure {
+                            _hasError.value = true
                         }
                     }
 
@@ -395,19 +541,23 @@ class TrailerPreviewPlayerHolder(
                             PlayerConstants.PlayerState.VIDEO_CUED -> {
                                 _isPlaying.value = false
                                 if (currentActiveCardKey != null && !isPaused) {
-                                    applyYouTubeMuteState(youTubePlayer, currentMuted)
-                                    if (currentDisableCaptions) {
-                                        applyYouTubeCaptionsDisabled()
+                                    runCatching {
+                                        applyYouTubeMuteState(youTubePlayer, currentMuted)
+                                        if (currentDisableCaptions) {
+                                            applyYouTubeCaptionsDisabled()
+                                        }
+                                        youTubePlayer.play()
                                     }
-                                    youTubePlayer.play()
                                 }
                             }
                             PlayerConstants.PlayerState.ENDED -> {
                                 _isPlaying.value = false
                                 if (currentActiveCardKey != null) {
                                     _playbackEndedCount.value = _playbackEndedCount.value + 1L
-                                    youTubePlayer.seekTo(0f)
-                                    youTubePlayer.play()
+                                    runCatching {
+                                        youTubePlayer.seekTo(0f)
+                                        youTubePlayer.play()
+                                    }
                                 }
                             }
                             PlayerConstants.PlayerState.PAUSED,
@@ -561,20 +711,26 @@ class TrailerPreviewPlayerHolder(
             return
         }
         pendingYouTubeKey = null
-        applyYouTubeMuteState(player, muted)
-        if (currentYouTubeKey != videoKey) {
-            currentYouTubeKey = videoKey
-            player.loadVideo(videoKey, 0f)
-        } else {
-            player.seekTo(0f)
-            player.play()
-        }
-        if (!muted) {
-            scheduleYouTubeUnmuteVerify(player)
-        }
-        if (currentDisableCaptions) {
-            applyYouTubeCaptionsDisabled()
-            scheduleYouTubeCaptionsVerify()
+        runCatching {
+            applyYouTubeMuteState(player, muted)
+            if (currentYouTubeKey != videoKey) {
+                currentYouTubeKey = videoKey
+                player.loadVideo(videoKey, 0f)
+            } else {
+                player.seekTo(0f)
+                player.play()
+            }
+            if (!muted) {
+                scheduleYouTubeUnmuteVerify(player)
+            }
+            if (currentDisableCaptions) {
+                applyYouTubeCaptionsDisabled()
+                scheduleYouTubeCaptionsVerify()
+            }
+        }.onFailure {
+            _isVideoReady.value = false
+            _isPlaying.value = false
+            _hasError.value = true
         }
     }
 
@@ -602,11 +758,13 @@ class TrailerPreviewPlayerHolder(
     }
 
     private fun applyYouTubeMuteState(player: YouTubePlayer, muted: Boolean) {
-        if (muted) {
-            player.mute()
-        } else {
-            player.unMute()
-            player.setVolume(100)
+        runCatching {
+            if (muted) {
+                player.mute()
+            } else {
+                player.unMute()
+                player.setVolume(100)
+            }
         }
     }
 
@@ -672,8 +830,8 @@ class TrailerPreviewPlayerHolder(
         if (isReleased || currentActiveCardKey != cardKey || isPaused) return
         isPaused = true
         _isPlaying.value = false
-        exoPlayer?.pause()
-        activeYouTubePlayer?.pause()
+        runCatching { exoPlayer?.pause() }
+        runCatching { activeYouTubePlayer?.pause() }
         abandonAudioFocus()
     }
 
@@ -690,34 +848,42 @@ class TrailerPreviewPlayerHolder(
             is TrailerSource.DirectStream -> {
                 syncAudioFocus(muted)
                 applyExoCaptionsState(disableCaptions)
-                exoPlayer?.apply {
-                    volume = if (muted) 0f else 1f
-                    playWhenReady = true
-                    play()
+                runCatching {
+                    exoPlayer?.apply {
+                        volume = if (muted) 0f else 1f
+                        playWhenReady = true
+                        play()
+                    }
                 }
             }
             is TrailerSource.YouTube -> {
                 abandonAudioFocus()
                 val yt = activeYouTubePlayer
                 if (yt != null) {
-                    applyYouTubeMuteState(yt, muted)
-                    val queued = pendingYouTubeKey
-                    if (queued != null) {
-                        currentYouTubeKey = queued
-                        pendingYouTubeKey = null
-                        yt.loadVideo(queued, 0f)
-                    } else if (currentYouTubeKey == source.videoKey) {
-                        yt.play()
-                    } else {
-                        currentYouTubeKey = source.videoKey
-                        yt.loadVideo(source.videoKey, 0f)
-                    }
-                    if (!muted) {
-                        scheduleYouTubeUnmuteVerify(yt)
-                    }
-                    if (disableCaptions) {
-                        applyYouTubeCaptionsDisabled()
-                        scheduleYouTubeCaptionsVerify()
+                    runCatching {
+                        applyYouTubeMuteState(yt, muted)
+                        val queued = pendingYouTubeKey
+                        if (queued != null) {
+                            currentYouTubeKey = queued
+                            pendingYouTubeKey = null
+                            yt.loadVideo(queued, 0f)
+                        } else if (currentYouTubeKey == source.videoKey) {
+                            yt.play()
+                        } else {
+                            currentYouTubeKey = source.videoKey
+                            yt.loadVideo(source.videoKey, 0f)
+                        }
+                        if (!muted) {
+                            scheduleYouTubeUnmuteVerify(yt)
+                        }
+                        if (disableCaptions) {
+                            applyYouTubeCaptionsDisabled()
+                            scheduleYouTubeCaptionsVerify()
+                        }
+                    }.onFailure {
+                        _isVideoReady.value = false
+                        _isPlaying.value = false
+                        _hasError.value = true
                     }
                 } else {
                     pendingYouTubeKey = source.videoKey
@@ -731,8 +897,8 @@ class TrailerPreviewPlayerHolder(
         if (cardKey != null && currentActiveCardKey != cardKey) return
         isPaused = true
         _isPlaying.value = false
-        exoPlayer?.pause()
-        activeYouTubePlayer?.pause()
+        runCatching { exoPlayer?.pause() }
+        runCatching { activeYouTubePlayer?.pause() }
         abandonAudioFocus()
     }
 
@@ -743,7 +909,11 @@ class TrailerPreviewPlayerHolder(
         }
     }
 
-    fun stopAndDetach(cardKey: String? = null, releaseExoPlayer: Boolean = false) {
+    fun stopAndDetach(
+        cardKey: String? = null,
+        releaseExoPlayer: Boolean = false,
+        releaseYouTubePlayer: Boolean = false
+    ) {
         if (cardKey != null && currentActiveCardKey != cardKey) return
         currentActiveCardKey = null
         currentSource = null
@@ -755,7 +925,7 @@ class TrailerPreviewPlayerHolder(
         _isPlaying.value = false
         _hasError.value = false
         stopExoOnly(releaseExoPlayer = releaseExoPlayer)
-        stopYouTubeOnly()
+        stopYouTubeOnly(releaseYouTubePlayer = releaseYouTubePlayer)
         abandonAudioFocus()
     }
 
@@ -792,14 +962,23 @@ class TrailerPreviewPlayerHolder(
         }
     }
 
-    private fun stopYouTubeOnly() {
+    private fun stopYouTubeOnly(releaseYouTubePlayer: Boolean = false) {
         pendingYouTubeKey = null
         currentYouTubeKey = null
-        activeYouTubePlayer?.apply {
-            mute()
-            pause()
+        runCatching {
+            activeYouTubePlayer?.apply {
+                mute()
+                pause()
+            }
         }
-        (youTubePlayerView?.parent as? ViewGroup)?.removeView(youTubePlayerView)
+        runCatching { (youTubePlayerView?.parent as? ViewGroup)?.removeView(youTubePlayerView) }
+        if (releaseYouTubePlayer) {
+            youTubeInitializing = false
+            activeYouTubePlayer = null
+            val view = youTubePlayerView
+            youTubePlayerView = null
+            runCatching { view?.release() }
+        }
     }
 
     private fun syncAudioFocus(muted: Boolean) {

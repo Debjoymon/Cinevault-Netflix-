@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -50,12 +51,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -68,17 +71,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
-import com.cinevault.tv.ui.theme.CineCard
 import com.cinevault.tv.ui.theme.CineErrorBorder
 import com.cinevault.tv.ui.theme.CineErrorContainer
 import com.cinevault.tv.ui.theme.CineErrorSoft
-import com.cinevault.tv.ui.theme.CineObsidian
 import com.cinevault.tv.ui.theme.CineSuccessBorder
 import com.cinevault.tv.ui.theme.CineSuccessContainer
 import com.cinevault.tv.ui.theme.CineSuccessSoft
 import com.cinevault.tv.ui.theme.CineSurface
-import com.cinevault.tv.ui.theme.CineSurfaceHover
-import com.cinevault.tv.ui.theme.CineSurfaceMuted
 import com.cinevault.tv.ui.theme.CineTextPrimary
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.CineWarningBorder
@@ -124,7 +123,7 @@ internal enum class SettingsCategory(
     PLAYBACK(
         railTitle = "Playback",
         title = "Playback & Subtitles",
-        description = "Configure HDR conversion, disk preload buffer, speed meter, audio decoder, and subtitles.",
+        description = "Configure HDR conversion, Details trailers, RAM streaming buffer, speed meter, audio decoder, and subtitles.",
         icon = Icons.Default.PlayArrow
     ),
     SOURCES(
@@ -160,11 +159,11 @@ internal fun SettingsCategoryRow(
     val shape = RoundedCornerShape(9.dp)
     val bgColor: Color by animateColorAsState(
         targetValue = when {
-            isSelected -> CineSurface
-            isFocused -> CineCard
+            isFocused -> Color.White.copy(alpha = 0.14f)
+            isSelected -> Color.White.copy(alpha = 0.08f)
             else -> Color.Transparent
         },
-        animationSpec = tween<Color>(durationMillis = 150),
+        animationSpec = tween<Color>(durationMillis = 120),
         label = "settingsCatBg"
     )
     val borderColor: Color by animateColorAsState(
@@ -173,12 +172,12 @@ internal fun SettingsCategoryRow(
             isSelected -> Color.White.copy(alpha = 0.22f)
             else -> Color.Transparent
         },
-        animationSpec = tween<Color>(durationMillis = 150),
+        animationSpec = tween<Color>(durationMillis = 120),
         label = "settingsCatBorder"
     )
     val borderWidth: Dp by animateDpAsState(
-        targetValue = if (isFocused) 2.dp else 1.dp,
-        animationSpec = tween<Dp>(durationMillis = 150),
+        targetValue = if (isFocused) 1.5.dp else 1.dp,
+        animationSpec = tween<Dp>(durationMillis = 120),
         label = "settingsCatBorderWidth"
     )
 
@@ -419,7 +418,7 @@ internal fun SettingsRow(
     val localFocusRequester = remember { FocusRequester() }
     val shape = RoundedCornerShape(12.dp)
     val bgColor: Color by animateColorAsState(
-        targetValue = if (isFocused) CineSurfaceHover else CineCard,
+        targetValue = if (isFocused) Color.White.copy(alpha = 0.13f) else Color.White.copy(alpha = 0.05f),
         animationSpec = tween(durationMillis = 120),
         label = "settingsRowBg"
     )
@@ -591,6 +590,16 @@ internal fun <T> SettingsChoiceDialog(
         )
     }
 
+    val dialogGlassBrush = remember {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color(0xE8161922),
+                0.5f to Color(0xE010131A),
+                1.0f to Color(0xEE0B0D12)
+            )
+        )
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -598,8 +607,16 @@ internal fun <T> SettingsChoiceDialog(
                 .widthIn(min = 340.dp, max = 520.dp)
                 .heightIn(max = 520.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(CineObsidian)
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .background(dialogGlassBrush)
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        color = Color.White.copy(alpha = 0.20f),
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, 1.dp.toPx())
+                    )
+                }
                 .padding(22.dp)
         ) {
             Text(
@@ -618,6 +635,7 @@ internal fun <T> SettingsChoiceDialog(
             }
             LazyColumn(
                 state = listState,
+                contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -642,14 +660,14 @@ internal fun <T> SettingsChoiceDialog(
                             .clip(itemShape)
                             .background(
                                 when {
-                                    itemFocused -> CineSurfaceMuted
-                                    isSelected -> CineSurface
-                                    else -> CineCard
+                                    itemFocused -> Color.White.copy(alpha = 0.16f)
+                                    isSelected -> CineAccentRed.copy(alpha = 0.14f)
+                                    else -> Color.White.copy(alpha = 0.05f)
                                 }
                             )
                             .border(
-                                width = if (itemFocused) 2.dp else 1.dp,
-                                color = if (itemFocused) Color.White else if (isSelected) Color.White.copy(alpha = 0.25f) else CineBorder,
+                                width = if (itemFocused) 1.5.dp else 1.dp,
+                                color = if (itemFocused) Color.White else if (isSelected) CineAccentRed.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
                                 shape = itemShape
                             )
                             .onFocusChanged {

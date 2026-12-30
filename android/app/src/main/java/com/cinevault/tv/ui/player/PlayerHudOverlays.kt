@@ -2,6 +2,8 @@ package com.cinevault.tv.ui.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,7 +14,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +54,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.cinevault.tv.player.CineVaultExoEngine
+import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineGold
@@ -493,6 +500,132 @@ internal fun PlayerTimeAndBadgesStrip(
 }
 
 @Composable
+internal fun PlayerMinimalScrubBar(
+    engine: CineVaultExoEngine,
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val scrubTarget by engine.scrubTargetSeconds.collectAsState()
+    val scrubDelta by engine.scrubDeltaSeconds.collectAsState()
+    val duration by engine.durationSeconds.collectAsState()
+
+    val isVisible = enabled && scrubTarget != null && duration > 0.0
+    val targetSec = scrubTarget ?: 0.0
+    val rawFraction = if (duration > 0.0) (targetSec / duration).toFloat().coerceIn(0f, 1f) else 0f
+    val animatedFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+        label = "minimalScrubFraction"
+    )
+
+    AnimatedVisibility(
+        visible = isVisible,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(180)),
+        modifier = modifier
+    ) {
+        val deltaText = when {
+            scrubDelta > 0 -> "+${scrubDelta}s"
+            scrubDelta < 0 -> "${scrubDelta}s"
+            else -> null
+        }
+        val remainingSec = (duration - targetSec).coerceAtLeast(0.0)
+        Box(
+            contentAlignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.72f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.80f)
+                        )
+                    )
+                )
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 56.dp, vertical = 28.dp)
+            ) {
+                // Floating timecode + cumulative delta pill
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .clip(CineShapes.Control)
+                        .background(CineObsidian.copy(alpha = 0.86f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), CineShapes.Control)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = formatMediaTime(targetSec),
+                        color = Color.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (deltaText != null) {
+                        Text(
+                            text = "·",
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = deltaText,
+                            color = CineAccentRed,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Minimal gliding scrub timeline
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = formatMediaTime(targetSec),
+                        color = Color.White.copy(alpha = 0.86f),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(CineShapes.Capsule)
+                            .background(Color.White.copy(alpha = 0.26f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(animatedFraction)
+                                .clip(CineShapes.Capsule)
+                                .background(CineAccentRed)
+                        )
+                    }
+                    Text(
+                        text = "-${formatMediaTime(remainingSec)}",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun PlayerSeekBarHost(
     engine: CineVaultExoEngine,
     isPlaying: Boolean,
@@ -505,9 +638,10 @@ internal fun PlayerSeekBarHost(
     modifier: Modifier = Modifier
 ) {
     val currentTime by engine.currentTimeSeconds.collectAsState()
+    val scrubTarget by engine.scrubTargetSeconds.collectAsState()
     val duration by engine.durationSeconds.collectAsState()
     TVSeekBarSection(
-        currentTime = currentTime,
+        currentTime = scrubTarget ?: currentTime,
         duration = duration,
         isPlaying = isPlaying,
         playbackSpeed = playbackSpeed,

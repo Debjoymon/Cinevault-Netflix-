@@ -208,11 +208,12 @@ fun CinematicHeroBanner(
 
     LaunchedEffect(activeItemKey) {
         activeMeta = trailerRepository.quickFallbackMetadata(item)
+        delay(120L)
         activeMeta = trailerRepository.resolvePreviewMetadata(item, allowNetwork = true)
     }
 
     LaunchedEffect(activeItemKey) {
-        delay(180L)
+        delay(220L)
         activeCredits = trailerRepository.resolveHeroCredits(item)
     }
 
@@ -225,6 +226,7 @@ fun CinematicHeroBanner(
         if (cached != null) {
             activeAmbientColor = cached.accentColor
         } else if (!ambientSourceUrl.isNullOrBlank()) {
+            delay(160L)
             val extracted = PosterColorExtractor.extractPalette(
                 context = context,
                 imageLoader = context.imageLoader,

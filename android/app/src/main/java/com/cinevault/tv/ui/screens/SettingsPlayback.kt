@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
@@ -80,6 +81,7 @@ import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.SubtitleStyleConfig
 import com.cinevault.tv.player.VideoSettingsStore
+import com.cinevault.tv.ui.theme.LayoutModeStore
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineCard
@@ -92,11 +94,13 @@ import com.cinevault.tv.ui.theme.CineTextSecondary
 import kotlinx.coroutines.launch
 
 internal fun LazyListScope.settingsPlaybackSection(
+    layoutStore: LayoutModeStore,
     audioStore: AudioSettingsStore,
     videoStore: VideoSettingsStore,
     subtitleStore: SubtitleSettingsStore,
     speedMeterStore: SpeedMeterSettingsStore,
     playbackCacheStore: PlaybackCacheSettingsStore,
+    detailsTrailerEnabled: Boolean,
     hdrToSdrMode: HdrToSdrMode,
     audioDecoderMode: AudioDecoderMode,
     passthroughEnabled: Boolean,
@@ -168,6 +172,27 @@ internal fun LazyListScope.settingsPlaybackSection(
                     }
                 )
             }
+        }
+
+        item(key = "playback_details_trailer_header") {
+            SettingsGroupHeader(
+                title = "Details Screen Trailers",
+                subtitle = "Control whether the Details screen loads YouTube trailers and Chromium WebView previews."
+            )
+        }
+
+        item(key = "playback_details_trailer_enabled") {
+            SettingsSwitchRow(
+                title = "Details screen trailers",
+                description = if (detailsTrailerEnabled) {
+                    "On: loads and autoplays YouTube trailers on the Details screen"
+                } else {
+                    "Off: skips all YouTube trailer fetches and Chromium WebView on Details for faster navigation and lower RAM"
+                },
+                checked = detailsTrailerEnabled,
+                onCheckedChange = { enabled -> layoutStore.setDetailsTrailerEnabled(enabled) },
+                icon = Icons.Default.OndemandVideo
+            )
         }
 
         item(key = "playback_speed_meter_header") {

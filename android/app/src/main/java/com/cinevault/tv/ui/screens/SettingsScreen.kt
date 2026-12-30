@@ -103,6 +103,7 @@ fun SettingsScreen(
     val hPad = viewport.horizontalPadding
 
     val autoplayPreviews by layoutStore.autoplayPreviews.collectAsState()
+    val detailsTrailerEnabled by layoutStore.detailsTrailerEnabled.collectAsState()
     val hdrToSdrMode by videoStore.hdrToSdrMode.collectAsState()
     val audioDecoderMode by audioStore.decoderMode.collectAsState()
     val passthroughEnabled by audioStore.passthroughEnabled.collectAsState()
@@ -530,11 +531,13 @@ fun SettingsScreen(
 
         if (activeCategory == SettingsCategory.PLAYBACK) {
             settingsPlaybackSection(
+                layoutStore = layoutStore,
                 audioStore = audioStore,
                 videoStore = videoStore,
                 subtitleStore = subtitleStore,
                 speedMeterStore = speedMeterStore,
                 playbackCacheStore = playbackCacheStore,
+                detailsTrailerEnabled = detailsTrailerEnabled,
                 hdrToSdrMode = hdrToSdrMode,
                 audioDecoderMode = audioDecoderMode,
                 passthroughEnabled = passthroughEnabled,

@@ -169,4 +169,39 @@ class ExoPlayerHelpersTest {
             ExoTrackMetadataHelper.formatCauseDetail(RuntimeException(), "outer")
         )
     }
+
+    @Test
+    fun computeNextScrubTargetSeconds_coalescesRapidDeltasAndClampsToDuration() {
+        val first = CineVaultExoEngine.computeNextScrubTargetSeconds(
+            currentSeconds = 120.0,
+            pendingScrubSeconds = null,
+            durationSeconds = 3600.0,
+            deltaSeconds = 10.0
+        )
+        assertEquals(130.0, first, 0.001)
+
+        val second = CineVaultExoEngine.computeNextScrubTargetSeconds(
+            currentSeconds = 120.0,
+            pendingScrubSeconds = first,
+            durationSeconds = 3600.0,
+            deltaSeconds = 10.0
+        )
+        assertEquals(140.0, second, 0.001)
+
+        val clampedHigh = CineVaultExoEngine.computeNextScrubTargetSeconds(
+            currentSeconds = 3595.0,
+            pendingScrubSeconds = null,
+            durationSeconds = 3600.0,
+            deltaSeconds = 30.0
+        )
+        assertEquals(3600.0, clampedHigh, 0.001)
+
+        val clampedLow = CineVaultExoEngine.computeNextScrubTargetSeconds(
+            currentSeconds = 5.0,
+            pendingScrubSeconds = null,
+            durationSeconds = 3600.0,
+            deltaSeconds = -20.0
+        )
+        assertEquals(0.0, clampedLow, 0.001)
+    }
 }

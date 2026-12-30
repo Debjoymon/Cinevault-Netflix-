@@ -11,6 +11,7 @@ import com.cinevault.tv.data.LibraryStore
 import com.cinevault.tv.data.StreamingPlatformPreferencesStore
 import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.data.WatchNextManager
+import com.cinevault.tv.network.Ipv4PreferredDns
 import com.cinevault.tv.network.NetworkMonitor
 import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.player.AudioSettingsStore
@@ -35,6 +36,7 @@ import java.util.concurrent.TimeUnit
 class CineVaultApplication : Application(), ImageLoaderFactory {
     val baseOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(Ipv4PreferredDns())
             .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
             .dispatcher(Dispatcher().apply {

@@ -114,6 +114,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -604,9 +605,10 @@ fun BrowseScreen(
         }
     }
 
-    // Automatic infinite scroll + lookahead poster prefetching
+    // Automatic infinite scroll + debounced lookahead poster prefetching so held D-pad scrolling glides smoothly
     LaunchedEffect(gridState, results, canLoadMore, isLoading, isLoadingMore) {
         if (isLoading || results.isEmpty()) return@LaunchedEffect
+        var prefetchJob: Job? = null
         snapshotFlow {
             val layout = gridState.layoutInfo
             val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -615,7 +617,11 @@ fun BrowseScreen(
             .distinctUntilChanged()
             .collect { (lastVisible, totalCount) ->
                 if (lastVisible >= 1) {
-                    prefetchPosterCards(context, results, lastVisible, count = 8)
+                    prefetchJob?.cancel()
+                    prefetchJob = launch {
+                        delay(120L)
+                        prefetchPosterCards(context, results, lastVisible, count = 8)
+                    }
                 }
                 if (canLoadMore && !isLoadingMore && totalCount > 1 && lastVisible >= (totalCount - 8).coerceAtLeast(1)) {
                     loadNextPage()
@@ -659,11 +665,15 @@ fun BrowseScreen(
             activeAmbientColor = Color.Transparent
             return@LaunchedEffect
         }
+        // Defer palette & ambient glow updates during rapid D-pad hold-scrolling so cards glide at 60fps.
+        if (gridState.isScrollInProgress) {
+            snapshotFlow { gridState.isScrollInProgress }.first { !it }
+        }
+        delay(220L)
         val cached = PosterColorExtractor.cachedPalette(ambientItemKey)
         if (cached != null) {
             activeAmbientColor = cached.accentColor
         } else if (!ambientImageUrl.isNullOrBlank()) {
-            delay(120L)
             val extracted = PosterColorExtractor.extractPalette(
                 context = context,
                 imageLoader = context.imageLoader,
