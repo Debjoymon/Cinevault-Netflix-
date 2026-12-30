@@ -295,10 +295,34 @@ class SourceFilterEngineTest {
 
     @Test
     fun filterAndSort_dropsUnsupportedZipM2tsAndNonVideoStreams() {
-        val validMkv = makeStream(id = "mkv", title = "Movie 4K", subtitle = "Movie.2024.2160p.mkv", sizeBytes = 40_000L)
-        val zipPack = makeStream(id = "zip", title = "Movie 4K Stored as zip", subtitle = "Movie.2024.zip", sizeBytes = 60_000L)
-        val m2tsDisc = makeStream(id = "m2ts", title = "Movie BluRay", subtitle = "00001.m2ts", sizeBytes = 65_000L)
-        val nfoFile = makeStream(id = "nfo", title = "Release Info", subtitle = "movie.nfo", sizeBytes = 100L)
+        val validMkv = makeStream(
+            id = "mkv",
+            title = "Movie 4K",
+            subtitle = "Movie.2024.2160p.mkv",
+            url = "https://cdn.example.com/Movie.2024.2160p.mkv",
+            sizeBytes = 40_000L
+        )
+        val zipPack = makeStream(
+            id = "zip",
+            title = "Movie 4K Stored as zip",
+            subtitle = "Movie.2024.zip",
+            url = "https://cdn.example.com/Movie.2024.zip",
+            sizeBytes = 60_000L
+        )
+        val m2tsDisc = makeStream(
+            id = "m2ts",
+            title = "Movie BluRay",
+            subtitle = "00001.m2ts",
+            url = "https://cdn.example.com/00001.m2ts",
+            sizeBytes = 65_000L
+        )
+        val nfoFile = makeStream(
+            id = "nfo",
+            title = "Release Info",
+            subtitle = "movie.nfo",
+            url = "https://cdn.example.com/resolve/info-token",
+            sizeBytes = 100L
+        )
 
         val result = SourceFilterEngine.filterAndSort(
             listOf(validMkv, zipPack, m2tsDisc, nfoFile),
