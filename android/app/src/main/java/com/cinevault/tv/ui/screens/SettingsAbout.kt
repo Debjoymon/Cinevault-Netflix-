@@ -3,6 +3,7 @@ package com.cinevault.tv.ui.screens
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -10,6 +11,13 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 
 internal fun LazyListScope.settingsAboutSection(
+    autoCheckUpdatesEnabled: Boolean,
+    onSetAutoCheckUpdates: (Boolean) -> Unit,
+    updateCheckDescription: String,
+    updateCheckValue: String,
+    updateCheckFocusRequester: FocusRequester,
+    onUpdateCheckFocusChanged: (Boolean) -> Unit = {},
+    onCheckForUpdatesNow: () -> Unit,
     firstItemFocusRequester: FocusRequester? = null,
     sidebarFocusRequester: FocusRequester? = null,
     licencesFocusRequester: FocusRequester,
@@ -19,6 +27,46 @@ internal fun LazyListScope.settingsAboutSection(
     val sideFocusMod = Modifier.focusProperties {
         if (sidebarFocusRequester != null) left = sidebarFocusRequester
         right = FocusRequester.Cancel
+    }
+
+    item(key = "about_updates_header") {
+        SettingsGroupHeader(
+            title = "App Updates",
+            subtitle = "Check GitHub releases for new CineVault TV versions."
+        )
+    }
+
+    item(key = "about_auto_check_updates") {
+        SettingsSwitchRow(
+            title = "Check for updates on startup",
+            description = "Automatically check for new releases when CineVault TV opens. Turn off to disable background update checks.",
+            checked = autoCheckUpdatesEnabled,
+            onCheckedChange = onSetAutoCheckUpdates,
+            modifier = Modifier
+                .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
+                }
+        )
+    }
+
+    item(key = "about_check_updates_now") {
+        SettingsRow(
+            title = "Check for updates now",
+            description = updateCheckDescription,
+            value = updateCheckValue,
+            icon = Icons.Default.SystemUpdate,
+            onClick = onCheckForUpdatesNow,
+            onFocusStateChange = onUpdateCheckFocusChanged,
+            modifier = Modifier
+                .focusRequester(updateCheckFocusRequester)
+                .focusProperties {
+                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
+                    right = FocusRequester.Cancel
+                }
+        )
     }
 
     item(key = "about_engine_header") {
@@ -34,13 +82,7 @@ internal fun LazyListScope.settingsAboutSection(
             description = "AndroidX Media3 ExoPlayer (HLS / DASH / MKV / MP4 / WebM)",
             icon = Icons.Default.Tv,
             onClick = null,
-            modifier = Modifier
-                .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    if (sidebarFocusRequester != null) left = sidebarFocusRequester
-                    right = FocusRequester.Cancel
-                }
+            modifier = sideFocusMod
         )
     }
 

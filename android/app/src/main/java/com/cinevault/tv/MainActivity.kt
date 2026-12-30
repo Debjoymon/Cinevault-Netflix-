@@ -110,7 +110,11 @@ import com.cinevault.tv.model.ProductionCompany
 import com.cinevault.tv.model.StreamingPlatform
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
+import com.cinevault.tv.network.AppUpdateCheckResult
+import com.cinevault.tv.network.AppUpdateChecker
+import com.cinevault.tv.network.AppUpdateInfo
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
+import com.cinevault.tv.ui.components.AppUpdateDialog
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.CineProfileAvatar
 import com.cinevault.tv.ui.screens.BrowseScreen
@@ -324,6 +328,22 @@ fun CineVaultTVRoot(
     val backStack = remember { mutableStateListOf<TVRoute>(TVRoute.Root) }
     val currentRoute = backStack.lastOrNull() ?: TVRoute.Root
     val backStackSnapshot = backStack.toList()
+    var pendingStartupUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    // Non-blocking background update check once per session (skipped completely if disabled in Settings -> About)
+    LaunchedEffect(Unit) {
+        val updateStore = app.appUpdateSettingsStore
+        if (!updateStore.autoCheckEnabled.value) return@LaunchedEffect
+        delay(2500L)
+        if (!updateStore.autoCheckEnabled.value) return@LaunchedEffect
+        val result = AppUpdateChecker.checkForUpdate(client = app.baseOkHttpClient)
+        if (result is AppUpdateCheckResult.UpdateAvailable) {
+            val skipped = updateStore.skippedVersionTag.value
+            if (skipped == null || !skipped.equals(result.info.tagName, ignoreCase = true)) {
+                pendingStartupUpdate = result.info
+            }
+        }
+    }
 
     // Cancel background preloads only when a title is no longer in the backStack (never on Detail -> Watch)
     LaunchedEffect(backStackSnapshot) {
@@ -868,6 +888,16 @@ fun CineVaultTVRoot(
             }
         }
     }
+        pendingStartupUpdate?.let { updateInfo ->
+            if (currentRoute !is TVRoute.Watch) {
+                AppUpdateDialog(
+                    updateInfo = updateInfo,
+                    showSkipVersion = true,
+                    onSkipVersion = { app.appUpdateSettingsStore.skipVersion(updateInfo.tagName) },
+                    onDismiss = { pendingStartupUpdate = null }
+                )
+            }
+        }
         }
     }
 }

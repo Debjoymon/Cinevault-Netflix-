@@ -52,14 +52,19 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cinevault.tv.BuildConfig
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.data.ProfileStore
 import com.cinevault.tv.network.AddonService
+import com.cinevault.tv.network.AppUpdateCheckResult
+import com.cinevault.tv.network.AppUpdateChecker
+import com.cinevault.tv.network.AppUpdateInfo
 import com.cinevault.tv.network.CompanionSetupServer
 import com.cinevault.tv.network.SetupAddonInfo
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.player.isLibassAvailable
+import com.cinevault.tv.ui.components.AppUpdateDialog
 import com.cinevault.tv.ui.theme.CineBackgroundDeep
 import com.cinevault.tv.ui.theme.CineBorder
 import com.cinevault.tv.ui.theme.CineObsidian
@@ -91,6 +96,7 @@ fun SettingsScreen(
     val subtitleStore = app.subtitleSettingsStore
     val speedMeterStore = app.speedMeterSettingsStore
     val playbackCacheStore = app.playbackCacheSettingsStore
+    val appUpdateStore = app.appUpdateSettingsStore
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val activeProfileId by store.activeProfileId.collectAsState()
@@ -135,6 +141,13 @@ fun SettingsScreen(
     }
     var showPlatformsDialog by remember { mutableStateOf(false) }
     var showLicencesDialog by remember { mutableStateOf(false) }
+    val autoCheckUpdatesEnabled by appUpdateStore.autoCheckEnabled.collectAsState()
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateCheckStatusText by remember { mutableStateOf<String?>(null) }
+    var manualUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    val updateCheckRowFocus = remember { FocusRequester() }
+    var updateCheckRowFocused by remember { mutableStateOf(false) }
+    val hasActiveSettingsDialog = showLicencesDialog || showPlatformsDialog || manualUpdateInfo != null
 
     val statusMessageState = remember { mutableStateOf<String?>(null) }
     val isSuccessState = remember { mutableStateOf(false) }
@@ -269,7 +282,7 @@ fun SettingsScreen(
                 isFocused = { focusedSidebarCategory == targetCategory },
                 maxAttempts = 16,
                 delayMs = 20L,
-                isStillValid = { isRouteActive && !showLicencesDialog && !showPlatformsDialog }
+                isStillValid = { isRouteActive && !hasActiveSettingsDialog }
             )
         }
     }
@@ -310,14 +323,14 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(isRouteActive, focusContentTrigger) {
-        if (!isRouteActive || showLicencesDialog || showPlatformsDialog) return@LaunchedEffect
+        if (!isRouteActive || hasActiveSettingsDialog) return@LaunchedEffect
         if (focusContentTrigger > 0 || (!isDetailFocused && !isSidebarFocused)) {
             focusTransitionJob?.cancel()
             requestFocusUntilFocused(
                 focusRequester = categoryRequesters.getValue(activeCategory),
                 isFocused = { focusedSidebarCategory == activeCategory },
                 maxAttempts = 16,
-                isStillValid = { isRouteActive && !showLicencesDialog && !showPlatformsDialog }
+                isStillValid = { isRouteActive && !hasActiveSettingsDialog }
             )
         }
         onFocusRestored()
@@ -330,7 +343,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = isRouteActive && isDetailFocused && !showLicencesDialog && !showPlatformsDialog) {
+    BackHandler(enabled = isRouteActive && isDetailFocused && !hasActiveSettingsDialog) {
         focusSidebar(activeCategory)
     }
 
@@ -444,8 +457,7 @@ fun SettingsScreen(
                             if (event.type == KeyEventType.KeyUp &&
                                 !event.nativeKeyEvent.isCanceled &&
                                 isDetailFocused &&
-                                !showLicencesDialog &&
-                                !showPlatformsDialog
+                                !hasActiveSettingsDialog
                             ) {
                                 focusSidebar(activeCategory)
                                 return@onPreviewKeyEvent true
@@ -592,6 +604,41 @@ fun SettingsScreen(
 
         if (activeCategory == SettingsCategory.ABOUT) {
             settingsAboutSection(
+                autoCheckUpdatesEnabled = autoCheckUpdatesEnabled,
+                onSetAutoCheckUpdates = { enabled ->
+                    appUpdateStore.setAutoCheckEnabled(enabled)
+                    if (enabled) appUpdateStore.clearSkippedVersion()
+                },
+                updateCheckDescription = updateCheckStatusText
+                    ?: "Installed version: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                updateCheckValue = when {
+                    isCheckingUpdates -> "Checking…"
+                    manualUpdateInfo != null -> "v${manualUpdateInfo!!.versionName}"
+                    else -> "v${BuildConfig.VERSION_NAME}"
+                },
+                updateCheckFocusRequester = updateCheckRowFocus,
+                onUpdateCheckFocusChanged = { updateCheckRowFocused = it },
+                onCheckForUpdatesNow = {
+                    if (!isCheckingUpdates) {
+                        isCheckingUpdates = true
+                        updateCheckStatusText = "Checking GitHub releases…"
+                        scope.launch {
+                            when (val result = AppUpdateChecker.checkForUpdate(app.baseOkHttpClient)) {
+                                is AppUpdateCheckResult.UpdateAvailable -> {
+                                    updateCheckStatusText = "Update available: v${result.info.versionName}"
+                                    manualUpdateInfo = result.info
+                                }
+                                is AppUpdateCheckResult.UpToDate -> {
+                                    updateCheckStatusText = "You're up to date (v${result.currentVersion})."
+                                }
+                                is AppUpdateCheckResult.Error -> {
+                                    updateCheckStatusText = result.message
+                                }
+                            }
+                            isCheckingUpdates = false
+                        }
+                    }
+                },
                 firstItemFocusRequester = detailFirstItemFocus,
                 sidebarFocusRequester = categoryRequesters.getValue(SettingsCategory.ABOUT),
                 licencesFocusRequester = licencesRowFocus,
@@ -628,6 +675,23 @@ fun SettingsScreen(
                         requestFocusUntilFocused(
                             focusRequester = licencesRowFocus,
                             isFocused = { licencesRowFocused },
+                            maxAttempts = 24
+                        )
+                    }
+                }
+            )
+        }
+
+        manualUpdateInfo?.let { info ->
+            AppUpdateDialog(
+                updateInfo = info,
+                showSkipVersion = false,
+                onDismiss = {
+                    manualUpdateInfo = null
+                    scope.launch {
+                        requestFocusUntilFocused(
+                            focusRequester = updateCheckRowFocus,
+                            isFocused = { updateCheckRowFocused },
                             maxAttempts = 24
                         )
                     }
