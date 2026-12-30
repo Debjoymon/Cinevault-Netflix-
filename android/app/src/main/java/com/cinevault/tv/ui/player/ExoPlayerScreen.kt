@@ -517,6 +517,7 @@ fun ExoPlayerScreen(
 
     var showTrackPicker by remember { mutableStateOf(false) }
     var trackPickerInitialTab by remember { mutableIntStateOf(0) }
+    var showTrackPickerSubtitleSettings by remember { mutableStateOf(false) }
     var showSubtitleTimingStrip by remember { mutableStateOf(false) }
     var showEpisodePicker by remember { mutableStateOf(false) }
     var showSourcePicker by remember { mutableStateOf(false) }
@@ -572,6 +573,7 @@ fun ExoPlayerScreen(
 
     var isRootFocused by remember { mutableStateOf(false) }
     var consumeNextOkKeyUp by remember { mutableStateOf(false) }
+    var consumeNextBackKeyUp by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
     val backButtonFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -713,6 +715,7 @@ fun ExoPlayerScreen(
     var pendingControlsReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
 
     fun dismissTrackPickerAndRestoreFocus() {
+        showTrackPickerSubtitleSettings = false
         showTrackPicker = false
         pendingControlsReturnFocus = null
         if (engine.audioPlaybackError.value == null) {
@@ -770,7 +773,13 @@ fun ExoPlayerScreen(
             showSourcePicker -> dismissSourcePickerAndRestoreFocus()
             showEpisodePicker -> dismissEpisodePickerAndRestoreFocus()
             showSubtitleTimingStrip -> showSubtitleTimingStrip = false
-            showTrackPicker -> dismissTrackPickerAndRestoreFocus()
+            showTrackPicker -> {
+                if (showTrackPickerSubtitleSettings) {
+                    showTrackPickerSubtitleSettings = false
+                } else {
+                    dismissTrackPickerAndRestoreFocus()
+                }
+            }
             showPauseInfo -> {
                 engine.dismissPauseInfo()
                 engine.showControlsTemporarily(keepVisibleIfPaused = true)
@@ -792,30 +801,63 @@ fun ExoPlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
+                if (!isRouteActive) return@onPreviewKeyEvent false
                 val keyCode = event.nativeKeyEvent.keyCode
                 val isOkKey = keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
                     keyCode == AndroidKeyEvent.KEYCODE_ENTER ||
                     keyCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
+                val isBackLikeKey = keyCode == AndroidKeyEvent.KEYCODE_BACK ||
+                    keyCode == AndroidKeyEvent.KEYCODE_ESCAPE ||
+                    keyCode == AndroidKeyEvent.KEYCODE_BUTTON_B
                 if (event.type == KeyEventType.KeyUp) {
                     if (consumeNextOkKeyUp && isOkKey) {
                         consumeNextOkKeyUp = false
+                        return@onPreviewKeyEvent true
+                    }
+                    if (consumeNextBackKeyUp && isBackLikeKey) {
+                        consumeNextBackKeyUp = false
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 engine.notifyUserInput()
-                val isBackLikeKey = keyCode == AndroidKeyEvent.KEYCODE_BACK ||
-                    keyCode == AndroidKeyEvent.KEYCODE_ESCAPE ||
-                    keyCode == AndroidKeyEvent.KEYCODE_BUTTON_B
                 // Holding Back counts as one single press so it never exits the player AND the screen underneath.
                 if (isBackLikeKey && event.nativeKeyEvent.repeatCount > 0) {
                     return@onPreviewKeyEvent true
                 }
-                if (isBackLikeKey && engine.cancelPendingSeek()) {
+                if (isBackLikeKey) {
+                    consumeNextBackKeyUp = true
+                    if (!engine.cancelPendingSeek()) {
+                        when {
+                            showSourcePicker -> dismissSourcePickerAndRestoreFocus()
+                            showEpisodePicker -> dismissEpisodePickerAndRestoreFocus()
+                            showSubtitleTimingStrip -> showSubtitleTimingStrip = false
+                            showTrackPicker -> {
+                                if (showTrackPickerSubtitleSettings) {
+                                    showTrackPickerSubtitleSettings = false
+                                } else {
+                                    dismissTrackPickerAndRestoreFocus()
+                                }
+                            }
+                            showPauseInfo -> {
+                                engine.dismissPauseInfo()
+                                engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                            }
+                            audioPlaybackError != null -> {
+                                if (engine.canDismissAudioError()) {
+                                    engine.dismissAudioError()
+                                } else {
+                                    onCloseWithError(null)
+                                }
+                            }
+                            showControls -> engine.setControlsVisible(false)
+                            else -> onCloseWithError(null)
+                        }
+                    }
                     return@onPreviewKeyEvent true
                 }
-                if (showPauseInfo && !isBackLikeKey) {
+                if (showPauseInfo) {
                     engine.dismissPauseInfo()
                 }
 
@@ -861,28 +903,45 @@ fun ExoPlayerScreen(
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        engine.skipBy(10.0, showFlash = true)
+                        engine.skipByProgressive(
+                            direction = 1,
+                            repeatCount = event.nativeKeyEvent.repeatCount,
+                            baseStepSeconds = 10.0,
+                            showFlash = true
+                        )
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        engine.skipBy(-10.0, showFlash = true)
+                        engine.skipByProgressive(
+                            direction = -1,
+                            repeatCount = event.nativeKeyEvent.repeatCount,
+                            baseStepSeconds = 10.0,
+                            showFlash = true
+                        )
                         true
                     }
                     AndroidKeyEvent.KEYCODE_CAPTIONS -> {
-                        engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                        engine.setControlsVisible(false)
+                        showTrackPickerSubtitleSettings = false
                         trackPickerInitialTab = 0
                         showTrackPicker = true
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
-                        engine.showControlsTemporarily(keepVisibleIfPaused = true)
+                        engine.setControlsVisible(false)
+                        showTrackPickerSubtitleSettings = false
                         trackPickerInitialTab = 1
                         showTrackPicker = true
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (!showControls && isRootFocused) {
-                            engine.skipBy(-10.0, showFlash = true)
+                            engine.skipByProgressive(
+                                direction = -1,
+                                repeatCount = event.nativeKeyEvent.repeatCount,
+                                baseStepSeconds = 10.0,
+                                showFlash = true
+                            )
                             true
                         } else {
                             engine.resetAutoHideTimerIfNeeded()
@@ -891,7 +950,12 @@ fun ExoPlayerScreen(
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (!showControls && isRootFocused) {
-                            engine.skipBy(10.0, showFlash = true)
+                            engine.skipByProgressive(
+                                direction = 1,
+                                repeatCount = event.nativeKeyEvent.repeatCount,
+                                baseStepSeconds = 10.0,
+                                showFlash = true
+                            )
                             true
                         } else {
                             engine.resetAutoHideTimerIfNeeded()
@@ -1120,6 +1184,7 @@ fun ExoPlayerScreen(
             },
             onOpenAudioSubs = {
                 engine.setControlsVisible(false)
+                showTrackPickerSubtitleSettings = false
                 trackPickerInitialTab = 0
                 showTrackPicker = true
             }
@@ -1219,6 +1284,7 @@ fun ExoPlayerScreen(
                         reloadWithAudioSettings(effectiveDecoderMode, AudioOutputMode.STEREO)
                     },
                     onPickAnotherTrack = {
+                        showTrackPickerSubtitleSettings = false
                         trackPickerInitialTab = 1
                         showTrackPicker = true
                     },
@@ -1255,10 +1321,13 @@ fun ExoPlayerScreen(
                     reloadWithAudioSettings(mode, effectiveOutputMode)
                 },
                 onOpenTimingStrip = {
+                    showTrackPickerSubtitleSettings = false
                     showTrackPicker = false
                     engine.setControlsVisible(false)
                     showSubtitleTimingStrip = true
                 },
+                showSubtitleSettings = showTrackPickerSubtitleSettings,
+                onShowSubtitleSettingsChange = { showTrackPickerSubtitleSettings = it },
                 onDismiss = { dismissTrackPickerAndRestoreFocus() }
             )
         }

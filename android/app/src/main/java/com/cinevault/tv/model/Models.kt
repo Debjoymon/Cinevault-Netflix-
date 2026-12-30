@@ -38,7 +38,8 @@ data class Genre(
 @Serializable
 data class ExternalIDs(
     @SerialName("imdb_id") val imdbId: String? = null,
-    @SerialName("tvdb_id") val tvdbId: Int? = null
+    @SerialName("tvdb_id") val tvdbId: Int? = null,
+    @SerialName("wikidata_id") val wikidataId: String? = null
 )
 
 @Immutable
@@ -573,6 +574,14 @@ data class InstalledAddon(
     val id: String get() = installKey
     val supportsSubtitles: Boolean get() = manifest.resources.any { it.equals("subtitles", ignoreCase = true) }
     val supportsStreams: Boolean get() = manifest.resources.any { it.equals("stream", ignoreCase = true) }
+
+    fun supportsIdPrefix(contentId: String): Boolean {
+        val prefixes = manifest.idPrefixes
+        if (prefixes.isNullOrEmpty()) return true
+        return prefixes.any { prefix ->
+            prefix.isNotBlank() && contentId.startsWith(prefix, ignoreCase = true)
+        }
+    }
 }
 
 @Immutable

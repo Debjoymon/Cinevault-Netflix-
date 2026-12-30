@@ -1,6 +1,5 @@
 package com.cinevault.tv.ui.player
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -132,10 +131,6 @@ internal fun EpisodesDrawerDialog(
         } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
             hasAppliedInitialFocus = true
         }
-    }
-
-    BackHandler {
-        onDismiss()
     }
 
     BoxWithConstraints(
@@ -725,10 +720,6 @@ internal fun SourcesDrawerDialog(
             // Keep D-pad focus usable while add-ons finish reloading; re-triggered once sources arrive.
             requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)
         }
-    }
-
-    BackHandler {
-        onDismiss()
     }
 
     BoxWithConstraints(

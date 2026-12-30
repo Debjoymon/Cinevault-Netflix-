@@ -204,4 +204,33 @@ class ExoPlayerHelpersTest {
         )
         assertEquals(0.0, clampedLow, 0.001)
     }
+
+    @Test
+    fun computeProgressiveSeekStepSeconds_rampsAndCapsByDuration() {
+        val twoHours = 7200.0
+        assertEquals(10.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(0, twoHours), 0.001)
+        assertEquals(10.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(3, twoHours), 0.001)
+        assertEquals(30.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(4, twoHours), 0.001)
+        assertEquals(30.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(10, twoHours), 0.001)
+        assertEquals(60.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(11, twoHours), 0.001)
+        assertEquals(60.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(20, twoHours), 0.001)
+        assertEquals(120.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(21, twoHours), 0.001)
+
+        // Duration caps
+        assertEquals(30.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(25, 900.0), 0.001)
+        assertEquals(60.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(25, 2400.0), 0.001)
+
+        // Seekbar base step 15s
+        assertEquals(15.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(0, twoHours, baseStepSeconds = 15.0), 0.001)
+        assertEquals(30.0, CineVaultExoEngine.computeProgressiveSeekStepSeconds(6, twoHours, baseStepSeconds = 15.0), 0.001)
+    }
+
+    @Test
+    fun formatSeekDeltaSeconds_formatsSecondsAndMinutes() {
+        assertEquals("+10s", CineVaultExoEngine.formatSeekDeltaSeconds(10))
+        assertEquals("-30s", CineVaultExoEngine.formatSeekDeltaSeconds(-30))
+        assertEquals("+2m", CineVaultExoEngine.formatSeekDeltaSeconds(120))
+        assertEquals("-2m 30s", CineVaultExoEngine.formatSeekDeltaSeconds(-150))
+        assertEquals("0s", CineVaultExoEngine.formatSeekDeltaSeconds(0))
+    }
 }

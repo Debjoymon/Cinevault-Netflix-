@@ -39,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -86,6 +87,12 @@ data class HomeFeed(
     val comedyTV: List<MediaItem> = emptyList(),
     val sciFiTV: List<MediaItem> = emptyList(),
     val crimeTV: List<MediaItem> = emptyList(),
+    val animeTrendingTV: List<MediaItem> = emptyList(),
+    val animeTopRatedTV: List<MediaItem> = emptyList(),
+    val animeActionTV: List<MediaItem> = emptyList(),
+    val animeSciFiFantasyTV: List<MediaItem> = emptyList(),
+    val animePopularMovies: List<MediaItem> = emptyList(),
+    val animeTopRatedMovies: List<MediaItem> = emptyList(),
     val isFullFeed: Boolean = true
 )
 
@@ -703,6 +710,15 @@ class TMDBService(
         FeedSlot("crimeTV", "/discover/tv", mapOf("with_genres" to "80", "sort_by" to "popularity.desc"), "tv")
     )
 
+    private val animeFeedSlots = listOf(
+        FeedSlot("animeTrendingTV", "/discover/tv", mapOf("with_genres" to "16", "with_original_language" to "ja", "sort_by" to "popularity.desc"), "tv"),
+        FeedSlot("animeTopRatedTV", "/discover/tv", mapOf("with_genres" to "16", "with_original_language" to "ja", "sort_by" to "vote_average.desc", "vote_count.gte" to "200"), "tv"),
+        FeedSlot("animeActionTV", "/discover/tv", mapOf("with_genres" to "16,10759", "with_original_language" to "ja", "sort_by" to "popularity.desc"), "tv"),
+        FeedSlot("animeSciFiFantasyTV", "/discover/tv", mapOf("with_genres" to "16,10765", "with_original_language" to "ja", "sort_by" to "popularity.desc"), "tv"),
+        FeedSlot("animePopularMovies", "/discover/movie", mapOf("with_genres" to "16", "with_original_language" to "ja", "sort_by" to "popularity.desc"), "movie"),
+        FeedSlot("animeTopRatedMovies", "/discover/movie", mapOf("with_genres" to "16", "with_original_language" to "ja", "sort_by" to "vote_average.desc", "vote_count.gte" to "150"), "movie")
+    )
+
     private fun initialSlugsFor(priority: String): Set<String> = when (priority.lowercase(Locale.US)) {
         "shows" -> setOf("trendingTV", "popularTV", "dramaTV")
         "movies" -> setOf("trending", "nowPlaying", "popularMovies")
@@ -728,6 +744,12 @@ class TMDBService(
             comedyTV = results["comedyTV"] ?: base.comedyTV,
             sciFiTV = results["sciFiTV"] ?: base.sciFiTV,
             crimeTV = results["crimeTV"] ?: base.crimeTV,
+            animeTrendingTV = results["animeTrendingTV"] ?: base.animeTrendingTV,
+            animeTopRatedTV = results["animeTopRatedTV"] ?: base.animeTopRatedTV,
+            animeActionTV = results["animeActionTV"] ?: base.animeActionTV,
+            animeSciFiFantasyTV = results["animeSciFiFantasyTV"] ?: base.animeSciFiFantasyTV,
+            animePopularMovies = results["animePopularMovies"] ?: base.animePopularMovies,
+            animeTopRatedMovies = results["animeTopRatedMovies"] ?: base.animeTopRatedMovies,
             isFullFeed = isFullFeed
         )
 
@@ -810,6 +832,26 @@ class TMDBService(
         return merged
     }
 
+    /**
+     * Lazily loads the Japanese animation (Anime) showcase rows and persists them inside the
+     * shared disk-cached [HomeFeed] so subsequent visits to the Anime tab paint instantly.
+     */
+    suspend fun fetchAnimeHomeFeed(
+        base: HomeFeed? = null,
+        bypassHttpCache: Boolean = false
+    ): HomeFeed {
+        val keySnapshot = effectiveKey
+        val fallbackBase = base ?: currentCachedHomeFeed() ?: HomeFeed(isFullFeed = false)
+        if (keySnapshot.isEmpty()) return fallbackBase
+        val (fetched, _) = fetchSlots(animeFeedSlots, bypassHttpCache)
+        val latestBase = currentCachedHomeFeed() ?: fallbackBase
+        val merged = mergeSlots(latestBase, fetched, isFullFeed = latestBase.isFullFeed)
+        cachedHomeFeedKey = keySnapshot
+        cachedHomeFeed = merged
+        saveHomeFeedToDisk(keySnapshot, merged)
+        return merged
+    }
+
     private fun tagMediaType(items: List<MediaItem>, type: String): List<MediaItem> =
         items.map { item -> if (item.mediaType != null) item else item.copy(mediaType = type) }
 
@@ -850,6 +892,7 @@ class TMDBService(
     suspend fun fetchHomeSlotPage(slug: String, page: Int): PagedMediaResult {
         if (!hasKey) return PagedMediaResult(emptyList(), page, page)
         val slot = allFeedSlots.firstOrNull { it.slug == slug }
+            ?: animeFeedSlots.firstOrNull { it.slug == slug }
             ?: return PagedMediaResult(emptyList(), page, page)
         val safePage = page.coerceAtLeast(1)
         val params = LinkedHashMap<String, String>(slot.params)
@@ -2222,24 +2265,139 @@ class TMDBService(
         return bundle
     }
 
-    suspend fun resolveImdbId(tmdbId: Int, mediaType: MediaType): String? {
+    private suspend fun fetchTextForFallback(url: String): String? = withContext(Dispatchers.IO) {
+        val fallbackClient = client.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "CineVaultTV/1.0")
+            .header("Accept", "application/json")
+            .build()
+        val call = fallbackClient.newCall(req)
+        val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                runCatching { call.cancel() }
+            }
+        }
+        try {
+            call.execute().use { res ->
+                if (!res.isSuccessful) return@withContext null
+                res.body?.string()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
+
+    suspend fun resolveImdbId(
+        tmdbId: Int,
+        mediaType: MediaType,
+        title: String? = null,
+        year: String? = null
+    ): String? {
         if (mediaType == MediaType.PERSON || tmdbId <= 0) return null
         val type = if (mediaType == MediaType.TV) "tv" else "movie"
         val cacheKey = "$type:$tmdbId"
         imdbIdCache.get(cacheKey)?.let { return it.takeIf { id -> id.isNotEmpty() } }
+
+        var detailTitle: String? = null
+        var detailYear: String? = null
+        var wikidataId: String? = null
         val fromDetail = if (mediaType == MediaType.TV) {
-            tvDetailCache.get(tmdbId)?.detail?.resolvedImdbId
+            val detail = tvDetailCache.get(tmdbId)?.detail
+            detailTitle = detail?.name
+            detailYear = detail?.firstAirDate?.take(4)
+            wikidataId = detail?.externalIds?.wikidataId
+            detail?.resolvedImdbId
         } else {
-            movieDetailCache.get(tmdbId)?.detail?.resolvedImdbId
+            val detail = movieDetailCache.get(tmdbId)?.detail
+            detailTitle = detail?.title
+            detailYear = detail?.year
+            wikidataId = detail?.externalIds?.wikidataId
+            detail?.resolvedImdbId
         }
-        if (!fromDetail.isNullOrBlank()) {
-            imdbIdCache.put(cacheKey, fromDetail)
-            return fromDetail
+        ImdbIdFallbackHelper.normalizeImdbId(fromDetail)?.let { normalized ->
+            imdbIdCache.put(cacheKey, normalized)
+            return normalized
         }
+
         return coalesceInFlight("imdb_id:$cacheKey") {
             imdbIdCache.get(cacheKey)?.let { return@coalesceInFlight it.takeIf { id -> id.isNotEmpty() } }
-            val path = "/$type/$tmdbId/external_ids"
-            val resolved = runCatching { tmdbGet<ExternalIDs>(path).imdbId }.getOrNull()
+            val extPath = "/$type/$tmdbId/external_ids"
+
+            // Tier 2: TMDB /external_ids with 1 fresh-network retry on transient failure or blank imdb_id
+            var ext = runCatching { tmdbGet<ExternalIDs>(extPath) }.getOrNull()
+            var resolved = ImdbIdFallbackHelper.normalizeImdbId(ext?.imdbId)
+            if (ext?.wikidataId?.isNotBlank() == true) {
+                wikidataId = ext.wikidataId
+            }
+            if (resolved == null) {
+                delay(300L)
+                val retryExt = runCatching {
+                    tmdbGet<ExternalIDs>(extPath, bypassHttpCache = true)
+                }.getOrNull()
+                if (retryExt != null) {
+                    ext = retryExt
+                    resolved = ImdbIdFallbackHelper.normalizeImdbId(retryExt.imdbId)
+                    if (!retryExt.wikidataId.isNullOrBlank()) {
+                        wikidataId = retryExt.wikidataId
+                    }
+                }
+            }
+
+            // Tier 3 (Movies): /movie/{id} directly sometimes carries imdb_id when /external_ids is stale/empty
+            if (resolved == null && mediaType == MediaType.MOVIE) {
+                val movie = runCatching {
+                    tmdbGet<MovieDetail>("/movie/$tmdbId", bypassHttpCache = true)
+                }.getOrNull()
+                if (movie != null) {
+                    if (detailTitle.isNullOrBlank()) detailTitle = movie.title
+                    if (detailYear.isNullOrBlank()) detailYear = movie.year
+                    if (wikidataId.isNullOrBlank()) wikidataId = movie.externalIds?.wikidataId
+                    resolved = ImdbIdFallbackHelper.normalizeImdbId(movie.resolvedImdbId)
+                }
+            }
+
+            // Tier 4: Wikidata P345 (IMDb ID claim) lookup when TMDB provides a wikidata_id
+            if (resolved == null && !wikidataId.isNullOrBlank()) {
+                val wdUrl = ImdbIdFallbackHelper.buildWikidataImdbUrl(wikidataId)
+                if (wdUrl != null) {
+                    val wdBody = fetchTextForFallback(wdUrl)
+                    if (wdBody != null) {
+                        resolved = ImdbIdFallbackHelper.extractWikidataImdbId(wdBody)
+                    }
+                }
+            }
+
+            // Tier 5: Public IMDb suggestion endpoint matched strictly by title, year, and mediaType
+            if (resolved == null) {
+                val lookupTitle = title?.takeIf { it.isNotBlank() } ?: detailTitle
+                val lookupYear = year?.takeIf { it.isNotBlank() } ?: detailYear
+                if (!lookupTitle.isNullOrBlank()) {
+                    val suggestionUrls = ImdbIdFallbackHelper.buildImdbSuggestionUrls(lookupTitle, lookupYear)
+                    for (url in suggestionUrls) {
+                        val body = fetchTextForFallback(url) ?: continue
+                        val matched = ImdbIdFallbackHelper.matchImdbSuggestionJson(
+                            jsonBody = body,
+                            title = lookupTitle,
+                            year = lookupYear,
+                            mediaType = mediaType
+                        )
+                        if (matched != null) {
+                            resolved = matched
+                            break
+                        }
+                    }
+                }
+            }
+
             if (!resolved.isNullOrBlank()) {
                 imdbIdCache.put(cacheKey, resolved)
             }

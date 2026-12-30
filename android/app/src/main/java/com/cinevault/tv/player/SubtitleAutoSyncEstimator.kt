@@ -22,12 +22,17 @@ data class SubtitleSyncEstimate(
  */
 object SubtitleAutoSyncEstimator {
 
+    const val AUTO_SYNC_MIN_OFFSET_MS = -15_000L
+    const val AUTO_SYNC_MAX_OFFSET_MS = 15_000L
+    const val DEFAULT_MIN_SAMPLE_COUNT = 4
+
     private const val MIN_CUE_DEDUP_GAP_MS = 250L
     private const val BIN_SIZE_MS = 100L
-    private const val VOTE_TOLERANCE_MS = 400L
-    private const val REFINE_WINDOW_MS = 550L
-    private const val MIN_CONFIDENCE_RATIO = 0.55f
-    private const val RELAXED_CONFIDENCE_RATIO = 0.45f
+    private const val VOTE_TOLERANCE_MS = 250L
+    private const val REFINE_WINDOW_MS = 350L
+    private const val MIN_CONFIDENCE_RATIO = 0.65f
+    private const val PEAK_UNIQUENESS_MIN_DISTANCE_BINS = 10
+    private const val PEAK_UNIQUENESS_MARGIN = 2
 
     private val SRT_OR_VTT_START_REGEX = Regex(
         """^\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{1,3})\s*-->"""
@@ -82,14 +87,14 @@ object SubtitleAutoSyncEstimator {
     fun estimateOffsetMs(
         embeddedOnsetsMs: List<Long>,
         externalCueStartTimesMs: List<Long>,
-        minSampleCount: Int = 3
+        minSampleCount: Int = DEFAULT_MIN_SAMPLE_COUNT
     ): SubtitleSyncEstimate? {
         val samples = normalizeSortedOnsets(embeddedOnsetsMs, MIN_CUE_DEDUP_GAP_MS)
         val external = normalizeSortedOnsets(externalCueStartTimesMs, MIN_CUE_DEDUP_GAP_MS)
         if (samples.size < minSampleCount || external.size < minSampleCount) return null
 
-        val minOffset = SUBTITLE_OFFSET_MIN_MS
-        val maxOffset = SUBTITLE_OFFSET_MAX_MS
+        val minOffset = AUTO_SYNC_MIN_OFFSET_MS
+        val maxOffset = AUTO_SYNC_MAX_OFFSET_MS
         val numBins = ((maxOffset - minOffset) / BIN_SIZE_MS).toInt() + 1
         val votes = IntArray(numBins)
         val neighborRadius = (VOTE_TOLERANCE_MS / BIN_SIZE_MS).toInt()
@@ -115,15 +120,37 @@ object SubtitleAutoSyncEstimator {
             }
         }
 
+        val bestVotes = votes.maxOrNull() ?: 0
+        if (bestVotes < minSampleCount) return null
+
         var bestBin = -1
-        var bestVotes = 0
+        var bestAbsOffsetMs = Long.MAX_VALUE
+        var b = 0
+        while (b < votes.size) {
+            if (votes[b] == bestVotes) {
+                val plateauStart = b
+                while (b + 1 < votes.size && votes[b + 1] == bestVotes) {
+                    b++
+                }
+                val plateauEnd = b
+                val centerBin = (plateauStart + plateauEnd) / 2
+                val absOffsetMs = abs(minOffset + centerBin * BIN_SIZE_MS)
+                if (absOffsetMs < bestAbsOffsetMs) {
+                    bestAbsOffsetMs = absOffsetMs
+                    bestBin = centerBin
+                }
+            }
+            b++
+        }
+        if (bestBin < 0) return null
+
+        var secondBestDistantVotes = 0
         for (b in votes.indices) {
-            if (votes[b] > bestVotes) {
-                bestVotes = votes[b]
-                bestBin = b
+            if (abs(b - bestBin) >= PEAK_UNIQUENESS_MIN_DISTANCE_BINS && votes[b] > secondBestDistantVotes) {
+                secondBestDistantVotes = votes[b]
             }
         }
-        if (bestBin < 0 || bestVotes < minSampleCount) return null
+        if (bestVotes < secondBestDistantVotes + PEAK_UNIQUENESS_MARGIN) return null
 
         val coarseOffset = minOffset + bestBin * BIN_SIZE_MS
         val matchedDeltas = ArrayList<Long>(samples.size)
@@ -138,9 +165,7 @@ object SubtitleAutoSyncEstimator {
 
         if (matchedDeltas.size < minSampleCount) return null
         val confidence = matchedDeltas.size.toFloat() / samples.size.toFloat()
-        val accepted = confidence >= MIN_CONFIDENCE_RATIO ||
-            (samples.size >= 5 && matchedDeltas.size >= 3 && confidence >= RELAXED_CONFIDENCE_RATIO)
-        if (!accepted) return null
+        if (confidence < MIN_CONFIDENCE_RATIO) return null
 
         matchedDeltas.sort()
         val mid = matchedDeltas.size / 2

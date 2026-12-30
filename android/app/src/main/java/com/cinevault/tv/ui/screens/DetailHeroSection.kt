@@ -38,7 +38,6 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GridView
@@ -207,7 +206,6 @@ internal fun DetailHeroSection(
     sourcePreviewText: String? = null,
     sourcePreviewState: SourcePreviewState = SourcePreviewState.HIDDEN,
     showEpisodesOrTrailersButton: Boolean,
-    showRatingsMapButton: Boolean = false,
     addFocusRequester: FocusRequester,
     likeFocusRequester: FocusRequester,
     watchedFocusRequester: FocusRequester,
@@ -215,7 +213,6 @@ internal fun DetailHeroSection(
     playFocusRequester: FocusRequester,
     castCrewStudiosFocusRequester: FocusRequester,
     episodesMoreFocusRequester: FocusRequester,
-    ratingsMapFocusRequester: FocusRequester? = null,
     moreLikeFocusRequester: FocusRequester,
     reviewsFocusRequester: FocusRequester,
     onHeroFocusChanged: (Boolean) -> Unit,
@@ -227,7 +224,6 @@ internal fun DetailHeroSection(
     onPlayClick: () -> Unit,
     onCastCrewStudiosClick: () -> Unit,
     onEpisodesOrTrailersClick: () -> Unit,
-    onRatingsMapClick: (() -> Unit)? = null,
     onMoreLikeThisClick: () -> Unit,
     onReviewsClick: () -> Unit,
     onRetryLoad: (() -> Unit)? = null,
@@ -420,8 +416,8 @@ internal fun DetailHeroSection(
         val availableHeroHeight = (heroHeight - topSafePad - heroBottomPad).coerceAtLeast(320.dp)
         val isShortHero = availableHeroHeight <= 535.dp
         val logoMaxH = when {
-            availableHeroHeight <= 455.dp -> if (showRatingsMapButton) 54.dp else 62.dp
-            availableHeroHeight <= 535.dp -> if (showRatingsMapButton) 74.dp else 82.dp
+            availableHeroHeight <= 455.dp -> 62.dp
+            availableHeroHeight <= 535.dp -> 82.dp
             availableHeroHeight <= 610.dp -> 96.dp
             else -> 124.dp
         }
@@ -984,31 +980,6 @@ internal fun DetailHeroSection(
                                 up = castCrewStudiosFocusRequester
                                 left = FocusRequester.Cancel
                                 right = FocusRequester.Cancel
-                                down = if (showRatingsMapButton && ratingsMapFocusRequester != null) {
-                                    ratingsMapFocusRequester
-                                } else {
-                                    moreLikeFocusRequester
-                                }
-                            }
-                    )
-                }
-
-                if (showRatingsMapButton && ratingsMapFocusRequester != null && onRatingsMapClick != null) {
-                    DetailActionButton(
-                        text = "Ratings Map",
-                        icon = Icons.Default.BarChart,
-                        buttonHeight = heroActionBtnHeight,
-                        accentColor = ambientGlowColor,
-                        onClick = onRatingsMapClick,
-                        modifier = Modifier
-                            .widthIn(max = heroActionWidth)
-                            .graphicsLayer { alpha = 1f - 0.70f * cinematicFadeProvider() }
-                            .focusRequester(ratingsMapFocusRequester)
-                            .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("ratingsMap") }
-                            .focusProperties {
-                                up = if (showEpisodesOrTrailersButton) episodesMoreFocusRequester else castCrewStudiosFocusRequester
-                                left = FocusRequester.Cancel
-                                right = FocusRequester.Cancel
                                 down = moreLikeFocusRequester
                             }
                     )
@@ -1026,10 +997,10 @@ internal fun DetailHeroSection(
                         .focusRequester(moreLikeFocusRequester)
                         .onFocusChanged { if (it.hasFocus) onHeroSlotFocused("moreLike") }
                         .focusProperties {
-                            up = when {
-                                showRatingsMapButton && ratingsMapFocusRequester != null -> ratingsMapFocusRequester
-                                showEpisodesOrTrailersButton -> episodesMoreFocusRequester
-                                else -> castCrewStudiosFocusRequester
+                            up = if (showEpisodesOrTrailersButton) {
+                                episodesMoreFocusRequester
+                            } else {
+                                castCrewStudiosFocusRequester
                             }
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel

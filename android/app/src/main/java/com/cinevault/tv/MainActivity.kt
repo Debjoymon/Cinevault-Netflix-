@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
@@ -157,6 +159,7 @@ enum class TopTab(
     SHOWS("Shows", Icons.Default.Tv, Icons.Outlined.Tv),
     MOVIES("Movies", Icons.Default.Movie, Icons.Outlined.Movie),
     CATEGORIES("Categories", Icons.Default.Explore, Icons.Outlined.Explore),
+    ANIME("Anime", Icons.Default.AutoAwesome, Icons.Outlined.AutoAwesome),
     LIBRARY("My List", Icons.Default.Bookmark, Icons.Outlined.BookmarkBorder)
 }
 
@@ -572,10 +575,14 @@ fun CineVaultTVRoot(
                 saveableStateHolder.SaveableStateProvider(routeStateKeyFor(route)) {
                     when (route) {
                         is TVRoute.Root -> {
-                            val isHomeTab = activeTab == TopTab.HOME || activeTab == TopTab.SHOWS || activeTab == TopTab.MOVIES
+                            val isHomeTab = activeTab == TopTab.HOME ||
+                                activeTab == TopTab.SHOWS ||
+                                activeTab == TopTab.MOVIES ||
+                                activeTab == TopTab.ANIME
                             val homeCategory = when (activeTab) {
                                 TopTab.SHOWS -> HomeCategory.SHOWS
                                 TopTab.MOVIES -> HomeCategory.MOVIES
+                                TopTab.ANIME -> HomeCategory.ANIME
                                 else -> HomeCategory.HOME
                             }
                             fun selectHomeCategory(category: HomeCategory) {
@@ -583,6 +590,7 @@ fun CineVaultTVRoot(
                                     HomeCategory.HOME -> TopTab.HOME
                                     HomeCategory.SHOWS -> TopTab.SHOWS
                                     HomeCategory.MOVIES -> TopTab.MOVIES
+                                    HomeCategory.ANIME -> TopTab.ANIME
                                 }
                             }
                             fun moveDownFromTopNav(): Boolean {
@@ -605,7 +613,7 @@ fun CineVaultTVRoot(
                             @Composable
                             fun ActiveTabContent() {
                                 val tabSlot = when (activeTab) {
-                                    TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES -> "HOME_FEED"
+                                    TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.ANIME -> "HOME_FEED"
                                     else -> activeTab.name
                                 }
                                 AnimatedContent(
@@ -619,7 +627,7 @@ fun CineVaultTVRoot(
                                     modifier = Modifier.fillMaxSize()
                                 ) { slot ->
                                     val slotTab = when (slot) {
-                                        "HOME_FEED" -> if (activeTab == TopTab.SHOWS || activeTab == TopTab.MOVIES) activeTab else TopTab.HOME
+                                        "HOME_FEED" -> if (activeTab == TopTab.SHOWS || activeTab == TopTab.MOVIES || activeTab == TopTab.ANIME) activeTab else TopTab.HOME
                                         else -> TopTab.valueOf(slot)
                                     }
                                     val tabStateKey = "root_tab_${slotTab.name}"
@@ -953,7 +961,7 @@ private fun CineTopNavBarTV(
     val avatarRequester = tabFocusRequesters.getValue(TopTab.SETTINGS)
     val searchRequester = tabFocusRequesters.getValue(TopTab.SEARCH)
     val centerTabs = remember {
-        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.CATEGORIES, TopTab.LIBRARY)
+        listOf(TopTab.HOME, TopTab.SHOWS, TopTab.MOVIES, TopTab.CATEGORIES, TopTab.ANIME, TopTab.LIBRARY)
     }
     val scrimBrush = remember {
         Brush.verticalGradient(
@@ -1205,7 +1213,7 @@ private fun CineTopNavBarTV(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .height(42.dp)
-                                .padding(horizontal = if (viewport.isCompactWidth) 14.dp else 20.dp)
+                                .padding(horizontal = if (viewport.isCompactWidth) 12.dp else 18.dp)
                         ) {
                             Text(
                                 text = tab.label,

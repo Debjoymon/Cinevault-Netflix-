@@ -174,12 +174,18 @@ fun HomeScreen(
             .background(CineObsidian)
     ) {
         when {
-            uiState.isLoading && uiState.feed == null -> HomeSkeletonTV()
+            uiState.isLoading && (uiState.feed == null || uiState.rows.isEmpty()) -> HomeSkeletonTV()
             uiState.errorMessage != null && uiState.feed == null -> HomeErrorTV(
                 message = uiState.errorMessage ?: "Unable to load feed",
                 isKeyMissing = uiState.isKeyMissing,
                 onOpenSettings = onOpenSettings,
                 onRetry = { homeViewModel.loadFeed(forceRefresh = true) }
+            )
+            uiState.feed != null && uiState.rows.isEmpty() && uiState.category == HomeCategory.ANIME -> HomeErrorTV(
+                message = uiState.errorMessage ?: "Unable to load Anime feed",
+                isKeyMissing = uiState.isKeyMissing,
+                onOpenSettings = onOpenSettings,
+                onRetry = { homeViewModel.requestAnimeRows(forceRefresh = true) }
             )
             uiState.feed != null -> {
                 TVShowcaseHomeContent(
@@ -217,6 +223,7 @@ fun HomeScreen(
                         val initialType = when (uiState.category) {
                             HomeCategory.SHOWS -> "tv"
                             HomeCategory.MOVIES -> "movie"
+                            HomeCategory.ANIME -> "all"
                             HomeCategory.HOME -> "all"
                         }
                         onOpenPlatform(platform, initialType)

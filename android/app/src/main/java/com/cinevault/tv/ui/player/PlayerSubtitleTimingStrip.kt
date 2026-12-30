@@ -1,7 +1,6 @@
 package com.cinevault.tv.ui.player
 
 import android.view.KeyEvent as AndroidKeyEvent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -92,8 +91,6 @@ internal fun PlayerSubtitleTimingStrip(
     LaunchedEffect(Unit) {
         requestFocusWithRetry(focusRequester = adjusterFocus, maxAttempts = 10)
     }
-
-    BackHandler(onBack = onDismiss)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

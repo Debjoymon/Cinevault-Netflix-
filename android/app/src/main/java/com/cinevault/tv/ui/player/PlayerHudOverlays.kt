@@ -289,7 +289,11 @@ internal fun PlayerSkipFlashHud(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (skipFlash < 0) {
-                val rewindLabel = if (skipFlashSeconds < 0) "${skipFlashSeconds}s" else "-10s"
+                val rewindLabel = if (skipFlashSeconds < 0) {
+                    CineVaultExoEngine.formatSeekDeltaSeconds(skipFlashSeconds)
+                } else {
+                    "-10s"
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -304,7 +308,11 @@ internal fun PlayerSkipFlashHud(
                     Text(rewindLabel, color = CineTextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             } else if (skipFlash > 0) {
-                val forwardLabel = if (skipFlashSeconds > 0) "+${skipFlashSeconds}s" else "+10s"
+                val forwardLabel = if (skipFlashSeconds > 0) {
+                    CineVaultExoEngine.formatSeekDeltaSeconds(skipFlashSeconds)
+                } else {
+                    "+10s"
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -524,10 +532,10 @@ internal fun PlayerMinimalScrubBar(
         exit = fadeOut(tween(180)),
         modifier = modifier
     ) {
-        val deltaText = when {
-            scrubDelta > 0 -> "+${scrubDelta}s"
-            scrubDelta < 0 -> "${scrubDelta}s"
-            else -> null
+        val deltaText = if (scrubDelta != 0) {
+            CineVaultExoEngine.formatSeekDeltaSeconds(scrubDelta)
+        } else {
+            null
         }
         val remainingSec = (duration - targetSec).coerceAtLeast(0.0)
         Box(

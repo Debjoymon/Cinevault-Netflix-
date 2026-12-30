@@ -33,7 +33,8 @@ import kotlinx.coroutines.launch
 enum class HomeCategory(val label: String) {
     HOME("Home"),
     SHOWS("Shows"),
-    MOVIES("Movies")
+    MOVIES("Movies"),
+    ANIME("Anime")
 }
 
 @Immutable
@@ -98,6 +99,7 @@ class HomeViewModel : ViewModel() {
 
     private val _feed = MutableStateFlow<HomeFeed?>(tmdb.currentCachedHomeFeed())
     private val _isLoading = MutableStateFlow(_feed.value == null)
+    private val _isLoadingAnime = MutableStateFlow(false)
     private val _isFromCache = MutableStateFlow(false)
     private val _errorMessage = MutableStateFlow<String?>(null)
     private val _category = MutableStateFlow(HomeCategory.HOME)
@@ -119,6 +121,7 @@ class HomeViewModel : ViewModel() {
     private var lastFetchedRecSeedKeys: List<String> = emptyList()
     private var loadJob: Job? = null
     private var remainingJob: Job? = null
+    private var animeJob: Job? = null
     private var personalizedJob: Job? = null
     private var remainingPending = false
     private var remainingPriority = "home"
@@ -152,9 +155,17 @@ class HomeViewModel : ViewModel() {
         val recSeeds: List<RecSeed>
     )
 
+    private val effectiveLoadingFlow = combine(
+        _isLoading,
+        _isLoadingAnime,
+        _category
+    ) { baseLoading, animeLoading, cat ->
+        baseLoading || (cat == HomeCategory.ANIME && animeLoading)
+    }
+
     private val feedDataFlow = combine(
         _feed,
-        _isLoading,
+        effectiveLoadingFlow,
         _isFromCache,
         _errorMessage,
         _category
@@ -356,6 +367,9 @@ class HomeViewModel : ViewModel() {
         _exhaustedSlots.value = emptySet()
         _pendingFocusRestoreKey.value = null
         _category.value = HomeCategory.HOME
+        animeJob?.cancel()
+        animeJob = null
+        _isLoadingAnime.value = false
         showcaseStates.clear()
         slotPages.clear()
         loadingSlots.clear()
@@ -468,7 +482,37 @@ class HomeViewModel : ViewModel() {
     fun selectCategory(category: HomeCategory) {
         if (_category.value != category) {
             _category.value = category
-            requestRemainingRows()
+            if (category == HomeCategory.ANIME) {
+                requestAnimeRows(forceRefresh = false)
+            } else {
+                requestRemainingRows()
+            }
+        } else if (category == HomeCategory.ANIME && _feed.value?.animeTrendingTV.isNullOrEmpty()) {
+            requestAnimeRows(forceRefresh = false)
+        }
+    }
+
+    fun requestAnimeRows(forceRefresh: Boolean = false) {
+        if (!tmdb.hasKey) return
+        if (!forceRefresh && _feed.value?.animeTrendingTV?.isNotEmpty() == true) return
+        if (!forceRefresh && animeJob?.isActive == true) return
+        animeJob?.cancel()
+        _isLoadingAnime.value = true
+        animeJob = viewModelScope.launch {
+            try {
+                val merged = tmdb.fetchAnimeHomeFeed(
+                    base = _feed.value,
+                    bypassHttpCache = forceRefresh
+                )
+                _feed.value = merged
+                prefetchFirstRowArt(merged, "anime")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep any existing feed rows visible; HomeScreen shows retry state if Anime rows remain empty.
+            } finally {
+                _isLoadingAnime.value = false
+            }
         }
     }
 
@@ -498,6 +542,9 @@ class HomeViewModel : ViewModel() {
     fun loadFeed(forceRefresh: Boolean = false) {
         loadJob?.cancel()
         remainingJob?.cancel()
+        animeJob?.cancel()
+        animeJob = null
+        _isLoadingAnime.value = false
         remainingPending = false
         val priority = _category.value.name.lowercase()
         loadJob = viewModelScope.launch {
@@ -541,6 +588,9 @@ class HomeViewModel : ViewModel() {
                 _errorMessage.value = null
                 _isLoading.value = false
                 prefetchFirstRowArt(initial, priority)
+                if (_category.value == HomeCategory.ANIME) {
+                    requestAnimeRows(forceRefresh = forceRefresh)
+                }
 
                 // Defer the remaining lower-fold rows briefly so above-the-fold posters decode first;
                 // scrolling down or switching tabs calls requestRemainingRows() to load immediately.
@@ -601,6 +651,7 @@ class HomeViewModel : ViewModel() {
         val source = when (priority) {
             "shows" -> feed.trendingTV.ifEmpty { feed.trending.filter { it.resolvedMediaType == MediaType.TV } }
             "movies" -> feed.trending.filter { it.resolvedMediaType == MediaType.MOVIE }
+            "anime" -> feed.animeTrendingTV
             else -> feed.trending
         }
         val topItems = source.take(6)
@@ -649,6 +700,7 @@ class HomeViewModel : ViewModel() {
             HomeCategory.HOME -> type != MediaType.PERSON
             HomeCategory.SHOWS -> type == MediaType.TV
             HomeCategory.MOVIES -> type == MediaType.MOVIE
+            HomeCategory.ANIME -> type != MediaType.PERSON
         }
 
         fun addRow(
@@ -731,11 +783,13 @@ class HomeViewModel : ViewModel() {
             return cleaned.drop(10).ifEmpty { cleaned }
         }
 
-        val cwItems = signals.continueWatching
-            .filter { matchesCategory(it.resolvedMediaType) }
-            .map { it.toMediaItem() }
-        addRow("continue_watching", "Continue Watching", cwItems, isContinueWatching = true, skipDismissed = true)
-        addRow("my_list", "My List", signals.watchlistItems, skipDismissed = true)
+        if (category != HomeCategory.ANIME) {
+            val cwItems = signals.continueWatching
+                .filter { matchesCategory(it.resolvedMediaType) }
+                .map { it.toMediaItem() }
+            addRow("continue_watching", "Continue Watching", cwItems, isContinueWatching = true, skipDismissed = true)
+            addRow("my_list", "My List", signals.watchlistItems, skipDismissed = true)
+        }
 
         when (category) {
             HomeCategory.HOME -> {
@@ -785,11 +839,20 @@ class HomeViewModel : ViewModel() {
                 addRow("horror_movies", "Horror & Suspense", feed.horrorMovies, paginateSlot = "horrorMovies")
                 addRow("top_rated_movies", "Top Rated Movies", feed.topRated, paginateSlot = "topRated")
             }
+            HomeCategory.ANIME -> {
+                addRow("top10_anime", "Anime Today", feed.animeTrendingTV, isRanked = true, maxItems = 10)
+                addRow("popular_anime_tv", "Popular Anime Series", remainingAfterTop10(feed.animeTrendingTV), paginateSlot = "animeTrendingTV")
+                addRow("action_anime", "Action & Shonen Anime", feed.animeActionTV, paginateSlot = "animeActionTV")
+                addRow("scifi_fantasy_anime", "Sci-Fi & Fantasy Anime", feed.animeSciFiFantasyTV, paginateSlot = "animeSciFiFantasyTV")
+                addRow("popular_anime_movies", "Popular Anime Movies", feed.animePopularMovies, paginateSlot = "animePopularMovies")
+                addRow("top_rated_anime_tv", "Top Rated Anime Series", feed.animeTopRatedTV, paginateSlot = "animeTopRatedTV")
+                addRow("top_rated_anime_movies", "Top Rated Anime Films", feed.animeTopRatedMovies, paginateSlot = "animeTopRatedMovies")
+            }
         }
 
         // Place Streaming Platforms below Continue Watching and the first two poster rows
         // (or right after the first two poster rows when Continue Watching is absent).
-        if (orderedPlatforms.isNotEmpty()) {
+        if (category != HomeCategory.ANIME && orderedPlatforms.isNotEmpty()) {
             var posterRowsSeen = 0
             var insertIndex = size
             for (idx in indices) {

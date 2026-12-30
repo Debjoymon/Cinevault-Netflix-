@@ -1,7 +1,6 @@
 package com.cinevault.tv.ui.player
 
 import android.view.KeyEvent as AndroidKeyEvent
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -87,6 +86,8 @@ internal fun AudioSubtitleSwitcherDialog(
     onSelectOutputMode: (AudioOutputMode) -> Unit = {},
     onSelectDecoderMode: (AudioDecoderMode) -> Unit,
     onOpenTimingStrip: () -> Unit = {},
+    showSubtitleSettings: Boolean = false,
+    onShowSubtitleSettingsChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val audioTracks by engine.audioTracks.collectAsState()
@@ -104,7 +105,6 @@ internal fun AudioSubtitleSwitcherDialog(
 
     var activeTab by remember { mutableIntStateOf(if (initialTab == 1) 1 else 0) } // 0 = Subtitles, 1 = Audio
     var showAllLanguagesOverride by remember { mutableStateOf(false) }
-    var showSubtitleSettings by remember { mutableStateOf(false) }
     var shouldRestoreSettingsButtonFocus by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -174,7 +174,7 @@ internal fun AudioSubtitleSwitcherDialog(
 
     fun closeSubtitleSettings() {
         shouldRestoreSettingsButtonFocus = true
-        showSubtitleSettings = false
+        onShowSubtitleSettingsChange(false)
     }
 
     val selectedAudioIdx = remember(audioTracks) {
@@ -301,17 +301,11 @@ internal fun AudioSubtitleSwitcherDialog(
     }
 
     LaunchedEffect(showSubtitleSettings) {
-        if (!showSubtitleSettings && shouldRestoreSettingsButtonFocus) {
+        if (showSubtitleSettings) {
+            shouldRestoreSettingsButtonFocus = true
+        } else if (shouldRestoreSettingsButtonFocus) {
             shouldRestoreSettingsButtonFocus = false
             requestFocusWithRetry(focusRequester = subtitleSettingsButtonFocus, maxAttempts = 10)
-        }
-    }
-
-    BackHandler {
-        if (showSubtitleSettings) {
-            closeSubtitleSettings()
-        } else {
-            onDismiss()
         }
     }
 
@@ -569,7 +563,10 @@ internal fun AudioSubtitleSwitcherDialog(
                             onToggleShowAllLanguages = { showAllLanguagesOverride = !showAllLanguagesOverride },
                             onOpenTimingStrip = onOpenTimingStrip,
                             onAutoSyncSubtitles = { engine.autoSyncExternalSubtitleNow() },
-                            onOpenSubtitleSettings = { showSubtitleSettings = true },
+                            onOpenSubtitleSettings = {
+                                shouldRestoreSettingsButtonFocus = true
+                                onShowSubtitleSettingsChange(true)
+                            },
                             onFocusSubtitlesFirstRow = { focusSubtitlesFirstRow() }
                         )
                     }

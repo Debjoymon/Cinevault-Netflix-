@@ -136,6 +136,7 @@ internal fun EpisodesMoreOverlay(
     tmdbId: Int = 0,
     isRouteActive: Boolean = true,
     onMarkSeasonWatched: (Int, Boolean) -> Unit = { _, _ -> },
+    onOpenRatingsMap: (() -> Unit)? = null,
     onSelectSeason: (Int) -> Unit,
     onPlayEpisode: (EpisodeItem, Double) -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
@@ -154,10 +155,13 @@ internal fun EpisodesMoreOverlay(
 
     val targetEpisodeFocusRequester = remember { FocusRequester() }
     val targetTrailerFocusRequester = remember { FocusRequester() }
+    val ratingsMapRailFocusRequester = remember { FocusRequester() }
     val trailersRailFocusRequester = remember { FocusRequester() }
     val seasonRailFocusRequesters = remember(seasonNumbers) {
         seasonNumbers.associateWith { FocusRequester() }
     }
+    val showRatingsMapRailItem = isTV && seasonNumbers.isNotEmpty() && onOpenRatingsMap != null
+    var restoreFocusToRatingsMap by rememberSaveable(tmdbId) { mutableStateOf(false) }
 
     val targetEpisodeIndex = remember(episodes, lastFocusedEpisodeKey, activeProgress) {
         if (episodes.isEmpty()) 0
@@ -214,6 +218,12 @@ internal fun EpisodesMoreOverlay(
         val expectedKey: String?
         val canLockInitialFocus: Boolean
         when {
+            restoreFocusToRatingsMap && showRatingsMapRailItem -> {
+                expectedKey = null
+                targetRequester = ratingsMapRailFocusRequester
+                canLockInitialFocus = true
+                restoreFocusToRatingsMap = false
+            }
             activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty() -> {
                 val safeIdx = targetEpisodeIndex.coerceIn(0, episodes.lastIndex)
                 val targetEp = episodes[safeIdx]
@@ -469,7 +479,10 @@ internal fun EpisodesMoreOverlay(
                                 FocusRequester.Cancel
                             }
                             val isFirstRailItem = seasonIndex == 0
-                            val isLastRailItem = seasonIndex == seasonNumbers.lastIndex && videos.isEmpty() && !showSeasonWatchedAction
+                            val isLastRailItem = seasonIndex == seasonNumbers.lastIndex &&
+                                !showRatingsMapRailItem &&
+                                videos.isEmpty() &&
+                                !showSeasonWatchedAction
 
                             OverlayRailRow(
                                 label = label,
@@ -487,6 +500,36 @@ internal fun EpisodesMoreOverlay(
                                         if (isFirstRailItem) up = FocusRequester.Cancel
                                         if (isLastRailItem) down = FocusRequester.Cancel
                                         left = FocusRequester.Cancel
+                                        right = rightTarget
+                                    }
+                            )
+                        }
+                    }
+
+                    if (showRatingsMapRailItem) {
+                        item(key = "rail_ratings_map") {
+                            val rightTarget = if (activePane == EpisodesMorePane.EPISODES && episodes.isNotEmpty()) {
+                                targetEpisodeFocusRequester
+                            } else if (videos.isNotEmpty()) {
+                                targetTrailerFocusRequester
+                            } else {
+                                FocusRequester.Cancel
+                            }
+                            OverlayRailRow(
+                                label = "Ratings Map",
+                                countText = "${seasonNumbers.size} season${if (seasonNumbers.size == 1) "" else "s"}",
+                                isSelected = false,
+                                onClick = {
+                                    restoreFocusToRatingsMap = true
+                                    onOpenRatingsMap?.invoke()
+                                },
+                                modifier = Modifier
+                                    .focusRequester(ratingsMapRailFocusRequester)
+                                    .focusProperties {
+                                        left = FocusRequester.Cancel
+                                        if (videos.isEmpty() && !showSeasonWatchedAction) {
+                                            down = FocusRequester.Cancel
+                                        }
                                         right = rightTarget
                                     }
                             )

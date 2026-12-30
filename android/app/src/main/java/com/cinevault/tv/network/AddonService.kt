@@ -303,6 +303,7 @@ object AddonService {
         val streamAddons = addons.filter {
             it.enabled &&
                 it.supportsStreams &&
+                it.supportsIdPrefix(imdbId) &&
                 (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
         }
 
@@ -532,6 +533,7 @@ object AddonService {
         val subtitleAddons = addons.filter {
             it.enabled &&
                 it.supportsSubtitles &&
+                it.supportsIdPrefix(imdbId) &&
                 (it.manifest.types.isEmpty() || it.manifest.types.any { t -> t.equals(stremioType, ignoreCase = true) })
         }
         if (subtitleAddons.isEmpty()) {

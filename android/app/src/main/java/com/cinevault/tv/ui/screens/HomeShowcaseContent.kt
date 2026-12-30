@@ -768,6 +768,7 @@ internal fun TVShowcaseHomeContent(
                 val heroEyebrow = when (category) {
                     HomeCategory.SHOWS -> "SERIES"
                     HomeCategory.MOVIES -> "FILM"
+                    HomeCategory.ANIME -> if (heroItem.resolvedMediaType == MediaType.MOVIE) "ANIME FILM" else "ANIME"
                     HomeCategory.HOME -> if (heroItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM"
                 }
                 CinematicHeroBanner(
@@ -835,6 +836,7 @@ internal fun TVShowcaseHomeContent(
                                 val platformMediaType = when (category) {
                                     HomeCategory.SHOWS -> "tv"
                                     HomeCategory.MOVIES -> "movie"
+                                    HomeCategory.ANIME -> "all"
                                     HomeCategory.HOME -> "all"
                                 }
                                 StreamingPlatformRowTV(

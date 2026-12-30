@@ -53,7 +53,7 @@ class SubtitleAutoSyncAndAudioTest {
         assertTrue(posEst.confidence >= 0.8f)
 
         // External cues are 1.8s later than embedded dialogue -> need -1800ms shift
-        val embeddedEarlier = listOf(8_200L, 23_180L, 40_220L, 58_200L)
+        val embeddedEarlier = listOf(8_200L, 23_180L, 40_220L, 58_200L, 83_190L)
         val negEst = SubtitleAutoSyncEstimator.estimateOffsetMs(embeddedEarlier, external)
         assertNotNull(negEst)
         assertEquals(-1_800L, negEst!!.offsetMs)
@@ -61,8 +61,8 @@ class SubtitleAutoSyncAndAudioTest {
 
     @Test
     fun returnsZeroWhenAlreadyInSyncAndNullOnRandomNoise() {
-        val external = listOf(10_000L, 20_000L, 30_000L, 40_000L)
-        val aligned = listOf(10_050L, 19_960L, 30_080L, 39_950L)
+        val external = listOf(10_000L, 23_000L, 39_000L, 54_000L, 72_000L, 95_000L)
+        val aligned = listOf(10_050L, 22_960L, 39_080L, 53_950L, 72_020L)
         val alignedEst = SubtitleAutoSyncEstimator.estimateOffsetMs(aligned, external)
         assertNotNull(alignedEst)
         assertEquals(0L, alignedEst!!.offsetMs)
@@ -71,8 +71,46 @@ class SubtitleAutoSyncAndAudioTest {
         val noise = listOf(11_100L, 24_700L, 39_200L, 55_900L, 71_300L)
         assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(noise, external))
 
-        // Too few samples returns null
-        assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(listOf(10_000L, 20_000L), external))
+        // Too few samples (< 4) returns null
+        assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(listOf(10_000L, 23_000L, 39_000L), external))
+    }
+
+    @Test
+    fun requiresAllFourMatchesAtMinimumSampleCount() {
+        val external = listOf(10_000L, 25_000L, 42_000L, 60_000L, 85_000L)
+        val fourAligned = listOf(11_500L, 26_480L, 43_520L, 61_510L)
+        val est = SubtitleAutoSyncEstimator.estimateOffsetMs(fourAligned, external)
+        assertNotNull(est)
+        assertEquals(1_500L, est!!.offsetMs)
+        assertEquals(4, est.matchedCount)
+
+        // 3 matching + 1 unrelated cue (< 4 matched) must return null
+        val threeAlignedOneNoise = listOf(11_500L, 26_480L, 43_520L, 73_900L)
+        assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(threeAlignedOneNoise, external))
+    }
+
+    @Test
+    fun centersVotingPlateauToAvoidLeftmostBinBias() {
+        val external = listOf(10_000L, 22_000L, 38_000L, 55_000L, 70_000L)
+        // Deltas: +1400, +1400, +1500, +1500, +1760 -> plateau [1500, 1600], centered around +1500ms
+        val embedded = listOf(11_400L, 23_400L, 39_500L, 56_500L, 71_760L)
+        val est = SubtitleAutoSyncEstimator.estimateOffsetMs(embedded, external)
+        assertNotNull(est)
+        assertEquals(1_500L, est!!.offsetMs)
+        assertEquals(5, est.matchedCount)
+    }
+
+    @Test
+    fun rejectsAmbiguousPeaksAndOffsetsOutsideSearchWindow() {
+        // Periodic cues every 10s produce tied peaks at 0ms, +10s, -10s
+        val periodicExternal = listOf(10_000L, 20_000L, 30_000L, 40_000L, 50_000L, 60_000L, 70_000L)
+        val periodicEmbedded = listOf(20_000L, 30_000L, 40_000L, 50_000L, 60_000L)
+        assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(periodicEmbedded, periodicExternal))
+
+        // Offset of +20s exceeds the ±15s auto-sync search window
+        val external = listOf(10_000L, 25_000L, 42_000L, 60_000L, 85_000L)
+        val shiftedBeyondWindow = external.map { it + 20_000L }
+        assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(shiftedBeyondWindow, external))
     }
 
     @Test
@@ -100,20 +138,21 @@ class SubtitleAutoSyncAndAudioTest {
 
     @Test
     fun handlesTranslatedSubtitleJitterAndSdhNoise() {
-        val external = listOf(10_000L, 22_000L, 38_000L, 55_000L, 70_000L)
-        // 3 dialogue lines shifted by +1.5s with up to ±350ms translation timing jitter, plus 3 unrelated SDH cues
+        val external = listOf(10_000L, 22_000L, 38_000L, 55_000L, 70_000L, 88_000L, 105_000L)
+        // 5 dialogue lines shifted by +1.5s with up to ±220ms translation timing jitter, plus 2 unrelated SDH cues
         val embeddedWithSdh = listOf(
             3_000L,
-            11_800L, // +1800ms (+300 jitter)
-            16_500L, // SDH noise
-            23_180L, // +1180ms (-320 jitter)
+            11_700L, // +1700ms (+200 jitter)
+            23_320L, // +1320ms (-180 jitter)
             29_400L, // SDH noise
-            39_520L  // +1520ms (+20 jitter)
+            39_520L, // +1520ms (+20 jitter)
+            56_650L, // +1650ms (+150 jitter)
+            71_410L  // +1410ms (-90 jitter)
         )
         val est = SubtitleAutoSyncEstimator.estimateOffsetMs(embeddedWithSdh, external)
         assertNotNull(est)
         assertEquals(1_500L, est!!.offsetMs)
-        assertEquals(3, est.matchedCount)
-        assertEquals(6, est.totalSamples)
+        assertEquals(5, est.matchedCount)
+        assertEquals(7, est.totalSamples)
     }
 }

@@ -216,8 +216,10 @@ class CineVaultExoEngine(
     private var cachedExternalCueStartTimesMs: List<Long> = emptyList()
     private var autoSyncProbeJob: Job? = null
     private var autoSyncProbeTargetSub: SubtitleTrackItem? = null
-    private var autoSyncProbeStartSampleCount: Int = 0
+    private var autoSyncProbeFreshSamples: Int = 0
+    @Volatile
     private var isProbingEmbeddedForAutoSync: Boolean = false
+    private var lastObservedEmbeddedCueTexts: Set<String> = emptySet()
     @Volatile
     private var isEmbeddedTextTrackSelected: Boolean = false
 
@@ -300,7 +302,7 @@ class CineVaultExoEngine(
             bypassParallelRam = bypassParallelRam,
             parallelRamSession = parallelRamSession,
             bufferConfig = bufferConfig,
-            subtitleOffsetUsProvider = { subtitleOffsetUs.get() },
+            subtitleOffsetUsProvider = { if (isProbingEmbeddedForAutoSync) 0L else subtitleOffsetUs.get() },
             onTextOutputBound = { output, handler ->
                 textOutputRef = output
                 textOutputHandler = handler
@@ -489,31 +491,55 @@ class CineVaultExoEngine(
             }
 
             override fun onCues(cueGroup: CueGroup) {
-                if (isReleased || cueGroup.cues.isEmpty()) return
-                val hasVisibleCue = cueGroup.cues.any { !it.text.isNullOrBlank() || it.bitmap != null }
-                if (!hasVisibleCue) return
+                if (isReleased) return
+                if (cueGroup.cues.isEmpty()) {
+                    lastObservedEmbeddedCueTexts = emptySet()
+                    return
+                }
+                val currentCueSignature = cueGroup.cues.mapNotNull { cue ->
+                    when {
+                        !cue.text.isNullOrBlank() -> cue.text.toString().trim()
+                        cue.bitmap != null -> "<bmp:${cue.bitmap.hashCode()}>"
+                        else -> null
+                    }
+                }.toSet()
+                if (currentCueSignature.isEmpty()) {
+                    lastObservedEmbeddedCueTexts = emptySet()
+                    return
+                }
                 val observingEmbedded = isEmbeddedTextTrackSelected &&
                     (attachedExternalSubtitle == null || isProbingEmbeddedForAutoSync)
                 if (!observingEmbedded) return
+                val hasNewCueLine = currentCueSignature.any { it !in lastObservedEmbeddedCueTexts }
+                lastObservedEmbeddedCueTexts = currentCueSignature
+                if (!hasNewCueLine) return
                 val posMs = currentPositionMs()
                 if (posMs <= 0L) return
                 // Undo any active SubtitleOffsetRenderer shift so embedded onset reflects true media time
-                val trueMediaPosMs = (posMs - _subtitleOffsetMs.value).coerceAtLeast(0L)
-                val lastRecorded = embeddedCueOnsetsMs.lastOrNull()
-                if (lastRecorded == null || abs(trueMediaPosMs - lastRecorded) >= 400L) {
+                val appliedOffsetMs = if (isProbingEmbeddedForAutoSync) 0L else _subtitleOffsetMs.value
+                val fallbackMediaPosMs = (posMs - appliedOffsetMs).coerceAtLeast(0L)
+                val cuePresMs = cueGroup.presentationTimeUs.takeIf { it != C.TIME_UNSET && it > 0L }?.div(1_000L)
+                val trueMediaPosMs = if (cuePresMs != null && abs(cuePresMs - fallbackMediaPosMs) <= 12_000L) {
+                    cuePresMs
+                } else {
+                    fallbackMediaPosMs
+                }
+                if (embeddedCueOnsetsMs.none { abs(it - trueMediaPosMs) < 250L }) {
                     embeddedCueOnsetsMs.add(trueMediaPosMs)
                     if (embeddedCueOnsetsMs.size > 48) {
                         embeddedCueOnsetsMs.removeAt(0)
                     }
                     if (isProbingEmbeddedForAutoSync) {
-                        val freshCount = embeddedCueOnsetsMs.size - autoSyncProbeStartSampleCount
+                        autoSyncProbeFreshSamples += 1
                         val externalTimes = cachedExternalCueStartTimesMs
-                        if (embeddedCueOnsetsMs.size >= 3 && freshCount >= 2) {
+                        if (embeddedCueOnsetsMs.size >= SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT &&
+                            autoSyncProbeFreshSamples >= 3
+                        ) {
                             val estimate = SubtitleAutoSyncEstimator.estimateOffsetMs(
                                 embeddedOnsetsMs = embeddedCueOnsetsMs,
                                 externalCueStartTimesMs = externalTimes
                             )
-                            if (estimate != null || freshCount >= 6) {
+                            if (estimate != null || autoSyncProbeFreshSamples >= 10) {
                                 completeAutoSyncProbe()
                             }
                         }
@@ -1148,6 +1174,20 @@ class CineVaultExoEngine(
         applySeekImmediate(seconds, revealControls = revealControls)
     }
 
+    fun skipByProgressive(
+        direction: Int,
+        repeatCount: Int,
+        baseStepSeconds: Double = 10.0,
+        showFlash: Boolean = true
+    ) {
+        val step = computeProgressiveSeekStepSeconds(
+            repeatCount = repeatCount,
+            durationSeconds = _durationSeconds.value,
+            baseStepSeconds = baseStepSeconds
+        )
+        skipBy(if (direction >= 0) step else -step, showFlash = showFlash)
+    }
+
     fun skipBy(deltaSeconds: Double, showFlash: Boolean = true) {
         if (isReleased) return
         val dur = _durationSeconds.value
@@ -1458,7 +1498,7 @@ class CineVaultExoEngine(
                 val fmt = group.getTrackFormat(tIdx)
                 val selected = group.isTrackSelected(tIdx)
                 if (selected) anyTextSelected = true
-                if (fmt.id?.startsWith(ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX) == true) {
+                if (isSideloadedExternalTrack(fmt, group)) {
                     sideloadedGroup = group
                     sideloadedTrackIdx = tIdx
                     sideloadedSelected = selected
@@ -1641,11 +1681,28 @@ class CineVaultExoEngine(
     }
 
     fun adjustSubtitleOffsetMs(deltaMs: Long) {
+        if (_isAutoSyncingSubtitles.value || isProbingEmbeddedForAutoSync) {
+            cancelAutoSyncProbe()
+        }
         setSubtitleOffsetMs(_subtitleOffsetMs.value + deltaMs)
     }
 
-    fun resetSubtitleOffset() {
-        setSubtitleOffsetMs(0L)
+    fun resetSubtitleOffset(resetAutoSync: Boolean = true) {
+        if (isReleased) return
+        if (resetAutoSync) {
+            val wasAutoSyncing = _isAutoSyncingSubtitles.value || isProbingEmbeddedForAutoSync
+            val hadOffset = _subtitleOffsetMs.value != 0L
+            cancelAutoSyncProbe()
+            embeddedCueOnsetsMs.clear()
+            autoSyncProbeFreshSamples = 0
+            lastObservedEmbeddedCueTexts = emptySet()
+            setSubtitleOffsetMs(0L)
+            if (wasAutoSyncing || hadOffset) {
+                showStatusBanner("Subtitle sync reset")
+            }
+        } else {
+            setSubtitleOffsetMs(0L)
+        }
     }
 
     private fun refreshCanAutoSyncState() {
@@ -1678,6 +1735,8 @@ class CineVaultExoEngine(
     fun cancelAutoSyncProbe() {
         autoSyncProbeJob?.cancel()
         autoSyncProbeJob = null
+        autoSyncProbeFreshSamples = 0
+        lastObservedEmbeddedCueTexts = emptySet()
         if (isProbingEmbeddedForAutoSync) {
             isProbingEmbeddedForAutoSync = false
             _isAutoSyncingSubtitles.value = false
@@ -1692,19 +1751,36 @@ class CineVaultExoEngine(
         }
     }
 
+    private fun isSideloadedExternalTrack(fmt: Format, group: Tracks.Group): Boolean {
+        if (fmt.id?.contains(ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX) == true) return true
+        if (group.mediaTrackGroup.id.contains(ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX)) return true
+        val ext = attachedExternalSubtitle ?: return false
+        return fmt.label != null && fmt.label == ExternalSubtitleLoader.buildTrackLabel(ext)
+    }
+
     private fun restoreExternalTrackAfterProbe(sub: SubtitleTrackItem) {
-        val extId = "${ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX}${sub.id}"
+        val extIdToken = "${ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX}${sub.id}"
+        val extLabel = ExternalSubtitleLoader.buildTrackLabel(sub)
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-        val extGroup = lastTextGroups.firstOrNull { group ->
-            (0 until group.length).any { idx -> group.getTrackFormat(idx).id == extId }
+        var matchedGroup: Tracks.Group? = null
+        var matchedTrackIdx = -1
+        for (group in lastTextGroups) {
+            val idx = (0 until group.length).firstOrNull { tIdx ->
+                val fmt = group.getTrackFormat(tIdx)
+                fmt.id?.contains(extIdToken) == true ||
+                    group.mediaTrackGroup.id.contains(extIdToken) ||
+                    (fmt.label != null && fmt.label == extLabel)
+            }
+            if (idx != null) {
+                matchedGroup = group
+                matchedTrackIdx = idx
+                break
+            }
         }
-        if (extGroup != null) {
-            val extTrackIdx = (0 until extGroup.length).firstOrNull { idx ->
-                extGroup.getTrackFormat(idx).id == extId
-            } ?: 0
-            builder.setOverrideForType(TrackSelectionOverride(extGroup.mediaTrackGroup, extTrackIdx))
+        if (matchedGroup != null && matchedTrackIdx >= 0) {
+            builder.setOverrideForType(TrackSelectionOverride(matchedGroup.mediaTrackGroup, matchedTrackIdx))
         }
         exoPlayer.trackSelectionParameters = builder.build()
     }
@@ -1712,6 +1788,8 @@ class CineVaultExoEngine(
     private fun completeAutoSyncProbe() {
         autoSyncProbeJob?.cancel()
         autoSyncProbeJob = null
+        autoSyncProbeFreshSamples = 0
+        lastObservedEmbeddedCueTexts = emptySet()
         isProbingEmbeddedForAutoSync = false
         _isAutoSyncingSubtitles.value = false
         val targetSub = autoSyncProbeTargetSub
@@ -1740,7 +1818,7 @@ class CineVaultExoEngine(
         for (group in lastTextGroups) {
             for (tIdx in 0 until group.length) {
                 val fmt = group.getTrackFormat(tIdx)
-                if (fmt.id?.startsWith(ExternalSubtitleLoader.EXT_SUB_TRACK_ID_PREFIX) == true) continue
+                if (isSideloadedExternalTrack(fmt, group)) continue
                 if (!group.isTrackSupported(tIdx)) continue
                 val mime = fmt.sampleMimeType.orEmpty().lowercase(Locale.US)
                 val label = fmt.label.orEmpty().lowercase(Locale.US)
@@ -1810,7 +1888,8 @@ class CineVaultExoEngine(
         }
         autoSyncProbeJob?.cancel()
         autoSyncProbeTargetSub = targetSub
-        autoSyncProbeStartSampleCount = embeddedCueOnsetsMs.size
+        autoSyncProbeFreshSamples = 0
+        lastObservedEmbeddedCueTexts = emptySet()
         isProbingEmbeddedForAutoSync = true
         _isAutoSyncingSubtitles.value = true
         showStatusBanner("Auto-syncing subtitles to dialogue…")
@@ -1823,7 +1902,7 @@ class CineVaultExoEngine(
             .build()
 
         autoSyncProbeJob = scope.launch {
-            delay(22_000L)
+            delay(30_000L)
             if (!isReleased && isProbingEmbeddedForAutoSync) {
                 completeAutoSyncProbe()
             }
@@ -1852,12 +1931,12 @@ class CineVaultExoEngine(
             }
             if (isReleased) return@launch
             val externalTimes = cachedExternalCueStartTimesMs
-            if (externalTimes.size < 3) {
+            if (externalTimes.size < SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT) {
                 showStatusBanner("External subtitle file has too few cues to auto-sync")
                 return@launch
             }
 
-            if (embeddedCueOnsetsMs.size >= 3) {
+            if (embeddedCueOnsetsMs.size >= SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT) {
                 val applied = applyAutoSyncEstimate(externalTimes, showAlreadySyncedToast = true)
                 if (applied) return@launch
             }
@@ -1865,7 +1944,7 @@ class CineVaultExoEngine(
             startEmbeddedAutoSyncProbe(
                 targetSub = currentExt,
                 userInitiated = true,
-                resetSamplesIfNeeded = embeddedCueOnsetsMs.size >= 3
+                resetSamplesIfNeeded = embeddedCueOnsetsMs.size >= SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT
             )
         }
     }
@@ -1906,6 +1985,7 @@ class CineVaultExoEngine(
         cachedExternalSubtitleMime = null
         cachedExternalCueStartTimesMs = emptyList()
         _selectedExternalSubtitleId.value = null
+        resetSubtitleOffset(resetAutoSync = false)
         refreshCanAutoSyncState()
 
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
@@ -1953,6 +2033,10 @@ class CineVaultExoEngine(
                     _selectedExternalSubtitleId.value = attachedExternalSubtitle?.id
                     return@launch
                 }
+                val isSwitchingSub = !fromAutoSelect || attachedExternalSubtitle?.id != sub.id
+                if (isSwitchingSub) {
+                    resetSubtitleOffset(resetAutoSync = false)
+                }
                 val posMs = currentPositionMs()
                 val wasPlaying = exoPlayer.playWhenReady
                 attachedExternalSubtitle = sub
@@ -1986,32 +2070,11 @@ class CineVaultExoEngine(
                 }
                 val autoSynced = autoSyncExternalSubtitles &&
                     _subtitleOffsetMs.value == 0L &&
-                    embeddedCueOnsetsMs.size >= 3 &&
-                    parsedCueTimes.size >= 3 &&
+                    embeddedCueOnsetsMs.size >= SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT &&
+                    parsedCueTimes.size >= SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT &&
                     applyAutoSyncEstimate(parsedCueTimes, showAlreadySyncedToast = false)
                 if (!autoSynced) {
                     showStatusBanner("Subtitles: $displayLang (${sub.addonName})")
-                    if (autoSyncExternalSubtitles &&
-                        _subtitleOffsetMs.value == 0L &&
-                        parsedCueTimes.size >= 3 &&
-                        _subtitleTracks.value.isNotEmpty() &&
-                        wasPlaying
-                    ) {
-                        scope.launch {
-                            delay(600L)
-                            if (!isReleased &&
-                                attachedExternalSubtitle?.id == sub.id &&
-                                _subtitleOffsetMs.value == 0L &&
-                                !_isAutoSyncingSubtitles.value
-                            ) {
-                                startEmbeddedAutoSyncProbe(
-                                    targetSub = sub,
-                                    userInitiated = false,
-                                    resetSamplesIfNeeded = false
-                                )
-                            }
-                        }
-                    }
                 }
             }.onFailure { err ->
                 _selectedExternalSubtitleId.value = attachedExternalSubtitle?.id
@@ -2064,6 +2127,41 @@ class CineVaultExoEngine(
         internal const val SEEK_DEBOUNCE_MS = 380L
         private const val SCRUB_BAR_LINGER_MS = 550L
         private const val CONTROLS_AUTO_HIDE_MS = 5_000L
+
+        internal fun computeProgressiveSeekStepSeconds(
+            repeatCount: Int,
+            durationSeconds: Double,
+            baseStepSeconds: Double = 10.0
+        ): Double {
+            val rawStep = when {
+                repeatCount <= 3 -> baseStepSeconds
+                repeatCount <= 10 -> 30.0
+                repeatCount <= 20 -> 60.0
+                else -> 120.0
+            }
+            val capped = when {
+                durationSeconds > 0.0 && durationSeconds < 1200.0 -> rawStep.coerceAtMost(30.0)
+                durationSeconds > 0.0 && durationSeconds < 3600.0 -> rawStep.coerceAtMost(60.0)
+                else -> rawStep
+            }
+            return capped.coerceAtLeast(baseStepSeconds)
+        }
+
+        internal fun formatSeekDeltaSeconds(deltaSeconds: Int): String {
+            val sign = when {
+                deltaSeconds > 0 -> "+"
+                deltaSeconds < 0 -> "-"
+                else -> ""
+            }
+            val absSec = abs(deltaSeconds)
+            return if (absSec < 60) {
+                "${sign}${absSec}s"
+            } else {
+                val mins = absSec / 60
+                val rem = absSec % 60
+                if (rem == 0) "${sign}${mins}m" else "${sign}${mins}m ${rem}s"
+            }
+        }
 
         internal fun computeNextScrubTargetSeconds(
             currentSeconds: Double,

@@ -62,6 +62,7 @@ import com.cinevault.tv.model.TitleReview
 import com.cinevault.tv.model.VideoItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
+import com.cinevault.tv.network.ImdbIdFallbackHelper
 import com.cinevault.tv.player.SourceFilterEngine
 import com.cinevault.tv.player.TrailerPreviewPlayerHolder
 import com.cinevault.tv.ui.components.PagedMediaSnapshot
@@ -553,9 +554,17 @@ fun DetailScreen(
         sourcePreviewText = "Checking sources…"
         delay(60L)
         val resolvedImdb = prefetchImdbId?.takeIf { it.isNotBlank() }
-            ?: runCatching { tmdb.resolveImdbId(item.id, item.resolvedMediaType) }
+            ?: runCatching {
+                tmdb.resolveImdbId(
+                    tmdbId = item.id,
+                    mediaType = item.resolvedMediaType,
+                    title = resolvedTitle,
+                    year = resolvedYear
+                )
+            }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
+            ?: ImdbIdFallbackHelper.resolveFallbackTmdbContentId(item.id, addons)
         if (resolvedImdb == null) {
             sourcePreviewState = SourcePreviewState.HIDDEN
             sourcePreviewText = null
@@ -1026,7 +1035,6 @@ fun DetailScreen(
     val playFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val castCrewStudiosFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val episodesMoreFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
-    val ratingsMapFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val moreLikeFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val reviewsFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
     val addFocusRequester = remember(uniqueMediaKey) { FocusRequester() }
@@ -1037,7 +1045,6 @@ fun DetailScreen(
     val hasMuteButton = trailerSource != null && !hasPlayerError
     val showSeasonsSection = isTV && seasonNumbers.isNotEmpty()
     val showEpisodesOrTrailersButton = (isTV && showSeasonsSection) || (!isTV && youtubeVideos.isNotEmpty())
-    val showRatingsMapButton = isTV && showSeasonsSection
     val hasActiveOverlay = showEpisodesMoreOverlay ||
         showRatingsMapOverlay ||
         showMoreLikeThisOverlay ||
@@ -1106,19 +1113,15 @@ fun DetailScreen(
         hasActiveOverlay,
         isDetailLoaded,
         showEpisodesOrTrailersButton,
-        showRatingsMapButton,
         hasMuteButton
     ) {
         if (!isRouteActive || hasActiveOverlay) return@LaunchedEffect
-        if ((lastFocusedHeroSlot == "episodes" && !showEpisodesOrTrailersButton && !isDetailLoaded) ||
-            (lastFocusedHeroSlot == "ratingsMap" && !showRatingsMapButton && !isDetailLoaded)
-        ) {
+        if (lastFocusedHeroSlot == "episodes" && !showEpisodesOrTrailersButton && !isDetailLoaded) {
             return@LaunchedEffect
         }
         val expectedSlot = when (lastFocusedHeroSlot) {
             "mute" -> if (hasMuteButton) "mute" else "play"
             "episodes" -> if (showEpisodesOrTrailersButton) "episodes" else "play"
-            "ratingsMap" -> if (showRatingsMapButton) "ratingsMap" else "play"
             else -> lastFocusedHeroSlot
         }
         val targetRequester = when (expectedSlot) {
@@ -1128,7 +1131,6 @@ fun DetailScreen(
             "mute" -> muteFocusRequester
             "cast" -> castCrewStudiosFocusRequester
             "episodes" -> episodesMoreFocusRequester
-            "ratingsMap" -> ratingsMapFocusRequester
             "moreLike" -> moreLikeFocusRequester
             "reviews" -> reviewsFocusRequester
             else -> playFocusRequester
@@ -1167,15 +1169,13 @@ fun DetailScreen(
                 heroFocusGuard.arm("cast")
                 showCastCrewStudiosOverlay = false
             }
+            showRatingsMapOverlay -> {
+                showRatingsMapOverlay = false
+            }
             showEpisodesMoreOverlay -> {
                 lastFocusedHeroSlot = "episodes"
                 heroFocusGuard.arm("episodes")
                 showEpisodesMoreOverlay = false
-            }
-            showRatingsMapOverlay -> {
-                lastFocusedHeroSlot = "ratingsMap"
-                heroFocusGuard.arm("ratingsMap")
-                showRatingsMapOverlay = false
             }
             showMoreLikeThisOverlay -> {
                 lastFocusedHeroSlot = "moreLike"
@@ -1464,7 +1464,6 @@ fun DetailScreen(
             sourcePreviewText = sourcePreviewText,
             sourcePreviewState = sourcePreviewState,
             showEpisodesOrTrailersButton = showEpisodesOrTrailersButton,
-            showRatingsMapButton = showRatingsMapButton,
             addFocusRequester = addFocusRequester,
             likeFocusRequester = likeFocusRequester,
             watchedFocusRequester = watchedFocusRequester,
@@ -1472,7 +1471,6 @@ fun DetailScreen(
             playFocusRequester = playFocusRequester,
             castCrewStudiosFocusRequester = castCrewStudiosFocusRequester,
             episodesMoreFocusRequester = episodesMoreFocusRequester,
-            ratingsMapFocusRequester = ratingsMapFocusRequester,
             moreLikeFocusRequester = moreLikeFocusRequester,
             reviewsFocusRequester = reviewsFocusRequester,
             onHeroFocusChanged = { focused -> hasHeroFocus = focused },
@@ -1502,10 +1500,6 @@ fun DetailScreen(
                 lastFocusedHeroSlot = "episodes"
                 episodesMoreInitialPaneName = (if (isTV) EpisodesMorePane.EPISODES else EpisodesMorePane.TRAILERS).name
                 showEpisodesMoreOverlay = true
-            },
-            onRatingsMapClick = {
-                lastFocusedHeroSlot = "ratingsMap"
-                showRatingsMapOverlay = true
             },
             onMoreLikeThisClick = {
                 lastFocusedHeroSlot = "moreLike"
@@ -1627,47 +1621,12 @@ fun DetailScreen(
         }
 
         AnimatedVisibility(
-            visible = showRatingsMapOverlay,
-            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
-            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
-            modifier = Modifier
-                .fillMaxSize()
-                .focusProperties { canFocus = isRouteActive && showRatingsMapOverlay }
-        ) {
-            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
-                RatingsMapOverlay(
-                    title = resolvedTitle,
-                    year = resolvedYear,
-                    backdropUrl = resolvedArt,
-                    seasonNumbers = seasonNumbers,
-                    seasonEpisodes = ratingsMapSeasons,
-                    isLoading = isLoadingRatingsMap,
-                    watchedEpisodeKeys = watchedEpisodes,
-                    isShowWatched = isTitleWatched,
-                    tmdbId = item.id,
-                    isRouteActive = isRouteActive && showRatingsMapOverlay,
-                    onPlayEpisode = { ep ->
-                        val matchesProgress = activeProgress?.season == ep.seasonNumber &&
-                            activeProgress.episode == ep.episodeNumber &&
-                            activeProgress.progressFraction in 0.02..0.92
-                        launchWatch(
-                            season = ep.seasonNumber,
-                            episode = ep.episodeNumber,
-                            episodeTitle = ep.name,
-                            resumeSeconds = if (matchesProgress) activeProgress?.positionSeconds else null
-                        )
-                    }
-                )
-            }
-        }
-
-        AnimatedVisibility(
             visible = showEpisodesMoreOverlay,
             enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
             exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
             modifier = Modifier
                 .fillMaxSize()
-                .focusProperties { canFocus = isRouteActive && showEpisodesMoreOverlay && activeFullScreenTrailer == null }
+                .focusProperties { canFocus = isRouteActive && showEpisodesMoreOverlay && activeFullScreenTrailer == null && !showRatingsMapOverlay }
         ) {
             CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
             EpisodesMoreOverlay(
@@ -1688,7 +1647,7 @@ fun DetailScreen(
                 watchedEpisodeKeys = watchedEpisodes,
                 isShowWatched = isTitleWatched,
                 tmdbId = item.id,
-                isRouteActive = isRouteActive && showEpisodesMoreOverlay && activeFullScreenTrailer == null,
+                isRouteActive = isRouteActive && showEpisodesMoreOverlay && activeFullScreenTrailer == null && !showRatingsMapOverlay,
                 onMarkSeasonWatched = { seasonNum, watched ->
                     store.markSeasonWatched(
                         tmdbId = item.id,
@@ -1698,6 +1657,11 @@ fun DetailScreen(
                             .map { it.episodeNumber },
                         watched = watched
                     )
+                },
+                onOpenRatingsMap = if (isTV && seasonNumbers.isNotEmpty()) {
+                    { showRatingsMapOverlay = true }
+                } else {
+                    null
                 },
                 onSelectSeason = { seasonNum ->
                     seasonFetchJob?.cancel()
@@ -1753,6 +1717,41 @@ fun DetailScreen(
                     activeFullScreenTrailer = video
                 }
             )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showRatingsMapOverlay,
+            enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = isRouteActive && showRatingsMapOverlay }
+        ) {
+            CompositionLocalProvider(LocalDetailAccent provides resolveDetailActionAccent(detailAmbientColor)) {
+                RatingsMapOverlay(
+                    title = resolvedTitle,
+                    year = resolvedYear,
+                    backdropUrl = resolvedArt,
+                    seasonNumbers = seasonNumbers,
+                    seasonEpisodes = ratingsMapSeasons,
+                    isLoading = isLoadingRatingsMap,
+                    watchedEpisodeKeys = watchedEpisodes,
+                    isShowWatched = isTitleWatched,
+                    tmdbId = item.id,
+                    isRouteActive = isRouteActive && showRatingsMapOverlay,
+                    onPlayEpisode = { ep ->
+                        val matchesProgress = activeProgress?.season == ep.seasonNumber &&
+                            activeProgress.episode == ep.episodeNumber &&
+                            activeProgress.progressFraction in 0.02..0.92
+                        launchWatch(
+                            season = ep.seasonNumber,
+                            episode = ep.episodeNumber,
+                            episodeTitle = ep.name,
+                            resumeSeconds = if (matchesProgress) activeProgress?.positionSeconds else null
+                        )
+                    }
+                )
             }
         }
 

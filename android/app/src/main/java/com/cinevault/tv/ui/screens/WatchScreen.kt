@@ -75,6 +75,7 @@ import com.cinevault.tv.model.StreamItem
 import com.cinevault.tv.model.WatchTarget
 import com.cinevault.tv.network.AddonService
 import com.cinevault.tv.network.FailedAddonInfo
+import com.cinevault.tv.network.ImdbIdFallbackHelper
 import com.cinevault.tv.player.FilteredSourcesResult
 import com.cinevault.tv.player.LastPlayedStreamMatcher
 import com.cinevault.tv.player.SourceFilterEngine
@@ -404,13 +405,18 @@ fun WatchScreen(
         return try {
             var idToUse = resolvedImdb?.takeIf { it.isNotBlank() }
             if (idToUse == null && target.tmdbId > 0) {
-                idToUse = tmdb.resolveImdbId(target.tmdbId, target.mediaType)
+                idToUse = tmdb.resolveImdbId(
+                    tmdbId = target.tmdbId,
+                    mediaType = target.mediaType,
+                    title = target.title,
+                    year = target.year
+                ) ?: ImdbIdFallbackHelper.resolveFallbackTmdbContentId(target.tmdbId, addons)
                 if (!idToUse.isNullOrBlank()) {
                     imdbId = idToUse
                 }
             }
             if (idToUse.isNullOrBlank()) {
-                addonErrors = listOf("Unable to resolve IMDb ID for this title.")
+                addonErrors = listOf("No IMDb ID found for this title, and installed add-ons require an IMDb ID.")
                 isLoadingStreams = false
                 return emptyList()
             }
@@ -518,7 +524,14 @@ fun WatchScreen(
         }
         var currentImdb = imdbId?.takeIf { it.isNotBlank() }
         if (currentImdb == null && target.tmdbId > 0) {
-            currentImdb = runCatching { tmdb.resolveImdbId(target.tmdbId, target.mediaType) }.getOrNull()
+            currentImdb = runCatching {
+                tmdb.resolveImdbId(
+                    tmdbId = target.tmdbId,
+                    mediaType = target.mediaType,
+                    title = target.title,
+                    year = target.year
+                )
+            }.getOrNull() ?: ImdbIdFallbackHelper.resolveFallbackTmdbContentId(target.tmdbId, addons)
             if (!currentImdb.isNullOrBlank()) {
                 imdbId = currentImdb
             }
@@ -585,14 +598,21 @@ fun WatchScreen(
         try {
             var currentImdb = imdbId
             if (currentImdb.isNullOrBlank() && target.tmdbId > 0) {
-                currentImdb = runCatching { tmdb.resolveImdbId(target.tmdbId, target.mediaType) }.getOrNull()
+                currentImdb = runCatching {
+                    tmdb.resolveImdbId(
+                        tmdbId = target.tmdbId,
+                        mediaType = target.mediaType,
+                        title = target.title,
+                        year = target.year
+                    )
+                }.getOrNull() ?: ImdbIdFallbackHelper.resolveFallbackTmdbContentId(target.tmdbId, addons)
                 if (!currentImdb.isNullOrBlank()) {
                     imdbId = currentImdb
                 }
             }
             val resolvedImdb = currentImdb?.takeIf { it.isNotBlank() }
             if (resolvedImdb == null) {
-                addonErrors = listOf("Unable to resolve IMDb ID for this title.")
+                addonErrors = listOf("No IMDb ID found for this title, and installed add-ons require an IMDb ID.")
                 isLoadingStreams = false
                 isInitialStreamFetchInFlight = false
                 pendingAddonCount = 0
@@ -601,7 +621,7 @@ fun WatchScreen(
                     autoLaunchedSession = false
                     awaitingBackupSource = false
                     didCompleteInitialReveal = true
-                    playbackError = "Unable to resolve IMDb ID for this title."
+                    playbackError = "No IMDb ID found for this title, and installed add-ons require an IMDb ID."
                 }
                 return@LaunchedEffect
             }
@@ -936,7 +956,7 @@ fun WatchScreen(
                     },
                     onSaveProgress = { pos, dur ->
                         val snapshot = target.copy(
-                            imdbId = imdbId ?: target.imdbId,
+                            imdbId = (imdbId ?: target.imdbId)?.takeIf { it.startsWith("tt", ignoreCase = true) },
                             season = if (target.mediaType == MediaType.TV) activeStreamSeason else null,
                             episode = if (target.mediaType == MediaType.TV) activeStreamEpisode else null,
                             episodeTitle = activeStreamEpisodeTitle

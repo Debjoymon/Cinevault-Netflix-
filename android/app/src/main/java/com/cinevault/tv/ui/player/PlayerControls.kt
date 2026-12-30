@@ -71,6 +71,7 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Scale
+import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.formatMediaTime
 import com.cinevault.tv.ui.components.CineInteractiveSurface
 import com.cinevault.tv.ui.components.tvFocusHighlight
@@ -374,7 +375,12 @@ internal fun TVSeekBarSection(
                     when (event.nativeKeyEvent.keyCode) {
                         AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                             if (duration > 0.0) {
-                                onSeekDelta(-15.0)
+                                val step = CineVaultExoEngine.computeProgressiveSeekStepSeconds(
+                                    repeatCount = event.nativeKeyEvent.repeatCount,
+                                    durationSeconds = duration,
+                                    baseStepSeconds = 15.0
+                                )
+                                onSeekDelta(-step)
                                 true
                             } else {
                                 false
@@ -382,7 +388,12 @@ internal fun TVSeekBarSection(
                         }
                         AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (duration > 0.0) {
-                                onSeekDelta(15.0)
+                                val step = CineVaultExoEngine.computeProgressiveSeekStepSeconds(
+                                    repeatCount = event.nativeKeyEvent.repeatCount,
+                                    durationSeconds = duration,
+                                    baseStepSeconds = 15.0
+                                )
+                                onSeekDelta(step)
                                 true
                             } else {
                                 false

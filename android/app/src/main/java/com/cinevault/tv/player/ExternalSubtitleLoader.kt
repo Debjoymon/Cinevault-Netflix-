@@ -35,6 +35,9 @@ internal object ExternalSubtitleLoader {
         }
     }
 
+    fun buildTrackLabel(externalSub: SubtitleTrackItem): String =
+        "${SubtitleLanguageHelper.displayName(externalSub.language)} (${externalSub.addonName})"
+
     fun buildSubtitleConfiguration(
         externalSub: SubtitleTrackItem,
         cachedId: String?,
@@ -60,7 +63,7 @@ internal object ExternalSubtitleLoader {
         }
         val normLang = SubtitleLanguageHelper.normalizeCode(externalSub.language)
             ?: externalSub.language.lowercase(Locale.US)
-        val subLabel = "${SubtitleLanguageHelper.displayName(externalSub.language)} (${externalSub.addonName})"
+        val subLabel = buildTrackLabel(externalSub)
         return MediaItem.SubtitleConfiguration.Builder(Uri.parse(targetUri))
             .setId("$EXT_SUB_TRACK_ID_PREFIX${externalSub.id}")
             .setMimeType(mimeType)
