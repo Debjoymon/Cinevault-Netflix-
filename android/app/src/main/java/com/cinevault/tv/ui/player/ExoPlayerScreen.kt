@@ -172,6 +172,7 @@ fun ExoPlayerScreen(
     var sessionPreferSafeAudio by remember(streamUrl) { mutableStateOf(false) }
     var sessionPreferSoftwareAudioCodec by remember(streamUrl) { mutableStateOf(false) }
     var sessionDisableAsyncMediaCodec by remember(streamUrl) { mutableStateOf(false) }
+    var sessionSafeTsExtraction by remember(streamUrl) { mutableStateOf(false) }
     var sessionBypassParallelRam by remember(streamUrl) { mutableStateOf(false) }
     var pendingRecoveryBanner by remember(streamUrl) { mutableStateOf<String?>(null) }
     var pendingStartPosMs by remember(streamUrl) { mutableStateOf<Long?>(null) }
@@ -316,6 +317,7 @@ fun ExoPlayerScreen(
             preferSafeStereoAudio = sessionPreferSafeAudio,
             preferSoftwareAudioCodec = sessionPreferSoftwareAudioCodec,
             disableAsyncMediaCodec = sessionDisableAsyncMediaCodec,
+            safeTsExtractionMode = sessionSafeTsExtraction,
             autoPrepare = false,
             bypassParallelRam = sessionBypassParallelRam || parallelRamSession == null,
             parallelRamSession = if (sessionBypassParallelRam) null else parallelRamSession,
@@ -379,6 +381,8 @@ fun ExoPlayerScreen(
                             runtimeRetryStage = 1
                             sessionDisableLibass = true
                             sessionDisableVideoEffects = true
+                            sessionHdrToSdrOverride = HdrToSdrMode.OFF
+                            sessionSafeTsExtraction = true
                             sessionBypassParallelRam = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true
@@ -392,6 +396,8 @@ fun ExoPlayerScreen(
                             runtimeRetryStage = 2
                             sessionDisableLibass = true
                             sessionDisableVideoEffects = true
+                            sessionHdrToSdrOverride = HdrToSdrMode.OFF
+                            sessionSafeTsExtraction = true
                             sessionBypassParallelRam = true
                             sessionPassthroughOverride = false
                             sessionPreferSafeAudio = true

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -154,7 +155,7 @@ internal fun PlayerControlsOverlay(
             val transportIconSize = if (isCompact) 36.dp else 46.dp
             val playHeroSize = if (isCompact) 72.dp else 88.dp
             val titleFontSize = if (isCompact) 20.sp else 24.sp
-            val actionGap = if (isCompact) 14.dp else 22.dp
+            val actionGap = if (isCompact) 14.dp else 20.dp
             val episodeMetaLine = remember(subtitle, isSeries, currentSeason, currentEpisode) {
                 if (isSeries) {
                     val epName = subtitle?.substringAfter(" · ", missingDelimiterValue = "")?.trim().orEmpty()
@@ -327,6 +328,7 @@ internal fun PlayerControlsOverlay(
 
                 LazyRow(
                     state = actionRowListState,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(actionGap, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier

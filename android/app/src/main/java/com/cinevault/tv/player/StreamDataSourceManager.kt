@@ -174,6 +174,7 @@ class StreamDataSourceManager(
             baseUpstreamFactory
         }
 
+        val storedZipDetectionState = StoredZipDetectionState()
         val m2tsDetectionState = M2tsDetectionState()
         return DataSource.Factory {
             val rawDataSource = runCatching { streamFactory.createDataSource() }
@@ -183,8 +184,13 @@ class StreamDataSourceManager(
             } else {
                 rawDataSource
             }
-            M2tsToTsDataSource(
+            val zipUnwrapped = StoredZipDataSource(
                 delegate = trackedDataSource,
+                detectionState = storedZipDetectionState,
+                primaryStreamUrl = primaryStreamUrl
+            )
+            M2tsToTsDataSource(
+                delegate = zipUnwrapped,
                 detectionState = m2tsDetectionState,
                 primaryStreamUrl = primaryStreamUrl
             )

@@ -958,9 +958,16 @@ class ParallelRamRangeDataSource(
         releaseCurrentPin()
         readingFromRam = false
         val baseSpec = activeDataSpec ?: throw IOException("No active DataSpec for upstream fallback")
+        val fallbackLength = if (baseSpec.length == C.LENGTH_UNSET.toLong() ||
+            bytesRemaining == C.LENGTH_UNSET.toLong()
+        ) {
+            C.LENGTH_UNSET.toLong()
+        } else {
+            bytesRemaining.coerceAtLeast(0L)
+        }
         val fallbackSpec = baseSpec.buildUpon()
             .setPosition(currentPosition)
-            .setLength(baseSpec.length)
+            .setLength(fallbackLength)
             .build()
         openUpstream(fallbackSpec, countActive = true, useResolvedUri = true)
     }

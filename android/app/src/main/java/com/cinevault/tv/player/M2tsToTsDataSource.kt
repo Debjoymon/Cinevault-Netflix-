@@ -222,21 +222,14 @@ internal class M2tsToTsDataSource(
             else -> dataSpec.length
         }
 
-        val rawLength = if (requestedLogicalLen == C.LENGTH_UNSET.toLong()) {
-            C.LENGTH_UNSET.toLong()
-        } else {
-            val endLogicalExclusive = logicalPos + requestedLogicalLen
-            val endPacketExclusive = (endLogicalExclusive + M2tsDetectionState.TS_PACKET_SIZE - 1L) /
-                M2tsDetectionState.TS_PACKET_SIZE
-            val packetCount = (endPacketExclusive - startPacket).coerceAtLeast(1L)
-            val neededRaw = packetCount * M2tsDetectionState.M2TS_PACKET_SIZE
-            val knownRawTotal = detectionState.rawTotalLength
-            if (knownRawTotal > 0L) {
-                minOf(neededRaw, (knownRawTotal - rawStartByte).coerceAtLeast(0L))
-            } else {
-                neededRaw
-            }
-        }
+        val rawLength = computeMappedM2tsRawLength(
+            dataSpecLength = dataSpec.length,
+            logicalPos = logicalPos,
+            requestedLogicalLen = requestedLogicalLen,
+            startPacket = startPacket,
+            rawStartByte = rawStartByte,
+            knownRawTotal = detectionState.rawTotalLength
+        )
 
         val mappedSpec = dataSpec.buildUpon()
             .setPosition(rawStartByte)
@@ -498,14 +491,43 @@ internal class M2tsToTsDataSource(
             return true
         }
 
-        private fun findNextM2tsSync(buf: ByteArray, from: Int, limit: Int): Int {
+        internal fun computeMappedM2tsRawLength(
+            dataSpecLength: Long,
+            logicalPos: Long,
+            requestedLogicalLen: Long,
+            startPacket: Long,
+            rawStartByte: Long,
+            knownRawTotal: Long
+        ): Long {
+            if (dataSpecLength == C.LENGTH_UNSET.toLong() ||
+                requestedLogicalLen == C.LENGTH_UNSET.toLong()
+            ) {
+                return C.LENGTH_UNSET.toLong()
+            }
+            val endLogicalExclusive = logicalPos + requestedLogicalLen
+            val endPacketExclusive = (endLogicalExclusive + M2tsDetectionState.TS_PACKET_SIZE - 1L) /
+                M2tsDetectionState.TS_PACKET_SIZE
+            val packetCount = (endPacketExclusive - startPacket).coerceAtLeast(1L)
+            val neededRaw = packetCount * M2tsDetectionState.M2TS_PACKET_SIZE
+            return if (knownRawTotal > 0L) {
+                minOf(neededRaw, (knownRawTotal - rawStartByte).coerceAtLeast(0L))
+            } else {
+                neededRaw
+            }
+        }
+
+        internal fun findNextM2tsSync(buf: ByteArray, from: Int, limit: Int): Int {
             val stride = M2tsDetectionState.M2TS_PACKET_SIZE
-            val maxScan = limit - M2tsDetectionState.TS_PACKET_SIZE
-            var i = from
+            // Require at least two consecutive 0x47 sync bytes at 192-byte stride so a stray 0x47
+            // payload byte near the buffer tail never triggers a false-positive misaligned packet.
+            val maxScan = limit - stride - 1
+            var i = from.coerceAtLeast(0)
             while (i <= maxScan) {
-                if (buf[i] == M2tsDetectionState.TS_SYNC_BYTE) {
-                    val next = i + stride
-                    if (next >= limit || buf[next] == M2tsDetectionState.TS_SYNC_BYTE) {
+                if (buf[i] == M2tsDetectionState.TS_SYNC_BYTE &&
+                    buf[i + stride] == M2tsDetectionState.TS_SYNC_BYTE
+                ) {
+                    val next2 = i + stride * 2
+                    if (next2 >= limit || buf[next2] == M2tsDetectionState.TS_SYNC_BYTE) {
                         return i
                     }
                 }

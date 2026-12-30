@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -52,6 +53,7 @@ internal fun buildWiredExoPlayer(
     preferSafeStereoAudio: Boolean,
     preferSoftwareAudioCodec: Boolean,
     disableAsyncMediaCodec: Boolean,
+    safeTsExtractionMode: Boolean = false,
     bypassParallelRam: Boolean,
     parallelRamSession: ParallelRamSession?,
     bufferConfig: ExoBufferConfig,
@@ -165,6 +167,10 @@ internal fun buildWiredExoPlayer(
                 baseTextRenderers
             )
             for (renderer in baseTextRenderers) {
+                if (renderer is TextRenderer) {
+                    @Suppress("DEPRECATION")
+                    renderer.experimentalSetLegacyDecodingEnabled(true)
+                }
                 out.add(
                     SubtitleOffsetRenderer(
                         delegate = renderer,
@@ -268,13 +274,20 @@ internal fun buildWiredExoPlayer(
 
     val loadErrorHandlingPolicy = ResilientLoadErrorHandlingPolicy(8)
 
+    // Blu-ray M2TS H.264/HEVC streams already include mandatory Access Unit Delimiters (AUDs).
+    // Avoid FLAG_DETECT_ACCESS_UNITS (splits multi-slice Blu-ray frames & triggers Media3 1.8.0
+    // ReorderingBufferQueue IAE on un-timestamped SEI) and FLAG_ALLOW_NON_IDR_KEYFRAMES (feeds
+    // open-GOP non-IDR references into hardware decoders, causing ERROR_CODE_FAILED_RUNTIME_CHECK).
+    val tsExtractorFlags = if (safeTsExtractionMode) {
+        0
+    } else {
+        DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+    }
+    val tsTimestampSearchBytes = 4096 * 188
+
     val baseExtractorsFactory = DefaultExtractorsFactory()
-        .setTsExtractorFlags(
-            DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
-                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-        )
-        .setTsExtractorTimestampSearchBytes(2048 * 188)
+        .setTsExtractorFlags(tsExtractorFlags)
+        .setTsExtractorTimestampSearchBytes(tsTimestampSearchBytes)
 
     var wiredAssHandler: AssHandler? = null
     var wiredRenderersFactory: RenderersFactory = renderersFactory
@@ -289,12 +302,8 @@ internal fun buildWiredExoPlayer(
             }
             val candidateParserFactory = AssSubtitleParserFactory(handler)
             val candidateExtractors = DefaultExtractorsFactory()
-                .setTsExtractorFlags(
-                    DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
-                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                        DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-                )
-                .setTsExtractorTimestampSearchBytes(2048 * 188)
+                .setTsExtractorFlags(tsExtractorFlags)
+                .setTsExtractorTimestampSearchBytes(tsTimestampSearchBytes)
                 .withAssMkvSupport(candidateParserFactory, handler)
             val candidateMediaSource = DefaultMediaSourceFactory(dataSourceFactory, candidateExtractors)
                 .setSubtitleParserFactory(candidateParserFactory)

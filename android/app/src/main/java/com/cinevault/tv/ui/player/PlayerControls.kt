@@ -138,44 +138,59 @@ internal fun NetflixActionButton(
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
+    val buttonSize = if (isCompact) 40.dp else 46.dp
+    val iconSize = if (isCompact) 20.dp else 23.dp
     CineInteractiveSurface(
         onClick = onClick,
-        shape = shape,
-        containerColor = Color.Transparent,
-        focusedContainerColor = Color.White.copy(alpha = 0.16f),
-        borderWidth = if (isFocused) 1.5.dp else 0.dp,
-        borderColor = if (isFocused) Color.White else Color.Transparent,
+        shape = CircleShape,
+        containerColor = if (isHighlighted) {
+            Color.White.copy(alpha = 0.12f)
+        } else {
+            Color.White.copy(alpha = 0.06f)
+        },
+        focusedContainerColor = Color.White.copy(alpha = 0.22f),
+        borderWidth = when {
+            isFocused -> 1.5.dp
+            isHighlighted -> 1.dp
+            else -> 0.dp
+        },
+        borderColor = when {
+            isFocused -> Color.White
+            isHighlighted -> CineAccentRed.copy(alpha = 0.70f)
+            else -> Color.Transparent
+        },
         glowColor = Color.Transparent,
-        focusedScale = 1.05f,
+        focusedScale = 1.12f,
         focusedElevation = 0.dp,
         restingElevation = 0.dp,
-        cornerRadius = 8.dp,
+        isCircle = true,
         pulseGlow = false,
         onFocusStateChange = { focused ->
             isFocused = focused
             if (focused) onFocused?.invoke()
         },
-        modifier = modifier
+        modifier = modifier.size(buttonSize)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier.padding(horizontal = if (isCompact) 8.dp else 10.dp, vertical = 8.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = text,
                 tint = if (isHighlighted && !isFocused) CineAccentRed else Color.White,
-                modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
+                modifier = Modifier.size(iconSize)
             )
-            Text(
-                text = text,
-                color = Color.White,
-                fontSize = if (isCompact) 12.sp else 14.sp,
-                fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 1
-            )
+            if (isHighlighted) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (isCompact) 4.dp else 5.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(CineAccentRed)
+                )
+            }
         }
     }
 }
