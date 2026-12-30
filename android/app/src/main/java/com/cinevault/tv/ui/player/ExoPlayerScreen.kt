@@ -398,7 +398,7 @@ fun ExoPlayerScreen(
                             sessionDisableVideoEffects = true
                             sessionHdrToSdrOverride = HdrToSdrMode.OFF
                             sessionBypassParallelRam = true
-                            sessionPassthroughOverride = false
+                            sessionOutputModeOverride = AudioOutputMode.STEREO
                             sessionPreferSafeAudio = true
                             sessionDisableAsyncMediaCodec = true
                             requestEngineRestart(
@@ -412,7 +412,7 @@ fun ExoPlayerScreen(
                             sessionDisableVideoEffects = true
                             sessionHdrToSdrOverride = HdrToSdrMode.OFF
                             sessionBypassParallelRam = true
-                            sessionPassthroughOverride = false
+                            sessionOutputModeOverride = AudioOutputMode.STEREO
                             sessionPreferSafeAudio = true
                             sessionPreferSoftwareAudioCodec = true
                             sessionDisableAsyncMediaCodec = true
