@@ -300,7 +300,8 @@ fun WatchScreen(
                     direct,
                     sourceFilterConfig.copy(
                         excludedTags = emptySet(),
-                        excludedSources = emptySet()
+                        excludedSources = emptySet(),
+                        hideUnknownFormatSources = false
                     )
                 )
             } else {
@@ -366,7 +367,8 @@ fun WatchScreen(
                 direct,
                 sourceFilterConfig.copy(
                     excludedTags = emptySet(),
-                    excludedSources = emptySet()
+                    excludedSources = emptySet(),
+                    hideUnknownFormatSources = false
                 )
             )
         } else {

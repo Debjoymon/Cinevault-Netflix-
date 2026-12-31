@@ -465,4 +465,134 @@ class SourceFilterEngineTest {
             )
         )
     }
+
+    @Test
+    fun queryParamsAndDoubleEncodedExtensions_areDetectedAndHardBlocked() {
+        assertEquals(
+            "MKV",
+            SourceFilterEngine.extractContainerFormat(
+                url = "https://debrid.example/stream?token=1&filename=Movie.2024.1080p.mkv",
+                fileName = null,
+                title = "1080p",
+                subtitle = "3.2 GB"
+            )
+        )
+        assertEquals(
+            "MKV",
+            SourceFilterEngine.extractContainerFormat(
+                url = "https://debrid.example/download/Movie.2024%252Emkv",
+                fileName = null,
+                title = "1080p",
+                subtitle = "3.2 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://debrid.example/stream?file=Movie.2024.zip",
+                fileName = null,
+                title = "4K",
+                subtitle = "45 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://debrid.example/stream?name=00800.m2ts",
+                fileName = null,
+                title = "4K",
+                subtitle = "55 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://debrid.example/stream/Movie.2024%2Ezip",
+                fileName = null,
+                title = "4K",
+                subtitle = "45 GB"
+            )
+        )
+    }
+
+    @Test
+    fun nonDottedContainerTokens_andHardBlockedDiscTokens_behaveAccurately() {
+        assertEquals(
+            "MKV",
+            SourceFilterEngine.extractContainerFormat(
+                url = "https://comet.example/resolve/abc",
+                fileName = null,
+                title = "Comet 1080p",
+                subtitle = "2.4 GB | MKV | HEVC"
+            )
+        )
+        assertEquals(
+            "MP4",
+            SourceFilterEngine.extractContainerFormat(
+                url = "https://comet.example/resolve/def",
+                fileName = "Movie 2024 [MP4]",
+                title = "1080p",
+                subtitle = "1.9 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/1",
+                fileName = null,
+                title = "4K BDMV Remux",
+                subtitle = "60 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/2",
+                fileName = "Movie.2024.DVD9",
+                title = "DVD9",
+                subtitle = "7.5 GB"
+            )
+        )
+        assertTrue(
+            SourceFilterEngine.isUnsupportedOrNonVideoRaw(
+                url = "https://comet.example/resolve/3",
+                fileName = "Movie.2024.WMV",
+                title = "WMV",
+                subtitle = "1.5 GB"
+            )
+        )
+    }
+
+    @Test
+    fun filterAndSort_hidesUnknownFormatsByDefaultAndRevealsOnShowAll() {
+        val verifiedMkv = makeStream(
+            id = "mkv",
+            url = "https://cdn.example.com/movie.mkv",
+            title = "Movie 1080p",
+            sizeBytes = 5_000L
+        )
+        val opaqueUnknown = makeStream(
+            id = "unknown",
+            url = "https://comet.example/resolve/opaque-token",
+            title = "Comet 1080p",
+            subtitle = "1080p WEB-DL English 4.5 GB",
+            sizeBytes = 4_500L
+        )
+        val hardBlockedZip = makeStream(
+            id = "zip",
+            url = "https://cdn.example.com/movie.zip",
+            title = "Movie 4K",
+            subtitle = "Movie.2024.zip",
+            sizeBytes = 40_000L
+        )
+
+        val defaultResult = SourceFilterEngine.filterAndSort(
+            listOf(verifiedMkv, opaqueUnknown, hardBlockedZip),
+            SourceFilterConfig()
+        )
+        assertEquals(listOf("mkv"), defaultResult.matched.map { it.id })
+        assertEquals(1, defaultResult.excludedCount)
+
+        val showAllResult = SourceFilterEngine.filterAndSort(
+            listOf(verifiedMkv, opaqueUnknown, hardBlockedZip),
+            SourceFilterConfig(hideUnknownFormatSources = false)
+        )
+        assertEquals(listOf("mkv", "unknown"), showAllResult.matched.map { it.id })
+        assertEquals(0, showAllResult.excludedCount)
+    }
 }

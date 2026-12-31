@@ -104,6 +104,19 @@ internal fun LazyListScope.settingsSourcesSection(
         )
     }
 
+    item(key = "sources_hide_unknown_format") {
+        SettingsSwitchRow(
+            title = "Only show verified video formats",
+            description = if (sourceFilterConfig.hideUnknownFormatSources) {
+                "Hides sources without a confirmed ExoPlayer format (MKV, MP4, AVI, WEBM, MOV, TS, HLS, DASH). Use Show all in the player to view them."
+            } else {
+                "Shows all playable sources including links with unknown file extensions"
+            },
+            checked = sourceFilterConfig.hideUnknownFormatSources,
+            onCheckedChange = { enabled -> sourceFilterStore.setHideUnknownFormatSources(enabled) }
+        )
+    }
+
     item(key = "sources_sort_order") {
         var showSortDialog by remember { mutableStateOf(false) }
         val rowFocus = remember { FocusRequester() }
@@ -275,7 +288,8 @@ internal fun LazyListScope.settingsSourcesSection(
         sourceFilterConfig.excludedSources.isNotEmpty() ||
         sourceFilterConfig.preferredLanguages.isNotEmpty() ||
         sourceFilterConfig.sortPriority != SourceSortPriority.BIGGEST_SIZE ||
-        !sourceFilterConfig.preloadSourcesOnDetail
+        !sourceFilterConfig.preloadSourcesOnDetail ||
+        !sourceFilterConfig.hideUnknownFormatSources
 
     item(key = "sources_live_summary") {
         var summaryFocused by remember { mutableStateOf(false) }
@@ -285,6 +299,9 @@ internal fun LazyListScope.settingsSourcesSection(
             sourceFilterConfig.preferredLanguages.joinToString(" → ") + " → Others"
         }
         val exclParts = buildList {
+            if (sourceFilterConfig.hideUnknownFormatSources) {
+                add("Unknown formats")
+            }
             if (sourceFilterConfig.excludedTags.isNotEmpty()) {
                 add(sourceFilterConfig.excludedTags.joinToString(", ") { it.label })
             }

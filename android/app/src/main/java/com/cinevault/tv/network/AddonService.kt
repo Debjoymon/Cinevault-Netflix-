@@ -1069,8 +1069,12 @@ object AddonService {
 
     private fun parseRawStream(raw: RawStream, addonName: String, index: Int): ParsedStream {
         val primaryTitle = raw.name?.trim()?.takeIf { it.isNotEmpty() } ?: addonName
-        val detailText = (raw.title ?: raw.description ?: "").trim()
-        val combined = "$primaryTitle $detailText ${raw.url.orEmpty()}"
+        val detailText = listOfNotNull(
+            raw.title?.trim()?.takeIf { it.isNotEmpty() },
+            raw.description?.trim()?.takeIf { it.isNotEmpty() }
+        ).distinct().joinToString("\n")
+        val hintFilenameRaw = raw.behaviorHints?.filename?.trim().orEmpty()
+        val combined = "$primaryTitle $detailText $hintFilenameRaw ${raw.url.orEmpty()}"
         val lower = combined.lowercase()
 
         val streamUrl = raw.url?.trim()?.takeIf { it.isNotBlank() }
@@ -1170,7 +1174,7 @@ object AddonService {
             fileName = fileName,
             title = primaryTitle,
             subtitle = detailText
-        )
+        ) ?: if (isHLS) "HLS" else null
         val blockedHeaders = setOf("host", "content-length", "range", "connection", "accept-encoding")
         val safeHeaders = raw.behaviorHints?.proxyHeaders?.request
             ?.entries

@@ -79,7 +79,8 @@ data class SourceFilterConfig(
     val excludedSources: Set<String> = emptySet(),
     val preferredLanguages: List<String> = emptyList(),
     val sortPriority: SourceSortPriority = SourceSortPriority.BIGGEST_SIZE,
-    val preloadSourcesOnDetail: Boolean = true
+    val preloadSourcesOnDetail: Boolean = true,
+    val hideUnknownFormatSources: Boolean = true
 )
 
 @Immutable
@@ -114,13 +115,15 @@ class SourceFilterStore(context: Context) {
 
         val sortPriority = SourceSortPriority.fromPref(prefs.getString(KEY_SORT_PRIORITY, null))
         val preloadOnDetail = prefs.getBoolean(KEY_PRELOAD_SOURCES_ON_DETAIL, true)
+        val hideUnknownFormats = prefs.getBoolean(KEY_HIDE_UNKNOWN_FORMAT_SOURCES, true)
 
         return SourceFilterConfig(
             excludedTags = excluded,
             excludedSources = excludedSources,
             preferredLanguages = langs,
             sortPriority = sortPriority,
-            preloadSourcesOnDetail = preloadOnDetail
+            preloadSourcesOnDetail = preloadOnDetail,
+            hideUnknownFormatSources = hideUnknownFormats
         )
     }
 
@@ -134,6 +137,7 @@ class SourceFilterStore(context: Context) {
             .putString(KEY_PREFERRED_LANGS, next.preferredLanguages.joinToString(","))
             .putString(KEY_SORT_PRIORITY, next.sortPriority.prefValue)
             .putBoolean(KEY_PRELOAD_SOURCES_ON_DETAIL, next.preloadSourcesOnDetail)
+            .putBoolean(KEY_HIDE_UNKNOWN_FORMAT_SOURCES, next.hideUnknownFormatSources)
             .apply()
     }
 
@@ -192,6 +196,10 @@ class SourceFilterStore(context: Context) {
         update { it.copy(preloadSourcesOnDetail = enabled) }
     }
 
+    fun setHideUnknownFormatSources(enabled: Boolean) {
+        update { it.copy(hideUnknownFormatSources = enabled) }
+    }
+
     fun resetAll() {
         update { SourceFilterConfig() }
     }
@@ -203,6 +211,7 @@ class SourceFilterStore(context: Context) {
         private const val KEY_PREFERRED_LANGS = "preferred_languages"
         private const val KEY_SORT_PRIORITY = "sort_priority"
         private const val KEY_PRELOAD_SOURCES_ON_DETAIL = "preload_sources_on_detail"
+        private const val KEY_HIDE_UNKNOWN_FORMAT_SOURCES = "hide_unknown_format_sources"
     }
 }
 
@@ -252,6 +261,36 @@ object SourceFilterEngine {
         option = RegexOption.IGNORE_CASE
     )
     private val TS_TAIL_EXT_REGEX = Regex("(?<!hd)\\.ts$", RegexOption.IGNORE_CASE)
+    private val HARD_BLOCKED_TOKEN_REGEX = Regex(
+        pattern = "(?<![a-z0-9])(?:m2ts|bdmv|bd-?iso|dvd-?iso|dvd5|dvd9|dvd-?r|vob|rmvb|wmv|asf|ogm|ogv|f4v|wtv|mxf)(?![a-z0-9])",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NON_DOTTED_CONTAINER_TOKEN_REGEX = Regex(
+        pattern = "(?<![a-z0-9])(mkv|matroska|mp4|m4v|webm|avi|m3u8|hls|mpd)(?![a-z0-9])",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val QUERY_FILENAME_PARAM_REGEX = Regex(
+        pattern = "(?:^|[&;\\s])(?:filename|file|name|title)=[\"]?([^&;\"\\r\\n]+)",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private fun decodeUrlSafely(raw: String): String {
+        var cur = raw
+        repeat(2) {
+            val next = runCatching { URLDecoder.decode(cur, "UTF-8") }.getOrDefault(cur)
+            if (next == cur) return cur
+            cur = next
+        }
+        return cur
+    }
+
+    private fun extractQueryFilenameValues(decodedQuery: String): List<String> {
+        if (decodedQuery.isBlank()) return emptyList()
+        return QUERY_FILENAME_PARAM_REGEX.findAll(decodedQuery)
+            .map { it.groupValues[1].trim().substringAfterLast('/').substringAfterLast('\\').trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+    }
 
     private val SIZE_PARSE_REGEX = Regex("(\\d+(?:[.,]\\d+)?)\\s*(TiB|TB|GiB|GB|MiB|MB|KiB|KB)\\b", RegexOption.IGNORE_CASE)
 
@@ -427,24 +466,36 @@ object SourceFilterEngine {
         val rawUrlPath = url
             ?.substringBefore('?')
             ?.substringBefore('#')
-            ?.let { path -> runCatching { URLDecoder.decode(path, "UTF-8") }.getOrDefault(path) }
+            ?.let(::decodeUrlSafely)
             .orEmpty()
+        val rawUrlQuery = url
+            ?.takeIf { it.contains('?') }
+            ?.substringAfter('?')
+            ?.substringBefore('#')
+            ?.let(::decodeUrlSafely)
+            .orEmpty()
+        val queryFileNames = extractQueryFilenameValues(rawUrlQuery)
         val urlTail = rawUrlPath.substringAfterLast('/')
         val cleanFileName = fileName?.trim().orEmpty()
         val combinedMeta = "${title.orEmpty()} ${subtitle.orEmpty()} $cleanFileName"
 
         // Always reject archives (.zip, .rar, .7z, .iso), Blu-ray M2TS/BDMV, and torrent/pack hints.
         if (HARD_BLOCKED_CONTAINER_EXT_REGEX.containsMatchIn(rawUrlPath) ||
+            HARD_BLOCKED_CONTAINER_EXT_REGEX.containsMatchIn(rawUrlQuery) ||
             HARD_BLOCKED_CONTAINER_EXT_REGEX.containsMatchIn(combinedMeta) ||
+            HARD_BLOCKED_TOKEN_REGEX.containsMatchIn(combinedMeta) ||
+            HARD_BLOCKED_TOKEN_REGEX.containsMatchIn(rawUrlPath) ||
+            HARD_BLOCKED_TOKEN_REGEX.containsMatchIn(rawUrlQuery) ||
             UNSUPPORTED_PACK_HINT_REGEX.containsMatchIn(combinedMeta)
         ) {
             return true
         }
 
-        // Reject explicit non-video file extensions at the end of the URL path,
+        // Reject explicit non-video file extensions at the end of the URL path, query filename params,
         // and use the release-token-safe regex on filename so extensionless titles
         // like "Movie.2024.1080p.WEB-DL.AAC" or "Movie.2024.Multi.Sub" are kept.
         if (NON_VIDEO_END_EXT_REGEX.containsMatchIn(urlTail) ||
+            queryFileNames.any { qName -> NON_VIDEO_END_EXT_REGEX.containsMatchIn(qName) } ||
             META_LINE_NON_VIDEO_END_EXT_REGEX.containsMatchIn(cleanFileName)
         ) {
             return true
@@ -481,7 +532,7 @@ object SourceFilterEngine {
     }
 
     private fun containerLabelForExt(ext: String): String? = when (ext.lowercase(Locale.US)) {
-        "mkv" -> "MKV"
+        "mkv", "matroska" -> "MKV"
         "mp4" -> "MP4"
         "m4v" -> "M4V"
         "avi" -> "AVI"
@@ -490,7 +541,7 @@ object SourceFilterEngine {
         "ts" -> "TS"
         "flv" -> "FLV"
         "3gp" -> "3GP"
-        "m3u8" -> "HLS"
+        "m3u8", "hls" -> "HLS"
         "mpd" -> "DASH"
         else -> null
     }
@@ -512,8 +563,15 @@ object SourceFilterEngine {
         val rawUrlPath = url
             ?.substringBefore('?')
             ?.substringBefore('#')
-            ?.let { path -> runCatching { URLDecoder.decode(path, "UTF-8") }.getOrDefault(path) }
+            ?.let(::decodeUrlSafely)
             .orEmpty()
+        val rawUrlQuery = url
+            ?.takeIf { it.contains('?') }
+            ?.substringAfter('?')
+            ?.substringBefore('#')
+            ?.let(::decodeUrlSafely)
+            .orEmpty()
+        val queryFileNames = extractQueryFilenameValues(rawUrlQuery)
         val urlTail = rawUrlPath.substringAfterLast('/')
         if (urlTail.isNotEmpty()) {
             val urlExt = EXPLICIT_TAIL_EXT_REGEX.find(urlTail)?.groupValues?.getOrNull(1)
@@ -521,12 +579,18 @@ object SourceFilterEngine {
                 containerLabelForExt(urlExt)?.let { return it }
             }
         }
+        for (qName in queryFileNames) {
+            val qExt = EXPLICIT_TAIL_EXT_REGEX.find(qName)?.groupValues?.getOrNull(1)
+            if (qExt != null) {
+                containerLabelForExt(qExt)?.let { return it }
+            }
+        }
 
         val metaLines = listOfNotNull(title, subtitle)
             .flatMap { it.lineSequence().map { line -> line.trim() }.toList() }
             .filter { it.isNotEmpty() }
 
-        // Check unambiguous container extensions anywhere in filename, decoded URL, or metadata lines.
+        // Check unambiguous container extensions anywhere in filename, decoded URL/query, or metadata lines.
         if (cleanFileName.isNotEmpty()) {
             UNAMBIGUOUS_CONTAINER_EXT_REGEX.find(cleanFileName)?.groupValues?.getOrNull(1)
                 ?.let { containerLabelForExt(it) }
@@ -534,6 +598,11 @@ object SourceFilterEngine {
         }
         if (rawUrlPath.isNotEmpty()) {
             UNAMBIGUOUS_CONTAINER_EXT_REGEX.find(rawUrlPath)?.groupValues?.getOrNull(1)
+                ?.let { containerLabelForExt(it) }
+                ?.let { return it }
+        }
+        if (rawUrlQuery.isNotEmpty()) {
+            UNAMBIGUOUS_CONTAINER_EXT_REGEX.find(rawUrlQuery)?.groupValues?.getOrNull(1)
                 ?.let { containerLabelForExt(it) }
                 ?.let { return it }
         }
@@ -546,6 +615,18 @@ object SourceFilterEngine {
         // Only detect .ts at the very end of a trimmed metadata line (and not .hdts) to avoid Telesync false positives.
         if (metaLines.any { line -> TS_TAIL_EXT_REGEX.containsMatchIn(line) }) {
             return "TS"
+        }
+
+        // Check standalone non-dotted container tokens (e.g. "2.4 GB | MKV | HEVC", "[MP4]", "HLS").
+        if (cleanFileName.isNotEmpty()) {
+            NON_DOTTED_CONTAINER_TOKEN_REGEX.find(cleanFileName)?.groupValues?.getOrNull(1)
+                ?.let { containerLabelForExt(it) }
+                ?.let { return it }
+        }
+        for (line in metaLines) {
+            NON_DOTTED_CONTAINER_TOKEN_REGEX.find(line)?.groupValues?.getOrNull(1)
+                ?.let { containerLabelForExt(it) }
+                ?.let { return it }
         }
 
         return null
@@ -575,6 +656,20 @@ object SourceFilterEngine {
         var excludedCount = 0
 
         supportedStreams.forEachIndexed { originalIndex, stream ->
+            if (config.hideUnknownFormatSources) {
+                val hasKnownFormat = !stream.containerFormat.isNullOrBlank() ||
+                    stream.isHLS ||
+                    extractContainerFormat(
+                        url = stream.url,
+                        fileName = stream.fileName,
+                        title = stream.title,
+                        subtitle = stream.subtitle
+                    ) != null
+                if (!hasKnownFormat) {
+                    excludedCount += 1
+                    return@forEachIndexed
+                }
+            }
             if (hasExcludedSources && extractSourceName(stream).lowercase(Locale.US) in excludedSourceKeys) {
                 excludedCount += 1
                 return@forEachIndexed
