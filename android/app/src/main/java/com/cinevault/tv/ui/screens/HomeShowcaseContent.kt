@@ -920,7 +920,7 @@ internal fun TVShowcaseHomeContent(
                                     HomeCategory.ANIME -> "all"
                                     HomeCategory.HOME -> "all"
                                 }
-                                val onTapPlatformStable = remember(row.id, rowIndex) {
+                                val onTapPlatformStable: (Int) -> Unit = remember(row.id, rowIndex) {
                                     { col: Int ->
                                         runCatching { stageFocusRequester.requestFocus() }
                                         isHeroActive = false
@@ -932,6 +932,7 @@ internal fun TVShowcaseHomeContent(
                                             activeRowByCategory[latestCategory] = rowIndex
                                             selectedColByRowId[liveRow.id] = col
                                         }
+                                        Unit
                                     }
                                 }
                                 StreamingPlatformRowTV(
@@ -951,7 +952,7 @@ internal fun TVShowcaseHomeContent(
                                     onTapPlatform = onTapPlatformStable
                                 )
                             } else if (row.isContinueWatching) {
-                                val onTapContinueStable = remember(row.id, rowIndex) {
+                                val onTapContinueStable: (Int) -> Unit = remember(row.id, rowIndex) {
                                     { col: Int ->
                                         runCatching { stageFocusRequester.requestFocus() }
                                         isHeroActive = false
@@ -963,6 +964,7 @@ internal fun TVShowcaseHomeContent(
                                             activeRowByCategory[latestCategory] = rowIndex
                                             selectedColByRowId[liveRow.id] = col
                                         }
+                                        Unit
                                     }
                                 }
                                 val onLongPressContinueStable = remember(row.id, rowIndex) {
@@ -993,7 +995,7 @@ internal fun TVShowcaseHomeContent(
                                     onLongPressCard = onLongPressContinueStable
                                 )
                             } else {
-                                val onTapShowcaseStable = remember(row.id, rowIndex) {
+                                val onTapShowcaseStable: (Int) -> Unit = remember(row.id, rowIndex) {
                                     { col: Int ->
                                         runCatching { stageFocusRequester.requestFocus() }
                                         isHeroActive = false
@@ -1011,6 +1013,7 @@ internal fun TVShowcaseHomeContent(
                                                 latestOnLoadMoreRow(liveRow.slotSlug)
                                             }
                                         }
+                                        Unit
                                     }
                                 }
                                 val onLongPressShowcaseStable = remember(row.id, rowIndex) {

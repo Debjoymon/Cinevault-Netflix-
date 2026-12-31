@@ -1623,7 +1623,7 @@ private fun PlatformShowcaseStage(
                             }
                             val latestHomeRows by rememberUpdatedState(homeRows)
                             val latestSafeActiveRow by rememberUpdatedState(safeActiveRow)
-                            val onTapPlatformRowCard = remember(row.id, rowIdx) {
+                            val onTapPlatformRowCard: (Int) -> Unit = remember(row.id, rowIdx) {
                                 { col: Int ->
                                     runCatching { stageFocusRequester.requestFocus() }
                                     onHeroActiveChange(false)
@@ -1640,6 +1640,7 @@ private fun PlatformShowcaseStage(
                                             onLoadMoreRow(slug)
                                         }
                                     }
+                                    Unit
                                 }
                             }
                             ShowcaseRowTV(
