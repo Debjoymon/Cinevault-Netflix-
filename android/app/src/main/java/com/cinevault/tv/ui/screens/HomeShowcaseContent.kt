@@ -90,7 +90,7 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private const val HERO_MAX_ROTATION_ITEMS = 6
-private const val HERO_AUTO_ROTATE_MS = 7000L
+private const val HERO_AUTO_ROTATE_MS = 9000L
 
 private data class ShowcasePersistSignal(
     val category: HomeCategory,
@@ -514,6 +514,7 @@ internal fun TVShowcaseHomeContent(
     val latestOnLongPressItem by rememberUpdatedState(onLongPressItem)
     val latestHeroItem by rememberUpdatedState(heroItem)
     val latestHeroIndex by rememberUpdatedState(safeHeroIndex)
+    val latestHeroCount by rememberUpdatedState(resolvedHeroItems.size)
 
     var selectPressed by remember { mutableStateOf(false) }
     var longPressTriggered by remember { mutableStateOf(false) }
@@ -672,12 +673,22 @@ internal fun TVShowcaseHomeContent(
                                     }
                                     event.key == Key.DirectionLeft -> {
                                         heroButtonsExplicitlyFocused = true
-                                        heroButtonIndex = (heroButtonIndex - 1).coerceAtLeast(0)
+                                        heroResetNonce++
+                                        if (heroButtonIndex > 0) {
+                                            heroButtonIndex--
+                                        } else if (latestHeroCount > 1) {
+                                            heroIndex = (latestHeroIndex - 1 + latestHeroCount) % latestHeroCount
+                                        }
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionRight -> {
                                         heroButtonsExplicitlyFocused = true
-                                        heroButtonIndex = (heroButtonIndex + 1).coerceAtMost(2)
+                                        heroResetNonce++
+                                        if (heroButtonIndex < 2) {
+                                            heroButtonIndex++
+                                        } else if (latestHeroCount > 1) {
+                                            heroIndex = (latestHeroIndex + 1) % latestHeroCount
+                                        }
                                         return@onPreviewKeyEvent true
                                     }
                                     event.key == Key.DirectionUp -> {
@@ -831,6 +842,13 @@ internal fun TVShowcaseHomeContent(
                     topClearance = heroTopClearance,
                     contentBottomInset = (heroCanvasHeight - heroRowStartY + 14.dp).coerceAtLeast(20.dp),
                     isCompactHeight = viewport.isCompactHeight,
+                    isAutoRotateRunning = shouldAutoRotateHero,
+                    autoRotateDurationMs = HERO_AUTO_ROTATE_MS,
+                    autoRotateResetKey = Triple(safeHeroIndex, heroResetNonce, category),
+                    onSelectHeroIndex = { idx ->
+                        heroResetNonce++
+                        heroIndex = idx.coerceIn(0, (resolvedHeroItems.lastIndex).coerceAtLeast(0))
+                    },
                     onClickPlay = {
                         runCatching { stageFocusRequester.requestFocus() }
                         isHeroActive = true

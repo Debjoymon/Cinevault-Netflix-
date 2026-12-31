@@ -59,19 +59,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,10 +97,12 @@ import com.cinevault.tv.data.TrailerRepository
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.MediaType
 import com.cinevault.tv.model.PlaybackProgressItem
+import com.cinevault.tv.ui.screens.resolveDetailActionAccent
 import com.cinevault.tv.ui.theme.CineAccentRed
 import com.cinevault.tv.ui.theme.CineBackgroundDeep
 import com.cinevault.tv.ui.theme.CineGold
 import com.cinevault.tv.ui.theme.CineObsidian
+import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import com.cinevault.tv.ui.theme.DisplayFontFamily
@@ -106,9 +114,20 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val NetflixStarGold = CineGold
+private val HeroNeutralPrimaryGlass = Color(0xFF1A1D24).copy(alpha = 0.54f)
 private val NetflixSecondarySurface = CineSurfaceControl.copy(alpha = 0.62f)
 private val NetflixSecondaryFocused = CineSurfaceControlFocused.copy(alpha = 0.90f)
 private val NetflixPlayDark = CineBackgroundDeep
+private val SpotlightStripGlass = Color(0xA60C0F16)
+private val SpotlightStripSpecularRim = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.20f to Color.White.copy(alpha = 0.24f),
+        0.50f to Color.White.copy(alpha = 0.34f),
+        0.80f to Color.White.copy(alpha = 0.24f),
+        1.0f to Color.Transparent
+    )
+)
 private val HeroEaseOutExpo = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val HeroEaseOutCubic = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -159,6 +178,15 @@ private fun normalizeTmdbLogoUrl(url: String?): String? {
         .replace("/t/p/w1280/", "/t/p/w500/")
 }
 
+private fun normalizeTmdbThumbUrl(url: String?): String? {
+    if (url.isNullOrBlank()) return null
+    return url
+        .replace("/t/p/original/", "/t/p/w300/")
+        .replace("/t/p/w1280/", "/t/p/w300/")
+        .replace("/t/p/w780/", "/t/p/w300/")
+        .replace("/t/p/w500/", "/t/p/w300/")
+}
+
 private fun buildHeroBackdropRequest(
     context: android.content.Context,
     url: String,
@@ -188,6 +216,19 @@ private fun buildHeroLogoRequest(context: android.content.Context, url: String):
         .build()
 }
 
+private fun buildHeroThumbRequest(context: android.content.Context, url: String): ImageRequest {
+    return ImageRequest.Builder(context)
+        .data(url)
+        .crossfade(false)
+        .allowRgb565(true)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .size(180, 102)
+        .precision(Precision.INEXACT)
+        .scale(Scale.FILL)
+        .build()
+}
+
 /**
  * Clean, authentic Netflix TV–style hero banner shared across Home, Movies, TV Shows,
  * and Streaming Platform hubs. Uses crisp w1280 TMDB backdrops and w500 logos with
@@ -209,6 +250,10 @@ fun CinematicHeroBanner(
     contentBottomInset: Dp,
     isCompactHeight: Boolean,
     allowNativeFocus: Boolean = false,
+    isAutoRotateRunning: Boolean = false,
+    autoRotateDurationMs: Long = 9000L,
+    autoRotateResetKey: Any? = heroIndex,
+    onSelectHeroIndex: ((Int) -> Unit)? = null,
     onClickPlay: () -> Unit,
     onClickToggleWatchlist: () -> Unit,
     onClickDetails: () -> Unit,
@@ -269,6 +314,14 @@ fun CinematicHeroBanner(
         targetValue = activeAmbientColor,
         animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
         label = "heroAmbientCinemaGlow"
+    )
+    val resolvedHeroAccent = remember(activeAmbientColor) {
+        resolveDetailActionAccent(activeAmbientColor)
+    }
+    val animatedHeroAccent by animateColorAsState(
+        targetValue = resolvedHeroAccent,
+        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+        label = "heroActionAccent"
     )
 
     // Quietly preload neighbor full-HD backdrops immediately, then pre-warm their metadata,
@@ -558,6 +611,8 @@ fun CinematicHeroBanner(
             val ratingLabel = vote?.let { String.format(Locale.US, "%.1f", it) }
             val synopsis = (meta.overview?.takeIf { it.isNotBlank() }
                 ?: currentItem.overview?.takeIf { it.isNotBlank() }).orEmpty().trim()
+            val tagline = (credits.tagline?.takeIf { it.isNotBlank() }
+                ?: meta.tagline?.takeIf { it.isNotBlank() })?.trim()
             val starring = credits.starring.ifEmpty { meta.starring }.take(3)
             val resolvedEyebrow = eyebrowLabel.ifBlank {
                 if (currentItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM"
@@ -577,11 +632,18 @@ fun CinematicHeroBanner(
                 verticalArrangement = Arrangement.spacedBy(itemSpacing),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // Minimalist brand eyebrow (matches DetailHeroSection.kt)
+                // Signature CineVault editorial eyebrow with dynamic poster-accent vertical rail
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(14.dp)
+                            .clip(CineShapes.Capsule)
+                            .background(animatedHeroAccent)
+                    )
                     Image(
                         painter = painterResource(id = R.drawable.ic_cinevault_mark),
                         contentDescription = null,
@@ -589,7 +651,7 @@ fun CinematicHeroBanner(
                     )
                     Text(
                         text = resolvedEyebrow.uppercase(Locale.US),
-                        color = Color.White.copy(alpha = 0.86f),
+                        color = Color.White.copy(alpha = 0.88f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 2.6.sp,
@@ -635,6 +697,19 @@ fun CinematicHeroBanner(
                                 .graphicsLayer { alpha = logoAlpha }
                         )
                     }
+                }
+
+                // Editorial theatrical tagline (reuses pre-warmed HeroCredits with zero extra calls)
+                if (!tagline.isNullOrBlank() && !isVeryTightEditorial) {
+                    Text(
+                        text = tagline,
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = if (isTightEditorial) 12.sp else 13.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        fontStyle = FontStyle.Italic,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 // Crisp monochrome metadata row matching DetailHeroSection.kt
@@ -751,7 +826,7 @@ fun CinematicHeroBanner(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressItem.progressFraction.toFloat().coerceIn(0.04f, 1f))
-                                .background(CineAccentRed)
+                                .background(if (isHeroFocused) animatedHeroAccent else Color.White.copy(alpha = 0.85f))
                         )
                     }
                     val remainingMin = (((progressItem.durationSeconds - progressItem.positionSeconds).coerceAtLeast(0.0)) / 60.0).roundToInt()
@@ -774,6 +849,7 @@ fun CinematicHeroBanner(
                     text = if (hasResume) "Resume" else "Play",
                     icon = Icons.Default.PlayArrow,
                     isPrimary = true,
+                    accentColor = animatedHeroAccent,
                     isFocused = isHeroFocused && focusedButtonIndex == 0,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
@@ -783,6 +859,7 @@ fun CinematicHeroBanner(
                     label = if (inWatchlist) "In My List" else "My List",
                     icon = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
                     isActive = inWatchlist,
+                    accentColor = animatedHeroAccent,
                     isFocused = isHeroFocused && focusedButtonIndex == 1,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
@@ -792,6 +869,7 @@ fun CinematicHeroBanner(
                     label = "More Info",
                     icon = Icons.Default.Info,
                     isActive = false,
+                    accentColor = animatedHeroAccent,
                     isFocused = isHeroFocused && focusedButtonIndex == 2,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
@@ -800,36 +878,181 @@ fun CinematicHeroBanner(
             }
         }
 
-        // Layer 5: Minimalist animated slide indicators (bottom-right)
+        // Layer 5: Signature Cinema Spotlight Strip (frosted mini-backdrop dock with GPU progress bar)
         if (heroItems.size > 1) {
-            val dotCount = heroItems.size.coerceAtMost(8)
-            val activeDot = safeIndex % dotCount
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            CinemaSpotlightStrip(
+                heroItems = heroItems,
+                safeIndex = safeIndex,
+                accentColor = animatedHeroAccent,
+                isAutoRotateRunning = isAutoRotateRunning,
+                autoRotateDurationMs = autoRotateDurationMs,
+                autoRotateResetKey = autoRotateResetKey,
+                isCompact = isCompactHeight || maxWidth < 840.dp,
+                showCounter = maxWidth >= 820.dp,
+                onSelectIndex = onSelectHeroIndex,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = horizontalPadding, bottom = contentBottomInset + 14.dp)
+                    .padding(end = horizontalPadding, bottom = contentBottomInset)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CinemaSpotlightStrip(
+    heroItems: List<MediaItem>,
+    safeIndex: Int,
+    accentColor: Color,
+    isAutoRotateRunning: Boolean,
+    autoRotateDurationMs: Long,
+    autoRotateResetKey: Any?,
+    isCompact: Boolean,
+    showCounter: Boolean,
+    onSelectIndex: ((Int) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val visibleItems = remember(heroItems) { heroItems.take(6) }
+    val activeIdx = safeIndex.coerceIn(0, visibleItems.lastIndex)
+    val slideProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(isAutoRotateRunning, autoRotateDurationMs, autoRotateResetKey, activeIdx) {
+        slideProgress.snapTo(0f)
+        if (isAutoRotateRunning && autoRotateDurationMs > 0L) {
+            slideProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = autoRotateDurationMs.toInt().coerceAtLeast(1000),
+                    easing = LinearEasing
+                )
+            )
+        }
+    }
+
+    val stripShape = RoundedCornerShape(10.dp)
+    val thumbHeight = if (isCompact) 28.dp else 34.dp
+    val activeThumbWidth = if (isCompact) 50.dp else 62.dp
+    val inactiveThumbWidth = if (isCompact) 34.dp else 42.dp
+    val thumbShape = RoundedCornerShape(5.dp)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 6.dp),
+        modifier = modifier
+            .clip(stripShape)
+            .background(SpotlightStripGlass)
+            .border(1.dp, Color.White.copy(alpha = 0.16f), stripShape)
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = SpotlightStripSpecularRim,
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, 1.dp.toPx())
+                )
+            }
+            .padding(horizontal = if (isCompact) 6.dp else 8.dp, vertical = if (isCompact) 5.dp else 6.dp)
+    ) {
+        if (showCounter) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 2.dp, end = 4.dp)
             ) {
-                for (i in 0 until dotCount) {
-                    val isCurrent = i == activeDot
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (isCurrent) 22.dp else 6.dp,
-                        animationSpec = tween(durationMillis = 360, easing = HeroEaseOutExpo),
-                        label = "heroDotWidth_$i"
+                Text(
+                    text = String.format(Locale.US, "%02d", activeIdx + 1),
+                    color = Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = DisplayFontFamily,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1
+                )
+                Text(
+                    text = String.format(Locale.US, "/%02d", visibleItems.size),
+                    color = Color.White.copy(alpha = 0.44f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = DisplayFontFamily,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1
+                )
+            }
+        }
+
+        for (i in visibleItems.indices) {
+            val thumbItem = visibleItems[i]
+            val isCurrent = i == activeIdx
+            val thumbWidth by animateDpAsState(
+                targetValue = if (isCurrent) activeThumbWidth else inactiveThumbWidth,
+                animationSpec = tween(durationMillis = 320, easing = HeroEaseOutExpo),
+                label = "spotlightThumbWidth_$i"
+            )
+            val thumbAlpha by animateFloatAsState(
+                targetValue = if (isCurrent) 1f else 0.48f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "spotlightThumbAlpha_$i"
+            )
+            val thumbBorderColor by animateColorAsState(
+                targetValue = if (isCurrent) accentColor else Color.White.copy(alpha = 0.16f),
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "spotlightThumbBorder_$i"
+            )
+            val thumbUrl = remember(thumbItem.id, thumbItem.backdropURL, thumbItem.posterURL) {
+                normalizeTmdbThumbUrl(thumbItem.backdropURL ?: thumbItem.cardBackdropURL ?: thumbItem.posterURL)
+            }
+            val thumbRequest = remember(thumbUrl) {
+                thumbUrl?.let { buildHeroThumbRequest(context, it) }
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(thumbWidth)
+                    .height(thumbHeight)
+                    .clip(thumbShape)
+                    .background(CineSurfaceControl)
+                    .border(if (isCurrent) 1.5.dp else 1.dp, thumbBorderColor, thumbShape)
+                    .then(
+                        if (onSelectIndex != null) {
+                            Modifier
+                                .focusProperties { canFocus = false }
+                                .clickable { onSelectIndex(i) }
+                        } else {
+                            Modifier
+                        }
                     )
-                    val dotColor by animateColorAsState(
-                        targetValue = if (isCurrent) Color.White else Color.White.copy(alpha = 0.34f),
-                        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                        label = "heroDotColor_$i"
+            ) {
+                if (thumbRequest != null) {
+                    val painter = rememberAsyncImagePainter(
+                        model = thumbRequest,
+                        filterQuality = FilterQuality.Low
                     )
+                    Image(
+                        painter = painter,
+                        contentDescription = thumbItem.displayTitle,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = thumbAlpha }
+                    )
+                }
+                if (isCurrent) {
                     Box(
                         modifier = Modifier
-                            .width(dotWidth)
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = if (isAutoRotateRunning) slideProgress.value.coerceIn(0f, 1f) else 1f
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                }
+                                .background(accentColor)
+                        )
+                    }
                 }
             }
         }
@@ -875,6 +1098,7 @@ private fun NetflixHeroButton(
     text: String,
     icon: ImageVector,
     isPrimary: Boolean,
+    accentColor: Color,
     isFocused: Boolean,
     allowNativeFocus: Boolean,
     isCompact: Boolean,
@@ -882,14 +1106,15 @@ private fun NetflixHeroButton(
 ) {
     var nativeFocused by remember { mutableStateOf(false) }
     val effectiveFocused = isFocused || (allowNativeFocus && nativeFocused)
-    val shape = RoundedCornerShape(6.dp)
+    val shape = CineShapes.Control
     val bgColor by animateColorAsState(
         targetValue = when {
-            isPrimary -> Color.White
-            effectiveFocused -> NetflixSecondaryFocused
+            isPrimary && effectiveFocused -> accentColor
+            isPrimary -> HeroNeutralPrimaryGlass
+            effectiveFocused -> accentColor.copy(alpha = 0.28f).compositeOver(CineObsidian)
             else -> NetflixSecondarySurface
         },
-        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
         label = "netflixHeroBtnBg"
     )
     val btnScale by animateFloatAsState(
@@ -897,13 +1122,26 @@ private fun NetflixHeroButton(
         animationSpec = tween(durationMillis = 160, easing = HeroEaseOutCubic),
         label = "netflixHeroBtnScale"
     )
-    val contentColor = if (isPrimary) NetflixPlayDark else Color.White
-    val borderWidth = if (effectiveFocused) 2.5.dp else 0.dp
-    val borderColor = if (effectiveFocused) {
-        if (isPrimary) CineAccentRed else Color.White
-    } else {
-        Color.Transparent
-    }
+    val contentColor by animateColorAsState(
+        targetValue = if (isPrimary && effectiveFocused && accentColor.luminance() > 0.48f) {
+            NetflixPlayDark
+        } else {
+            Color.White
+        },
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "netflixHeroBtnContent"
+    )
+    val borderWidth = if (effectiveFocused) 2.dp else 1.dp
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            effectiveFocused && isPrimary -> Color.White
+            effectiveFocused -> accentColor
+            isPrimary -> Color.White.copy(alpha = 0.26f)
+            else -> Color.White.copy(alpha = 0.20f)
+        },
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "netflixHeroBtnBorder"
+    )
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -916,10 +1154,7 @@ private fun NetflixHeroButton(
             .height(if (isCompact) 38.dp else 44.dp)
             .clip(shape)
             .background(bgColor)
-            .then(
-                if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape)
-                else Modifier
-            )
+            .border(borderWidth, borderColor, shape)
             .focusProperties { canFocus = allowNativeFocus }
             .onFocusChanged { if (allowNativeFocus) nativeFocused = it.isFocused }
             .clickable(onClick = onClick)
@@ -946,6 +1181,7 @@ private fun NetflixHeroExpandableIconButton(
     label: String,
     icon: ImageVector,
     isActive: Boolean,
+    accentColor: Color,
     isFocused: Boolean,
     allowNativeFocus: Boolean,
     isCompact: Boolean,
@@ -967,25 +1203,34 @@ private fun NetflixHeroExpandableIconButton(
         label = "heroIconBtnEndPad"
     )
     val bgColor by animateColorAsState(
-        targetValue = if (effectiveFocused) NetflixSecondaryFocused else NetflixSecondarySurface,
+        targetValue = if (effectiveFocused) {
+            accentColor.copy(alpha = 0.28f).compositeOver(CineObsidian)
+        } else {
+            NetflixSecondarySurface
+        },
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "heroIconBtnBg"
     )
     val borderColor by animateColorAsState(
         targetValue = when {
-            effectiveFocused -> Color.White
+            effectiveFocused -> accentColor
             isActive -> Color.White.copy(alpha = 0.42f)
             else -> Color.White.copy(alpha = 0.22f)
         },
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "heroIconBtnBorder"
     )
+    val iconTint by animateColorAsState(
+        targetValue = if (effectiveFocused) accentColor else Color.White,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "heroIconBtnTint"
+    )
     val btnScale by animateFloatAsState(
         targetValue = if (effectiveFocused) 1.05f else 1f,
         animationSpec = tween(durationMillis = 160, easing = HeroEaseOutCubic),
         label = "heroIconBtnScale"
     )
-    val borderWidth = if (effectiveFocused) 2.5.dp else 1.dp
+    val borderWidth = if (effectiveFocused) 2.dp else 1.dp
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1008,7 +1253,7 @@ private fun NetflixHeroExpandableIconButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = Color.White,
+            tint = iconTint,
             modifier = Modifier.size(iconSize)
         )
         AnimatedVisibility(

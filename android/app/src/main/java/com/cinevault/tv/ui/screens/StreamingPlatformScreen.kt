@@ -605,15 +605,19 @@ fun StreamingPlatformScreen(
         )
     }
     var platformHeroIndex by rememberSaveable(platform.id, selectedMediaType) { mutableIntStateOf(0) }
+    var platformHeroResetNonce by remember { mutableIntStateOf(0) }
     val safePlatformHeroIndex = if (heroItems.isEmpty()) 0 else platformHeroIndex.coerceIn(0, heroItems.lastIndex)
     val spotlightItem = heroItems.getOrNull(safePlatformHeroIndex)
+    val platformHeroAutoRotateRunning = isRouteActive && !isGridMode && hubIsHeroActive && heroItems.size > 1
+    val platformHeroResetKey = Triple(safePlatformHeroIndex, platformHeroResetNonce, selectedMediaType)
 
     rememberHeroAutoRotate(
-        isRunning = isRouteActive && !isGridMode && heroItems.size > 1,
-        intervalMs = 7000L,
-        resetKey = Pair(safePlatformHeroIndex, selectedMediaType),
+        isRunning = platformHeroAutoRotateRunning,
+        intervalMs = 9000L,
+        resetKey = platformHeroResetKey,
         onElapsed = {
             if (heroItems.size > 1) {
+                platformHeroResetNonce++
                 platformHeroIndex = (safePlatformHeroIndex + 1) % heroItems.size
             }
         }
@@ -655,7 +659,13 @@ fun StreamingPlatformScreen(
                     darkTint = darkTint,
                     heroItems = heroItems,
                     heroIndex = safePlatformHeroIndex,
-                    onSelectHeroIndex = { platformHeroIndex = it },
+                    isHeroAutoRotateRunning = platformHeroAutoRotateRunning,
+                    heroAutoRotateResetKey = platformHeroResetKey,
+                    onHeroInteract = { platformHeroResetNonce++ },
+                    onSelectHeroIndex = {
+                        platformHeroResetNonce++
+                        platformHeroIndex = it
+                    },
                     hubRows = hubRows,
                     selectedMediaType = selectedMediaType,
                     selectedGenreId = selectedGenreId,
@@ -1205,6 +1215,9 @@ private fun PlatformShowcaseStage(
     darkTint: Color,
     heroItems: List<MediaItem>,
     heroIndex: Int,
+    isHeroAutoRotateRunning: Boolean,
+    heroAutoRotateResetKey: Any?,
+    onHeroInteract: () -> Unit,
     onSelectHeroIndex: (Int) -> Unit,
     hubRows: List<StreamingPlatformRow>,
     selectedMediaType: String,
@@ -1448,6 +1461,10 @@ private fun PlatformShowcaseStage(
                     contentBottomInset = heroContentBottomInset,
                     isCompactHeight = isCompact,
                     allowNativeFocus = false,
+                    isAutoRotateRunning = isHeroAutoRotateRunning,
+                    autoRotateDurationMs = 9000L,
+                    autoRotateResetKey = heroAutoRotateResetKey,
+                    onSelectHeroIndex = onSelectHeroIndex,
                     onClickPlay = {
                         onOpenWatch(heroItem.toWatchTarget(progressByKey[heroKey]))
                     },
@@ -1477,6 +1494,7 @@ private fun PlatformShowcaseStage(
                         when (event.key) {
                             Key.DirectionLeft -> {
                                 if (event.type == KeyEventType.KeyDown) {
+                                    onHeroInteract()
                                     if (heroButtonIndex > 0) {
                                         heroButtonIndex--
                                     } else if (heroItems.size > 1) {
@@ -1487,6 +1505,7 @@ private fun PlatformShowcaseStage(
                             }
                             Key.DirectionRight -> {
                                 if (event.type == KeyEventType.KeyDown) {
+                                    onHeroInteract()
                                     if (heroButtonIndex < 2) {
                                         heroButtonIndex++
                                     } else if (heroItems.size > 1) {
