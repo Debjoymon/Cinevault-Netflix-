@@ -379,98 +379,102 @@ internal fun buildWiredExoPlayer(
 }
 
 /**
+ * Returns the mixing matrix for [inputChannelCount] when Stereo (2.0) downmix is enabled:
+ * - 1ch / 2ch: identity pass-through (prevents UnhandledAudioFormatException on mono/stereo tracks)
+ * - 3ch..8ch (2.1, 4.0, 5.0, 5.1, 6.1, 7.1 TrueHD / DTS-HD MA): balanced 2.0 Stereo downmix.
+ */
+@OptIn(UnstableApi::class)
+internal fun stereoDownmixMatrixForChannels(inputChannelCount: Int): ChannelMixingMatrix? = when (inputChannelCount) {
+    1 -> ChannelMixingMatrix(1, 1, floatArrayOf(1.0f))
+    2 -> ChannelMixingMatrix(2, 2, floatArrayOf(1.0f, 0.0f, 0.0f, 1.0f))
+    // 3ch (2.1 / 3.0: FL, FR, FC/LFE)
+    3 -> ChannelMixingMatrix(
+        3,
+        2,
+        floatArrayOf(
+            0.70f, 0.00f,
+            0.00f, 0.70f,
+            0.48f, 0.48f
+        )
+    )
+    // 4ch (Quad: FL, FR, RL, RR)
+    4 -> ChannelMixingMatrix(
+        4,
+        2,
+        floatArrayOf(
+            0.65f, 0.00f,
+            0.00f, 0.65f,
+            0.45f, 0.00f,
+            0.00f, 0.45f
+        )
+    )
+    // 5ch (5.0: FL, FR, FC, RL, RR)
+    5 -> ChannelMixingMatrix(
+        5,
+        2,
+        floatArrayOf(
+            0.56f, 0.00f,
+            0.00f, 0.56f,
+            0.42f, 0.42f,
+            0.38f, 0.00f,
+            0.00f, 0.38f
+        )
+    )
+    // 6ch (5.1: FL, FR, FC, LFE, RL, RR)
+    6 -> ChannelMixingMatrix(
+        6,
+        2,
+        floatArrayOf(
+            0.54f, 0.00f,
+            0.00f, 0.54f,
+            0.40f, 0.40f,
+            0.12f, 0.12f,
+            0.36f, 0.00f,
+            0.00f, 0.36f
+        )
+    )
+    // 7ch (6.1: FL, FR, FC, LFE, BC, SL, SR)
+    7 -> ChannelMixingMatrix(
+        7,
+        2,
+        floatArrayOf(
+            0.50f, 0.00f,
+            0.00f, 0.50f,
+            0.38f, 0.38f,
+            0.10f, 0.10f,
+            0.26f, 0.26f,
+            0.32f, 0.00f,
+            0.00f, 0.32f
+        )
+    )
+    // 8ch (7.1 TrueHD / DTS-HD MA: FL, FR, FC, LFE, BL, BR, SL, SR)
+    8 -> ChannelMixingMatrix(
+        8,
+        2,
+        floatArrayOf(
+            0.46f, 0.00f,
+            0.00f, 0.46f,
+            0.36f, 0.36f,
+            0.10f, 0.10f,
+            0.26f, 0.00f,
+            0.00f, 0.26f,
+            0.26f, 0.00f,
+            0.00f, 0.26f
+        )
+    )
+    else -> null
+}
+
+/**
  * Downmixes 3-to-8 channel PCM (2.1, 4.0, 5.0, 5.1, 6.1, 7.1 TrueHD / DTS-HD MA) to 2.0 Stereo
- * so TV boxes with stereo-only AudioTrack HALs play multi-channel tracks cleanly with clear dialogue.
+ * while passing 1ch/2ch through untouched so TV boxes with stereo-only AudioTrack HALs play
+ * multi-channel tracks cleanly with clear dialogue.
  */
 @OptIn(UnstableApi::class)
 internal fun buildStereoDownmixAudioProcessor(): ChannelMixingAudioProcessor {
     return ChannelMixingAudioProcessor().apply {
-        // 3ch (2.1 / 3.0: FL, FR, FC/LFE)
-        putChannelMixingMatrix(
-            ChannelMixingMatrix(
-                3,
-                2,
-                floatArrayOf(
-                    0.70f, 0.00f,
-                    0.00f, 0.70f,
-                    0.48f, 0.48f
-                )
-            )
-        )
-        // 4ch (Quad: FL, FR, RL, RR)
-        putChannelMixingMatrix(
-            ChannelMixingMatrix(
-                4,
-                2,
-                floatArrayOf(
-                    0.65f, 0.00f,
-                    0.00f, 0.65f,
-                    0.45f, 0.00f,
-                    0.00f, 0.45f
-                )
-            )
-        )
-        // 5ch (5.0: FL, FR, FC, RL, RR)
-        putChannelMixingMatrix(
-            ChannelMixingMatrix(
-                5,
-                2,
-                floatArrayOf(
-                    0.56f, 0.00f,
-                    0.00f, 0.56f,
-                    0.42f, 0.42f,
-                    0.38f, 0.00f,
-                    0.00f, 0.38f
-                )
-            )
-        )
-        // 6ch (5.1: FL, FR, FC, LFE, RL, RR)
-        putChannelMixingMatrix(
-            ChannelMixingMatrix(
-                6,
-                2,
-                floatArrayOf(
-                    0.54f, 0.00f,
-                    0.00f, 0.54f,
-                    0.40f, 0.40f,
-                    0.12f, 0.12f,
-                    0.36f, 0.00f,
-                    0.00f, 0.36f
-                )
-            )
-        )
-        // 7ch (6.1: FL, FR, FC, LFE, BC, SL, SR)
-        putChannelMixingMatrix(
-            ChannelMixingMatrix(
-                7,
-                2,
-                floatArrayOf(
-                    0.50f, 0.00f,
-                    0.00f, 0.50f,
-                    0.38f, 0.38f,
-                    0.10f, 0.10f,
-                    0.26f, 0.26f,
-                    0.32f, 0.00f,
-                    0.00f, 0.32f
-                )
-            )
-        )
-        // 8ch (7.1 TrueHD / DTS-HD MA: FL, FR, FC, LFE, BL, BR, SL, SR)
-        putChannelMixingMatrix(
-            ChannelMixingMatrix(
-                8,
-                2,
-                floatArrayOf(
-                    0.46f, 0.00f,
-                    0.00f, 0.46f,
-                    0.36f, 0.36f,
-                    0.10f, 0.10f,
-                    0.26f, 0.00f,
-                    0.00f, 0.26f,
-                    0.26f, 0.00f,
-                    0.00f, 0.26f
-                )
-            )
-        )
+        for (channels in 1..8) {
+            stereoDownmixMatrixForChannels(channels)?.let { putChannelMixingMatrix(it) }
+        }
     }
 }

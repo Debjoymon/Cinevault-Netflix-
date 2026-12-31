@@ -1,12 +1,11 @@
 package com.cinevault.tv.player
 
 import androidx.annotation.OptIn
-import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -283,16 +282,26 @@ class ExoPlayerHelpersTest {
 
     @OptIn(UnstableApi::class)
     @Test
-    fun buildStereoDownmixAudioProcessor_downmixesMultichannelThrough71ToStereo() {
-        val processor = buildStereoDownmixAudioProcessor()
+    fun stereoDownmixMatrixForChannels_coversMonoStereoAndMultichannelThrough71() {
+        val mono = stereoDownmixMatrixForChannels(1)
+        assertNotNull(mono)
+        assertEquals(1, mono!!.outputChannelCount)
+        assertTrue(mono.isIdentity)
+
+        val stereo = stereoDownmixMatrixForChannels(2)
+        assertNotNull(stereo)
+        assertEquals(2, stereo!!.outputChannelCount)
+        assertTrue(stereo.isIdentity)
+
         for (channels in 3..8) {
-            val out = processor.configure(
-                AudioProcessor.AudioFormat(48_000, channels, C.ENCODING_PCM_16BIT)
-            )
-            assertEquals("Expected stereo output for ${channels}ch input", 2, out.channelCount)
-            assertEquals(48_000, out.sampleRate)
-            assertEquals(C.ENCODING_PCM_16BIT, out.encoding)
+            val matrix = stereoDownmixMatrixForChannels(channels)
+            assertNotNull("Expected downmix matrix for ${channels}ch input", matrix)
+            assertEquals(channels, matrix!!.inputChannelCount)
+            assertEquals(2, matrix.outputChannelCount)
+            assertFalse(matrix.isIdentity)
         }
+        assertNull(stereoDownmixMatrixForChannels(0))
+        assertNull(stereoDownmixMatrixForChannels(12))
     }
 
     @Test
