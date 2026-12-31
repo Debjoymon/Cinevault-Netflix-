@@ -1529,7 +1529,7 @@ private fun PlayerControlsOverlayHost(
     audioSubsFocusRequester: FocusRequester,
     nextEpFocusRequester: FocusRequester,
     actionRowListState: LazyListState,
-    onFocusBottomActionRow: () -> Unit,
+    onFocusBottomActionRow: () -> Boolean,
     onActionFocused: (String) -> Unit,
     onBackClick: () -> Unit,
     onCycleHdrToSdrMode: () -> Unit,
