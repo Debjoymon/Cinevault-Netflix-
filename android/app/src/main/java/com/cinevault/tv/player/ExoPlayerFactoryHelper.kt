@@ -203,9 +203,6 @@ internal fun buildWiredExoPlayer(
                 forceDisableMediaCodecAsynchronousQueueing()
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 forceEnableMediaCodecAsynchronousQueueing()
-                // Synchronize codec flush/reset with async input queueing so track switches and seeks
-                // never leave stale frames wedged in MediaTek/Amlogic Android TV video decoders.
-                experimentalSetSynchronizeCodecInteractionsWithQueueingEnabled(true)
             }
         }
 
