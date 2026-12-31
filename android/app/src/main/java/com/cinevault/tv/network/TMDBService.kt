@@ -691,7 +691,7 @@ class TMDBService(
     )
 
     private val allFeedSlots = listOf(
-        FeedSlot("trending", "/trending/all/week"),
+        FeedSlot("trending", "/trending/all/day"),
         FeedSlot("popularMovies", "/movie/popular", mapOf("page" to "1"), "movie"),
         FeedSlot("popularTV", "/tv/popular", mapOf("page" to "1"), "tv"),
         FeedSlot("nowPlaying", "/movie/now_playing", tagType = "movie"),
@@ -703,7 +703,7 @@ class TMDBService(
         FeedSlot("thrillerMovies", "/discover/movie", mapOf("with_genres" to "53", "sort_by" to "popularity.desc"), "movie"),
         FeedSlot("comedyMovies", "/discover/movie", mapOf("with_genres" to "35", "sort_by" to "popularity.desc"), "movie"),
         FeedSlot("horrorMovies", "/discover/movie", mapOf("with_genres" to "27", "sort_by" to "popularity.desc"), "movie"),
-        FeedSlot("trendingTV", "/trending/tv/week", tagType = "tv"),
+        FeedSlot("trendingTV", "/trending/tv/day", tagType = "tv"),
         FeedSlot("dramaTV", "/discover/tv", mapOf("with_genres" to "18", "sort_by" to "popularity.desc"), "tv"),
         FeedSlot("comedyTV", "/discover/tv", mapOf("with_genres" to "35", "sort_by" to "popularity.desc"), "tv"),
         FeedSlot("sciFiTV", "/discover/tv", mapOf("with_genres" to "10765", "sort_by" to "popularity.desc"), "tv"),

@@ -415,7 +415,7 @@ fun ShowcaseRowTV(
                 ImageRequest.Builder(context)
                     .data(detailHeroUrl)
                     .crossfade(false)
-                    .allowRgb565(false)
+                    .allowRgb565(CineVaultApplication.instance.isLowRamTv)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(1280, 720)

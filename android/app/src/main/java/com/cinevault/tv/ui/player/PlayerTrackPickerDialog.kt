@@ -245,7 +245,11 @@ internal fun AudioSubtitleSwitcherDialog(
             if (subtitleListState.firstVisibleItemIndex > 0) {
                 subtitleListState.scrollToItem(0)
             }
-            requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 6)
+            if (!requestFocusWithRetry(focusRequester = firstSubtitleFocus, maxAttempts = 8)) {
+                if (!requestFocusWithRetry(focusRequester = subtitlesTabFocus, maxAttempts = 4)) {
+                    requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                }
+            }
         }
     }
 
@@ -255,13 +259,39 @@ internal fun AudioSubtitleSwitcherDialog(
                 if (audioListState.firstVisibleItemIndex > 0) {
                     audioListState.scrollToItem(0)
                 }
-                val focused = requestFocusWithRetry(focusRequester = firstAudioFocus, maxAttempts = 6)
-                if (!focused) {
-                    requestFocusWithRetry(focusRequester = firstOutputFocus, maxAttempts = 4)
+                val focused = requestFocusWithRetry(focusRequester = firstAudioFocus, maxAttempts = 8)
+                if (!focused && !requestFocusWithRetry(focusRequester = firstOutputFocus, maxAttempts = 4)) {
+                    if (!requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 4)) {
+                        requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                    }
                 }
-            } else {
-                requestFocusWithRetry(focusRequester = firstOutputFocus, maxAttempts = 6)
+            } else if (!requestFocusWithRetry(focusRequester = firstOutputFocus, maxAttempts = 8)) {
+                if (!requestFocusWithRetry(focusRequester = audioTabFocus, maxAttempts = 4)) {
+                    requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 4)
+                }
             }
+        }
+    }
+
+    fun switchToAudioTab(focusContent: Boolean) {
+        if (activeTab != 1) {
+            activeTab = 1
+        }
+        if (focusContent) {
+            focusAudioList()
+        } else {
+            runCatching { audioTabFocus.requestFocus() }
+        }
+    }
+
+    fun switchToSubtitlesTab(focusContent: Boolean) {
+        if (activeTab != 0) {
+            activeTab = 0
+        }
+        if (focusContent) {
+            focusSubtitlesFirstRow()
+        } else {
+            runCatching { subtitlesTabFocus.requestFocus() }
         }
     }
 
@@ -455,8 +485,9 @@ internal fun AudioSubtitleSwitcherDialog(
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.nativeKeyEvent.keyCode) {
                                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                        activeTab = 1
-                                        runCatching { audioTabFocus.requestFocus() }
+                                        if (event.nativeKeyEvent.repeatCount == 0) {
+                                            switchToAudioTab(focusContent = false)
+                                        }
                                         true
                                     }
                                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -486,8 +517,9 @@ internal fun AudioSubtitleSwitcherDialog(
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.nativeKeyEvent.keyCode) {
                                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                                        activeTab = 0
-                                        runCatching { subtitlesTabFocus.requestFocus() }
+                                        if (event.nativeKeyEvent.repeatCount == 0) {
+                                            switchToSubtitlesTab(focusContent = false)
+                                        }
                                         true
                                     }
                                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -527,6 +559,7 @@ internal fun AudioSubtitleSwitcherDialog(
                             firstDecoderFocus = firstDecoderFocus,
                             onSelectOutputMode = onSelectOutputMode,
                             onSelectDecoderMode = onSelectDecoderMode,
+                            onSwitchToSubtitlesTab = { switchToSubtitlesTab(focusContent = true) },
                             onDismiss = onDismiss
                         )
                     } else {
@@ -567,7 +600,8 @@ internal fun AudioSubtitleSwitcherDialog(
                                 shouldRestoreSettingsButtonFocus = true
                                 onShowSubtitleSettingsChange(true)
                             },
-                            onFocusSubtitlesFirstRow = { focusSubtitlesFirstRow() }
+                            onFocusSubtitlesFirstRow = { focusSubtitlesFirstRow() },
+                            onSwitchToAudioTab = { switchToAudioTab(focusContent = true) }
                         )
                     }
                 }

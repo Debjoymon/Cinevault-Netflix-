@@ -1,5 +1,6 @@
 package com.cinevault.tv
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
 import coil.ImageLoader
@@ -100,15 +101,27 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
         runCatching { baseOkHttpClient.connectionPool.evictAll() }
     }
 
+    val isLowRamTv: Boolean by lazy {
+        val am = getSystemService(ActivityManager::class.java)
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        am?.isLowRamDevice == true ||
+            (memInfo.totalMem in 1L until 1_800_000_000L) ||
+            Runtime.getRuntime().maxMemory() <= 200L * 1024L * 1024L
+    }
+
     private val appWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         appWarmupScope.launch {
-            // Pre-warm SharedPreferences & hydration off the main thread before HomeViewModel mounts.
+            // Pre-warm SharedPreferences, stores & Coil ImageLoader off the main thread before first frame.
+            layoutModeStore
+            platformPreferencesStore
             tmdbService
             libraryStore
+            imageLoader
             streamDataSourceManager.cleanupLegacyDiskCaches()
         }
     }
@@ -126,7 +139,10 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val decodeParallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val lowRam = isLowRamTv
+        val decodeParallelism = if (lowRam) 2 else Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        val memoryPercent = if (lowRam) 0.15 else 0.25
+        val diskBytes = if (lowRam) 128L * 1024L * 1024L else 200L * 1024L * 1024L
         return ImageLoader.Builder(this)
             .okHttpClient {
                 // Reuse OkHttp connection pool/dispatcher while keeping Coil's DiskCache as the single image cache.
@@ -134,13 +150,13 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(memoryPercent)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("coil_image_cache"))
-                    .maxSizeBytes(200L * 1024L * 1024L)
+                    .maxSizeBytes(diskBytes)
                     .build()
             }
             .allowHardware(true)

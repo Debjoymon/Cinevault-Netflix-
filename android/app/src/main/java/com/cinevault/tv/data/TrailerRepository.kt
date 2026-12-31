@@ -222,7 +222,7 @@ class TrailerRepository(
                         ?: heroDetail?.overview?.takeIf { it.isNotBlank() }
                         ?: item.overview?.takeIf { it.isNotBlank() }
                 )
-                if (videosResult.isSuccess || meta.source != null) {
+                if (videosResult.isSuccess || meta.source != null || !meta.logoUrl.isNullOrBlank()) {
                     cache.put(cacheKey, meta)
                 }
                 meta
@@ -238,6 +238,13 @@ class TrailerRepository(
             created
         }
         return active.await()
+    }
+
+    fun cachedHeroCredits(item: MediaItem): HeroCredits? {
+        if (cachedApiKey != tmdbService.effectiveKey) return null
+        val mediaType = item.resolvedMediaType
+        val key = "${if (mediaType == MediaType.TV) "tv" else "movie"}:${item.id}"
+        return creditsCache.get(key)
     }
 
     suspend fun resolveHeroCredits(item: MediaItem): HeroCredits {

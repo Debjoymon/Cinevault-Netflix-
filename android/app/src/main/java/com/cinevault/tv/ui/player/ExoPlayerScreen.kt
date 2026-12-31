@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SkipNext
@@ -82,6 +83,8 @@ import com.cinevault.tv.player.isFfmpegExtensionAvailable
 import com.cinevault.tv.ui.components.CineTVButton
 import com.cinevault.tv.ui.theme.CineAccentRed
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(UnstableApi::class, ExperimentalComposeUiApi::class)
 @Composable
@@ -663,23 +666,17 @@ fun ExoPlayerScreen(
     val hasRenderedFirstFrame by engine.hasRenderedFirstFrame.collectAsState()
     val showControls by engine.showControls.collectAsState()
     val isZoomedFill by engine.isZoomedFill.collectAsState()
-    val playbackSpeed by engine.playbackSpeed.collectAsState()
-    val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
-    val skipFlash by engine.skipFlashDirection.collectAsState()
-    val skipFlashSeconds by engine.skipFlashSeconds.collectAsState()
-    val isScrubbing by engine.isScrubbing.collectAsState()
-    val statusBanner by engine.statusBannerText.collectAsState()
-    val shouldShowSkipRecap by engine.shouldShowSkipRecap.collectAsState()
-    val skipPromptsVisible by engine.skipPromptsVisible.collectAsState()
     val showPauseInfo by engine.showPauseInfo.collectAsState()
-    val nextEpCountdown by engine.nextEpisodeCountdown.collectAsState()
-    val nextEpCountdownTotal by engine.nextEpisodeCountdownTotal.collectAsState()
-    val nextEpCancelled by engine.nextEpisodeCancelled.collectAsState()
     val audioPlaybackError by engine.audioPlaybackError.collectAsState()
-    val playbackTechBadges by engine.playbackTechBadges.collectAsState()
-    val showUpNextCard = nextEpCountdown != null &&
+    val isUpNextActive by remember(engine) {
+        combine(engine.nextEpisodeCountdown, engine.nextEpisodeCancelled) { countdown, cancelled ->
+            countdown != null && !cancelled
+        }.distinctUntilChanged()
+    }.collectAsState(
+        initial = engine.nextEpisodeCountdown.value != null && !engine.nextEpisodeCancelled.value
+    )
+    val showUpNextCard = isUpNextActive &&
         nextEpisodeLabel != null &&
-        !nextEpCancelled &&
         !showEpisodePicker &&
         !showTrackPicker &&
         !showSubtitleTimingStrip &&
@@ -1065,16 +1062,12 @@ fun ExoPlayerScreen(
                 }
         )
 
-        // Mid-playback buffering indicator (suppressed while actively scrubbing so rapid seeks never flash a spinner)
-        if (hasRenderedFirstFrame && isBuffering && !showControls && !isScrubbing && audioPlaybackError == null) {
-            CircularProgressIndicator(
-                color = CineAccentRed,
-                strokeWidth = 3.5.dp,
-                modifier = Modifier
-                    .size(48.dp)
-                    .align(Alignment.Center)
-            )
-        }
+        // Mid-playback buffering indicator (isolated so scrubbing state never recomposes root ExoPlayerScreen)
+        PlayerCenterBufferingSpinner(
+            engine = engine,
+            visibleBase = hasRenderedFirstFrame && isBuffering && !showControls && audioPlaybackError == null,
+            modifier = Modifier.align(Alignment.Center)
+        )
 
         // First-frame loading screen (suppressed when WatchScreen's unified cinema launch curtain is active)
         PlayerFirstFrameCurtain(
@@ -1085,8 +1078,8 @@ fun ExoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Pause info overlay (after ~9s continuously paused)
-        PlayerPauseInfoOverlay(
+        // Pause info overlay (isolated so playbackSpeed/techBadges never recompose root ExoPlayerScreen)
+        PlayerPauseInfoOverlayHost(
             visible = showPauseInfo &&
                 hasRenderedFirstFrame &&
                 !showTrackPicker &&
@@ -1099,8 +1092,6 @@ fun ExoPlayerScreen(
             subtitle = subtitle,
             isSeries = isSeries,
             synopsis = synopsis,
-            playbackSpeed = playbackSpeed,
-            techBadges = playbackTechBadges,
             onTapOverlay = {
                 engine.dismissPauseInfo()
                 engine.showControlsTemporarily(keepVisibleIfPaused = true)
@@ -1121,25 +1112,24 @@ fun ExoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Skip Flash HUD (shown when full controls are open or duration is unknown)
+        // Skip Flash HUD (isolated so seek flash emissions never recompose root ExoPlayerScreen)
         if (showControls || engine.durationSeconds.value <= 0.0) {
-            PlayerSkipFlashHud(
-                skipFlash = skipFlash,
-                skipFlashSeconds = skipFlashSeconds,
+            PlayerSkipFlashHost(
+                engine = engine,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // Status Toast Banner (e.g. Zoom mode, Track switched, Resumed)
-        PlayerStatusBanner(
-            statusBanner = statusBanner,
+        // Status Toast Banner (isolated so transient toasts never recompose root ExoPlayerScreen)
+        PlayerStatusBannerHost(
+            engine = engine,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 32.dp)
         )
 
-        // Android TV Player Controls Overlay (220ms fade, auto-hide 5s)
-        PlayerControlsOverlay(
+        // Android TV Player Controls Overlay (isolated so speed/subtitle/badge updates never recompose root)
+        PlayerControlsOverlayHost(
             visible = isControlsOverlayVisible,
             hasModalOverlayOpen = hasModalOverlayOpen,
             engine = engine,
@@ -1151,10 +1141,7 @@ fun ExoPlayerScreen(
             isPlaying = isPlaying,
             isBuffering = isBuffering,
             isZoomedFill = isZoomedFill,
-            playbackSpeed = playbackSpeed,
             effectiveHdrToSdrMode = effectiveHdrToSdrMode,
-            hasSelectedSubtitle = hasSelectedSubtitle,
-            playbackTechBadges = playbackTechBadges,
             canOpenSourcePicker = canOpenSourcePicker,
             canOpenEpisodePicker = canOpenEpisodePicker,
             hasNextEpisodeAction = onPlayNextEpisode != null && nextEpisodeLabel != null,
@@ -1201,7 +1188,7 @@ fun ExoPlayerScreen(
             )
         }
 
-        // Skip Recap & Up Next Credits Floating Action Prompts
+        // Skip Recap & Up Next Credits Floating Action Prompts (isolated from root recompositions)
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1213,53 +1200,24 @@ fun ExoPlayerScreen(
                     bottom = if (showControls) 168.dp else 32.dp
                 )
         ) {
-            AnimatedVisibility(
-                visible = skipPromptsVisible &&
-                    shouldShowSkipRecap &&
-                    !showPauseInfo &&
-                    !showTrackPicker &&
-                    !showSubtitleTimingStrip &&
-                    !showEpisodePicker &&
-                    !showSourcePicker &&
-                    audioPlaybackError == null,
-                enter = fadeIn(tween(220)),
-                exit = fadeOut(tween(180))
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (shouldShowSkipRecap) {
-                        CineTVButton(
-                            text = "Skip Recap",
-                            icon = Icons.Default.SkipNext,
-                            isPrimary = false,
-                            glowColor = Color.Transparent,
-                            onClick = { engine.skipRecap() }
-                        )
-                    }
-                }
-            }
+            PlayerSkipRecapPrompt(
+                engine = engine,
+                suppressed = showPauseInfo ||
+                    showTrackPicker ||
+                    showSubtitleTimingStrip ||
+                    showEpisodePicker ||
+                    showSourcePicker ||
+                    audioPlaybackError != null
+            )
 
-            AnimatedVisibility(
+            PlayerUpNextPrompt(
                 visible = showUpNextCard,
-                enter = fadeIn(tween(260)),
-                exit = fadeOut(tween(180))
-            ) {
-                UpNextTVCard(
-                    label = nextEpisodeLabel ?: "",
-                    stillUrl = nextEpisodeStillUrl,
-                    overview = nextEpisodeOverview,
-                    countdown = nextEpCountdown ?: 0,
-                    totalCountdown = nextEpCountdownTotal,
-                    isCompact = false,
-                    playNowFocusRequester = upNextPlayFocusRequester,
-                    onPlayNow = { engine.triggerNextEpisodeNow() },
-                    onCancel = {
-                        engine.cancelNextEpisodeAutoPlay()
-                    }
-                )
-            }
+                engine = engine,
+                label = nextEpisodeLabel ?: "",
+                stillUrl = nextEpisodeStillUrl,
+                overview = nextEpisodeOverview,
+                playNowFocusRequester = upNextPlayFocusRequester
+            )
         }
 
         // Loading indicator while switching episodes from the in-player drawer
@@ -1470,4 +1428,213 @@ private fun PlayerSpeedMeterBadge(
         ),
         modifier = modifier
     )
+}
+
+@Composable
+private fun PlayerCenterBufferingSpinner(
+    engine: CineVaultExoEngine,
+    visibleBase: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (!visibleBase) return
+    val isScrubbing by engine.isScrubbing.collectAsState()
+    if (!isScrubbing) {
+        CircularProgressIndicator(
+            color = CineAccentRed,
+            strokeWidth = 3.5.dp,
+            modifier = modifier.size(48.dp)
+        )
+    }
+}
+
+@Composable
+private fun PlayerPauseInfoOverlayHost(
+    visible: Boolean,
+    engine: CineVaultExoEngine,
+    title: String,
+    subtitle: String?,
+    isSeries: Boolean,
+    synopsis: String?,
+    onTapOverlay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val playbackSpeed by engine.playbackSpeed.collectAsState()
+    val playbackTechBadges by engine.playbackTechBadges.collectAsState()
+    PlayerPauseInfoOverlay(
+        visible = visible,
+        engine = engine,
+        title = title,
+        subtitle = subtitle,
+        isSeries = isSeries,
+        synopsis = synopsis,
+        playbackSpeed = playbackSpeed,
+        techBadges = playbackTechBadges,
+        onTapOverlay = onTapOverlay,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PlayerSkipFlashHost(
+    engine: CineVaultExoEngine,
+    modifier: Modifier = Modifier
+) {
+    val skipFlash by engine.skipFlashDirection.collectAsState()
+    val skipFlashSeconds by engine.skipFlashSeconds.collectAsState()
+    PlayerSkipFlashHud(
+        skipFlash = skipFlash,
+        skipFlashSeconds = skipFlashSeconds,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PlayerStatusBannerHost(
+    engine: CineVaultExoEngine,
+    modifier: Modifier = Modifier
+) {
+    val statusBanner by engine.statusBannerText.collectAsState()
+    PlayerStatusBanner(
+        statusBanner = statusBanner,
+        modifier = modifier
+    )
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun PlayerControlsOverlayHost(
+    visible: Boolean,
+    hasModalOverlayOpen: Boolean,
+    engine: CineVaultExoEngine,
+    title: String,
+    subtitle: String?,
+    isSeries: Boolean,
+    currentSeason: Int,
+    currentEpisode: Int,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    isZoomedFill: Boolean,
+    effectiveHdrToSdrMode: HdrToSdrMode,
+    canOpenSourcePicker: Boolean,
+    canOpenEpisodePicker: Boolean,
+    hasNextEpisodeAction: Boolean,
+    backButtonFocusRequester: FocusRequester,
+    playPauseFocusRequester: FocusRequester,
+    seekBarFocusRequester: FocusRequester,
+    speedFocusRequester: FocusRequester,
+    zoomFocusRequester: FocusRequester,
+    hdrFocusRequester: FocusRequester,
+    sourcesFocusRequester: FocusRequester,
+    episodesFocusRequester: FocusRequester,
+    audioSubsFocusRequester: FocusRequester,
+    nextEpFocusRequester: FocusRequester,
+    actionRowListState: LazyListState,
+    onFocusBottomActionRow: () -> Unit,
+    onActionFocused: (String) -> Unit,
+    onBackClick: () -> Unit,
+    onCycleHdrToSdrMode: () -> Unit,
+    onOpenSources: () -> Unit,
+    onOpenEpisodes: () -> Unit,
+    onOpenAudioSubs: () -> Unit
+) {
+    val playbackSpeed by engine.playbackSpeed.collectAsState()
+    val hasSelectedSubtitle by engine.hasSelectedSubtitle.collectAsState()
+    val playbackTechBadges by engine.playbackTechBadges.collectAsState()
+    PlayerControlsOverlay(
+        visible = visible,
+        hasModalOverlayOpen = hasModalOverlayOpen,
+        engine = engine,
+        title = title,
+        subtitle = subtitle,
+        isSeries = isSeries,
+        currentSeason = currentSeason,
+        currentEpisode = currentEpisode,
+        isPlaying = isPlaying,
+        isBuffering = isBuffering,
+        isZoomedFill = isZoomedFill,
+        playbackSpeed = playbackSpeed,
+        effectiveHdrToSdrMode = effectiveHdrToSdrMode,
+        hasSelectedSubtitle = hasSelectedSubtitle,
+        playbackTechBadges = playbackTechBadges,
+        canOpenSourcePicker = canOpenSourcePicker,
+        canOpenEpisodePicker = canOpenEpisodePicker,
+        hasNextEpisodeAction = hasNextEpisodeAction,
+        backButtonFocusRequester = backButtonFocusRequester,
+        playPauseFocusRequester = playPauseFocusRequester,
+        seekBarFocusRequester = seekBarFocusRequester,
+        speedFocusRequester = speedFocusRequester,
+        zoomFocusRequester = zoomFocusRequester,
+        hdrFocusRequester = hdrFocusRequester,
+        sourcesFocusRequester = sourcesFocusRequester,
+        episodesFocusRequester = episodesFocusRequester,
+        audioSubsFocusRequester = audioSubsFocusRequester,
+        nextEpFocusRequester = nextEpFocusRequester,
+        actionRowListState = actionRowListState,
+        onFocusBottomActionRow = onFocusBottomActionRow,
+        onActionFocused = onActionFocused,
+        onBackClick = onBackClick,
+        onCycleHdrToSdrMode = onCycleHdrToSdrMode,
+        onOpenSources = onOpenSources,
+        onOpenEpisodes = onOpenEpisodes,
+        onOpenAudioSubs = onOpenAudioSubs
+    )
+}
+
+@Composable
+private fun PlayerSkipRecapPrompt(
+    engine: CineVaultExoEngine,
+    suppressed: Boolean
+) {
+    val skipPromptsVisible by engine.skipPromptsVisible.collectAsState()
+    val shouldShowSkipRecap by engine.shouldShowSkipRecap.collectAsState()
+    AnimatedVisibility(
+        visible = skipPromptsVisible && shouldShowSkipRecap && !suppressed,
+        enter = fadeIn(tween(220)),
+        exit = fadeOut(tween(180))
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (shouldShowSkipRecap) {
+                CineTVButton(
+                    text = "Skip Recap",
+                    icon = Icons.Default.SkipNext,
+                    isPrimary = false,
+                    glowColor = Color.Transparent,
+                    onClick = { engine.skipRecap() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerUpNextPrompt(
+    visible: Boolean,
+    engine: CineVaultExoEngine,
+    label: String,
+    stillUrl: String?,
+    overview: String?,
+    playNowFocusRequester: FocusRequester
+) {
+    val countdown by engine.nextEpisodeCountdown.collectAsState()
+    val totalCountdown by engine.nextEpisodeCountdownTotal.collectAsState()
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(260)),
+        exit = fadeOut(tween(180))
+    ) {
+        UpNextTVCard(
+            label = label,
+            stillUrl = stillUrl,
+            overview = overview,
+            countdown = countdown ?: 0,
+            totalCountdown = totalCountdown,
+            isCompact = false,
+            playNowFocusRequester = playNowFocusRequester,
+            onPlayNow = { engine.triggerNextEpisodeNow() },
+            onCancel = { engine.cancelNextEpisodeAutoPlay() }
+        )
+    }
 }

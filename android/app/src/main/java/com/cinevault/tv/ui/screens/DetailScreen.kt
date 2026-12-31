@@ -1360,7 +1360,7 @@ fun DetailScreen(
                 ImageRequest.Builder(context)
                     .data(hiResUrl)
                     .crossfade(false)
-                    .allowRgb565(false)
+                    .allowRgb565(CineVaultApplication.instance.isLowRamTv)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(1920, 1080)

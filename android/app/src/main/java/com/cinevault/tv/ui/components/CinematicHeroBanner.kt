@@ -84,6 +84,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
+import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.R
 import com.cinevault.tv.data.HeroCredits
 import com.cinevault.tv.data.TrailerRepository
@@ -98,6 +99,7 @@ import com.cinevault.tv.ui.theme.CineSurfaceControl
 import com.cinevault.tv.ui.theme.CineSurfaceControlFocused
 import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.util.PosterColorExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -157,16 +159,32 @@ private fun normalizeTmdbLogoUrl(url: String?): String? {
         .replace("/t/p/w1280/", "/t/p/w500/")
 }
 
-private fun buildHeroBackdropRequest(context: android.content.Context, url: String): ImageRequest {
+private fun buildHeroBackdropRequest(
+    context: android.content.Context,
+    url: String,
+    allowRgb565: Boolean = CineVaultApplication.instance.isLowRamTv
+): ImageRequest {
+    return ImageRequest.Builder(context)
+        .data(url)
+        .crossfade(false)
+        .allowRgb565(allowRgb565)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .size(1280, 720)
+        .precision(Precision.INEXACT)
+        .scale(Scale.FILL)
+        .build()
+}
+
+private fun buildHeroLogoRequest(context: android.content.Context, url: String): ImageRequest {
     return ImageRequest.Builder(context)
         .data(url)
         .crossfade(false)
         .allowRgb565(false)
         .memoryCachePolicy(CachePolicy.ENABLED)
         .diskCachePolicy(CachePolicy.ENABLED)
-        .size(1280, 720)
+        .size(500, 180)
         .precision(Precision.INEXACT)
-        .scale(Scale.FILL)
         .build()
 }
 
@@ -204,17 +222,26 @@ fun CinematicHeroBanner(
     val hasResume = progressItem != null && progressItem.progressFraction in 0.02..0.92
 
     var activeMeta by remember(activeItemKey) { mutableStateOf(trailerRepository.quickFallbackMetadata(item)) }
-    var activeCredits by remember(activeItemKey) { mutableStateOf(HeroCredits()) }
+    var activeCredits by remember(activeItemKey) {
+        mutableStateOf(trailerRepository.cachedHeroCredits(item) ?: HeroCredits())
+    }
 
     LaunchedEffect(activeItemKey) {
         activeMeta = trailerRepository.quickFallbackMetadata(item)
-        delay(120L)
+        if (activeMeta.logoUrl.isNullOrBlank()) {
+            delay(120L)
+        }
         activeMeta = trailerRepository.resolvePreviewMetadata(item, allowNetwork = true)
     }
 
     LaunchedEffect(activeItemKey) {
-        delay(220L)
-        activeCredits = trailerRepository.resolveHeroCredits(item)
+        val cached = trailerRepository.cachedHeroCredits(item)
+        if (cached != null) {
+            activeCredits = cached
+        } else {
+            delay(220L)
+            activeCredits = trailerRepository.resolveHeroCredits(item)
+        }
     }
 
     val ambientSourceUrl = item.posterURL ?: item.cardBackdropURL ?: item.backdropURL ?: activeMeta.backdropUrl
@@ -244,7 +271,8 @@ fun CinematicHeroBanner(
         label = "heroAmbientCinemaGlow"
     )
 
-    // Quietly preload both the next and previous full-HD hero backdrops for instant zero-blur transitions.
+    // Quietly preload neighbor full-HD backdrops immediately, then pre-warm their metadata,
+    // title logos, credits, and ambient palette so slide transitions happen with zero text-to-logo pop-in.
     LaunchedEffect(safeIndex, heroItems) {
         if (heroItems.size <= 1) return@LaunchedEffect
         val neighbors = buildList {
@@ -258,6 +286,48 @@ fun CinematicHeroBanner(
                 ?: normalizeTmdbBackdropUrl(neighbor.posterURL)
             if (!neighborUrl.isNullOrBlank()) {
                 context.imageLoader.enqueue(buildHeroBackdropRequest(context, neighborUrl))
+            }
+        }
+        delay(350L)
+        neighbors.forEachIndexed { idx, neighbor ->
+            val prewarmedMeta = try {
+                trailerRepository.resolvePreviewMetadata(neighbor, allowNetwork = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val logoUrl = normalizeTmdbLogoUrl(prewarmedMeta?.logoUrl)
+            if (!logoUrl.isNullOrBlank()) {
+                context.imageLoader.enqueue(buildHeroLogoRequest(context, logoUrl))
+            }
+            if (idx == 0) {
+                try {
+                    trailerRepository.resolveHeroCredits(neighbor)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+                val neighborKey = "${neighbor.resolvedMediaType.rawValue}:${neighbor.id}"
+                if (PosterColorExtractor.cachedPalette(neighborKey) == null) {
+                    val paletteUrl = neighbor.posterURL
+                        ?: neighbor.cardBackdropURL
+                        ?: neighbor.backdropURL
+                        ?: prewarmedMeta?.backdropUrl
+                    if (!paletteUrl.isNullOrBlank()) {
+                        try {
+                            PosterColorExtractor.extractPalette(
+                                context = context,
+                                imageLoader = context.imageLoader,
+                                cacheKey = neighborKey,
+                                url = paletteUrl
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             }
         }
     }
@@ -316,7 +386,7 @@ fun CinematicHeroBanner(
                     ImageRequest.Builder(context)
                         .data(url)
                         .crossfade(false)
-                        .allowRgb565(false)
+                        .allowRgb565(CineVaultApplication.instance.isLowRamTv)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .size(780, 439)
@@ -470,22 +540,15 @@ fun CinematicHeroBanner(
             val fallbackMeta = remember(currentKey) {
                 trailerRepository.quickFallbackMetadata(currentItem)
             }
+            val fallbackCredits = remember(currentKey) {
+                trailerRepository.cachedHeroCredits(currentItem) ?: HeroCredits()
+            }
             val meta = if (currentKey == activeItemKey) activeMeta else fallbackMeta
-            val credits = if (currentKey == activeItemKey) activeCredits else HeroCredits()
+            val credits = if (currentKey == activeItemKey) activeCredits else fallbackCredits
 
             val heroLogoUrl = normalizeTmdbLogoUrl(meta.logoUrl)
             val logoRequest = remember(heroLogoUrl) {
-                heroLogoUrl?.let { url ->
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .crossfade(false)
-                        .allowRgb565(false)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .size(500, 180)
-                        .precision(Precision.INEXACT)
-                        .build()
-                }
+                heroLogoUrl?.let { url -> buildHeroLogoRequest(context, url) }
             }
 
             val primaryGenre = meta.genres.firstOrNull { it.isNotBlank() }

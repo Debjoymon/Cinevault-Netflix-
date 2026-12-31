@@ -42,3 +42,10 @@
     androidx.media3.common.util.ParsableByteArray subtitleSample;
 }
 -dontwarn io.github.peerless2012.ass.**
+
+# Strip verbose/debug logs from release builds for lower runtime overhead and smaller DEX.
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}

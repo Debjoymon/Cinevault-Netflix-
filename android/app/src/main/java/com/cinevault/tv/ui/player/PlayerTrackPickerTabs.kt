@@ -77,6 +77,7 @@ internal fun AudioTrackPickerTabContent(
     firstDecoderFocus: FocusRequester,
     onSelectOutputMode: (AudioOutputMode) -> Unit,
     onSelectDecoderMode: (AudioDecoderMode) -> Unit,
+    onSwitchToSubtitlesTab: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -175,6 +176,18 @@ internal fun AudioTrackPickerTabContent(
                                 right = FocusRequester.Cancel
                                 if (isLastAudioRow) down = firstOutputFocus
                             }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                                ) {
+                                    if (event.nativeKeyEvent.repeatCount == 0) {
+                                        onSwitchToSubtitlesTab()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                     )
                 }
             }
@@ -220,6 +233,24 @@ internal fun AudioTrackPickerTabContent(
                                 if (idx == outputModes.lastIndex) right = FocusRequester.Cancel
                                 down = firstDecoderFocus
                             }
+                            .then(
+                                if (idx == 0) {
+                                    Modifier.onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown &&
+                                            event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                                        ) {
+                                            if (event.nativeKeyEvent.repeatCount == 0) {
+                                                onSwitchToSubtitlesTab()
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
             }
@@ -251,6 +282,24 @@ internal fun AudioTrackPickerTabContent(
                                 if (idx == decoderModes.lastIndex) right = FocusRequester.Cancel
                                 down = FocusRequester.Cancel
                             }
+                            .then(
+                                if (idx == 0) {
+                                    Modifier.onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown &&
+                                            event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                                        ) {
+                                            if (event.nativeKeyEvent.repeatCount == 0) {
+                                                onSwitchToSubtitlesTab()
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
             }
@@ -294,7 +343,8 @@ internal fun SubtitleTrackPickerTabContent(
     onOpenTimingStrip: () -> Unit,
     onAutoSyncSubtitles: () -> Unit,
     onOpenSubtitleSettings: () -> Unit,
-    onFocusSubtitlesFirstRow: () -> Unit
+    onFocusSubtitlesFirstRow: () -> Unit,
+    onSwitchToAudioTab: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Top action row: Show All (when filtered) + Live Timing Strip + Subtitle Style
@@ -346,6 +396,18 @@ internal fun SubtitleTrackPickerTabContent(
                         left = timingStripButtonFocus
                         right = FocusRequester.Cancel
                         down = syncMinusFocus
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+                        ) {
+                            if (event.nativeKeyEvent.repeatCount == 0) {
+                                onSwitchToAudioTab()
+                            }
+                            true
+                        } else {
+                            false
+                        }
                     }
             )
         }
@@ -472,13 +534,19 @@ internal fun SubtitleTrackPickerTabContent(
                             right = FocusRequester.Cancel
                         }
                         .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown &&
-                                event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
-                            ) {
-                                onFocusSubtitlesFirstRow()
-                                true
-                            } else {
-                                false
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.nativeKeyEvent.keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                                    onFocusSubtitlesFirstRow()
+                                    true
+                                }
+                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    if (event.nativeKeyEvent.repeatCount == 0) {
+                                        onSwitchToAudioTab()
+                                    }
+                                    true
+                                }
+                                else -> false
                             }
                         }
                 )
@@ -507,6 +575,18 @@ internal fun SubtitleTrackPickerTabContent(
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
                             if (!hasAnySubtitleRows) down = FocusRequester.Cancel
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+                            ) {
+                                if (event.nativeKeyEvent.repeatCount == 0) {
+                                    onSwitchToAudioTab()
+                                }
+                                true
+                            } else {
+                                false
+                            }
                         }
                 )
             }
@@ -546,6 +626,18 @@ internal fun SubtitleTrackPickerTabContent(
                                 left = FocusRequester.Cancel
                                 right = FocusRequester.Cancel
                                 if (isLastSubtitleRow) down = FocusRequester.Cancel
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+                                ) {
+                                    if (event.nativeKeyEvent.repeatCount == 0) {
+                                        onSwitchToAudioTab()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
                             }
                     )
                 }
@@ -634,6 +726,18 @@ internal fun SubtitleTrackPickerTabContent(
                                 left = FocusRequester.Cancel
                                 right = FocusRequester.Cancel
                                 if (isLastExternalRow) down = FocusRequester.Cancel
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    event.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+                                ) {
+                                    if (event.nativeKeyEvent.repeatCount == 0) {
+                                        onSwitchToAudioTab()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
                             }
                     )
                 }

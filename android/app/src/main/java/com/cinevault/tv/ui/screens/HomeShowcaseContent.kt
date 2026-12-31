@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -79,6 +80,9 @@ import com.cinevault.tv.viewmodel.HomeShowcaseState
 import com.cinevault.tv.viewmodel.HomeViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -88,11 +92,23 @@ import kotlin.math.roundToInt
 private const val HERO_MAX_ROTATION_ITEMS = 6
 private const val HERO_AUTO_ROTATE_MS = 7000L
 
+private data class ShowcasePersistSignal(
+    val category: HomeCategory,
+    val isHeroActive: Boolean,
+    val heroIndex: Int,
+    val heroButtonIndex: Int,
+    val activeRowIndex: Int,
+    val activeRowId: String?,
+    val activeCol: Int,
+    val activeCardKey: String?
+)
+
 @Composable
 internal fun TVShowcaseHomeContent(
     category: HomeCategory,
     isCategorySynced: Boolean,
     rows: List<HomeRow>,
+    heroItems: List<MediaItem> = emptyList(),
     progressByKey: Map<String, PlaybackProgressItem>,
     providerLogos: Map<Int, String> = emptyMap(),
     pendingFocusRestoreKey: String?,
@@ -194,26 +210,24 @@ internal fun TVShowcaseHomeContent(
         }
     }
 
-    val heroSourceRow = remember(rows) {
-        rows.firstOrNull { !it.isContinueWatching && !it.isPlatformRow && it.items.isNotEmpty() }
-            ?: rows.firstOrNull { !it.isPlatformRow && it.items.isNotEmpty() }
-    }
-    val heroItems = remember(heroSourceRow) {
-        heroSourceRow?.items
-            ?.distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
-            ?.take(HERO_MAX_ROTATION_ITEMS)
-            .orEmpty()
+    val resolvedHeroItems = remember(heroItems, rows) {
+        if (heroItems.isNotEmpty()) {
+            heroItems.take(HERO_MAX_ROTATION_ITEMS)
+        } else {
+            val fallbackRow = rows.firstOrNull {
+                !it.isContinueWatching && !it.isPersonalRow && !it.isPlatformRow && it.items.isNotEmpty()
+            } ?: rows.firstOrNull { !it.isPlatformRow && it.items.isNotEmpty() }
+            fallbackRow?.items
+                ?.distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
+                ?.take(HERO_MAX_ROTATION_ITEMS)
+                .orEmpty()
+        }
     }
     var heroIndex by remember {
         mutableIntStateOf(initialHeroRestore?.first ?: initialSavedState?.heroIndex ?: 0)
     }
-    val safeHeroIndex = if (heroItems.isEmpty()) 0 else heroIndex.coerceIn(0, heroItems.lastIndex)
-    val heroItem = heroItems.getOrNull(safeHeroIndex)
-    val heroCardKey = if (heroSourceRow != null && heroItem != null) {
-        showcaseCardKeyFor(heroSourceRow.id, heroItem)
-    } else {
-        ""
-    }
+    val safeHeroIndex = if (resolvedHeroItems.isEmpty()) 0 else heroIndex.coerceIn(0, resolvedHeroItems.lastIndex)
+    val heroItem = resolvedHeroItems.getOrNull(safeHeroIndex)
     var isHeroActive by remember {
         val shouldStartOnHero = when {
             initialHeroRestore != null -> heroItem != null
@@ -224,7 +238,6 @@ internal fun TVShowcaseHomeContent(
         mutableStateOf(shouldStartOnHero)
     }
     val libraryStore = app.libraryStore
-    val libraryEntries by libraryStore.entries.collectAsState()
     var heroResetNonce by remember { mutableIntStateOf(0) }
     var heroButtonsExplicitlyFocused by remember {
         mutableStateOf(initialHeroRestore != null || (initialSavedState?.isHeroActive == true && initialSavedState.wasHeroSelected))
@@ -244,7 +257,7 @@ internal fun TVShowcaseHomeContent(
     }
 
     fun advanceHeroSlide() {
-        val count = heroItems.size
+        val count = resolvedHeroItems.size
         if (count <= 1) return
         heroResetNonce++
         heroIndex = (safeHeroIndex + 1) % count
@@ -259,7 +272,7 @@ internal fun TVShowcaseHomeContent(
 
     val shouldAutoRotateHero = isRouteActive &&
         isHeroActive &&
-        heroItems.size > 1
+        resolvedHeroItems.size > 1
     rememberHeroAutoRotate(
         isRunning = shouldAutoRotateHero,
         intervalMs = HERO_AUTO_ROTATE_MS,
@@ -313,47 +326,77 @@ internal fun TVShowcaseHomeContent(
         }
     }
 
-    // Continuously persist showcase position per category (debounced during rapid D-pad hold)
-    // so Back navigation and tab switches restore the exact hero button or row/card without frame hitch.
-    LaunchedEffect(
-        category,
-        lastCategory,
-        isCategorySynced,
-        isHeroActive,
-        safeHeroIndex,
-        heroButtonIndex,
-        safeActiveRow,
-        selectedColByRowId.toMap(),
-        rows
-    ) {
-        if (!isCategorySynced || lastCategory != category || rows.isEmpty()) return@LaunchedEffect
-        if (isRapidScrolling) {
-            delay(160L)
-        }
-        val activeRow = rows.getOrNull(safeActiveRow)
-        val col = activeRow?.let { (selectedColByRowId[it.id] ?: 0).coerceIn(0, (it.itemCount - 1).coerceAtLeast(0)) } ?: 0
-        val activeKey = if (!isHeroActive && activeRow != null && activeRow.itemCount > 0) {
-            if (activeRow.isPlatformRow) {
-                activeRow.platforms.getOrNull(col)?.let { "${activeRow.id}_platform_${it.id}" }
-            } else {
-                activeRow.items.getOrNull(col)?.let { showcaseCardKeyFor(activeRow.id, it) }
-            }
-        } else {
-            null
-        }
-        onSaveShowcaseState(
-            category,
-            HomeShowcaseState(
-                isHeroActive = isHeroActive,
-                heroIndex = safeHeroIndex,
-                heroButtonIndex = heroButtonIndex,
-                activeRowIndex = safeActiveRow,
-                activeRowId = activeRow?.id,
-                selectedColByRowId = selectedColByRowId.toMap(),
-                lastSelectedCardKey = activeKey,
-                wasHeroSelected = isHeroActive
+    // Continuously persist showcase position per category via snapshotFlow + collectLatest
+    // so rapid D-pad scrolling never allocates per-frame maps or restarts LaunchedEffects.
+    val latestPersistCategoryState = rememberUpdatedState(category)
+    val latestPersistSyncedState = rememberUpdatedState(isCategorySynced)
+    val latestPersistRowsState = rememberUpdatedState(rows)
+    val latestPersistHeroIndexState = rememberUpdatedState(safeHeroIndex)
+    val latestOnSaveShowcaseState = rememberUpdatedState(onSaveShowcaseState)
+    LaunchedEffect(Unit) {
+        var pendingSignal: ShowcasePersistSignal? = null
+        fun commitSignal(target: ShowcasePersistSignal) {
+            latestOnSaveShowcaseState.value(
+                target.category,
+                HomeShowcaseState(
+                    isHeroActive = target.isHeroActive,
+                    heroIndex = target.heroIndex,
+                    heroButtonIndex = target.heroButtonIndex,
+                    activeRowIndex = target.activeRowIndex,
+                    activeRowId = target.activeRowId,
+                    selectedColByRowId = selectedColByRowId.toMap(),
+                    lastSelectedCardKey = target.activeCardKey,
+                    wasHeroSelected = target.isHeroActive
+                )
             )
-        )
+        }
+        snapshotFlow {
+            val cat = latestPersistCategoryState.value
+            val synced = latestPersistSyncedState.value
+            val currentRows = latestPersistRowsState.value
+            if (!synced || lastCategory != cat || currentRows.isEmpty()) {
+                return@snapshotFlow null
+            }
+            val rowIdx = (activeRowByCategory[cat] ?: 0).coerceIn(0, currentRows.lastIndex)
+            val activeRow = currentRows.getOrNull(rowIdx)
+            val col = activeRow?.let {
+                (selectedColByRowId[it.id] ?: 0).coerceIn(0, (it.itemCount - 1).coerceAtLeast(0))
+            } ?: 0
+            val activeKey = if (!isHeroActive && activeRow != null && activeRow.itemCount > 0) {
+                if (activeRow.isPlatformRow) {
+                    activeRow.platforms.getOrNull(col)?.let { "${activeRow.id}_platform_${it.id}" }
+                } else {
+                    activeRow.items.getOrNull(col)?.let { showcaseCardKeyFor(activeRow.id, it) }
+                }
+            } else {
+                null
+            }
+            ShowcasePersistSignal(
+                category = cat,
+                isHeroActive = isHeroActive,
+                heroIndex = latestPersistHeroIndexState.value,
+                heroButtonIndex = heroButtonIndex,
+                activeRowIndex = rowIdx,
+                activeRowId = activeRow?.id,
+                activeCol = col,
+                activeCardKey = activeKey
+            )
+        }
+            .distinctUntilChanged()
+            .collectLatest { signal ->
+                val unsaved = pendingSignal
+                if (unsaved != null && unsaved.category != signal?.category) {
+                    commitSignal(unsaved)
+                    pendingSignal = null
+                }
+                if (signal == null) return@collectLatest
+                pendingSignal = signal
+                if (isRapidScrolling) {
+                    delay(200L)
+                }
+                commitSignal(signal)
+                pendingSignal = null
+            }
     }
 
     val autoplayAllowed = remember(autoplayPreviews, isRouteActive, networkConnected, isRapidScrolling) {
@@ -471,7 +514,6 @@ internal fun TVShowcaseHomeContent(
     val latestOnLongPressItem by rememberUpdatedState(onLongPressItem)
     val latestHeroItem by rememberUpdatedState(heroItem)
     val latestHeroIndex by rememberUpdatedState(safeHeroIndex)
-    val latestHeroCardKey by rememberUpdatedState(heroCardKey)
 
     var selectPressed by remember { mutableStateOf(false) }
     var longPressTriggered by remember { mutableStateOf(false) }
@@ -765,6 +807,11 @@ internal fun TVShowcaseHomeContent(
         ) {
             if (heroItem != null && showHeroBanner) {
                 val activeHeroKey = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
+                val heroInWatchlist by remember(libraryStore, activeHeroKey) {
+                    libraryStore.entries
+                        .map { entries -> entries[activeHeroKey]?.isWatchlist == true }
+                        .distinctUntilChanged()
+                }.collectAsState(initial = libraryStore.entries.value[activeHeroKey]?.isWatchlist == true)
                 val heroEyebrow = when (category) {
                     HomeCategory.SHOWS -> "SERIES"
                     HomeCategory.MOVIES -> "FILM"
@@ -772,11 +819,11 @@ internal fun TVShowcaseHomeContent(
                     HomeCategory.HOME -> if (heroItem.resolvedMediaType == MediaType.TV) "SERIES" else "FILM"
                 }
                 CinematicHeroBanner(
-                    heroItems = heroItems,
+                    heroItems = resolvedHeroItems,
                     heroIndex = safeHeroIndex,
                     eyebrowLabel = heroEyebrow,
                     progressItem = progressByKey[activeHeroKey],
-                    inWatchlist = libraryEntries[activeHeroKey]?.isWatchlist == true,
+                    inWatchlist = heroInWatchlist,
                     trailerRepository = trailerRepository,
                     focusedButtonIndex = heroButtonIndex,
                     isHeroFocused = isContentFocused && isHeroActive,

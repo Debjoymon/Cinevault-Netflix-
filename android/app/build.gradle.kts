@@ -14,8 +14,8 @@ android {
         applicationId = "com.cinevault.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.0.13"
+        versionCode = 15
+        versionName = "1.0.14"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -106,6 +106,10 @@ android {
 baselineProfile {
     automaticGenerationDuringBuild = false
     dexLayoutOptimization = true
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
 dependencies {

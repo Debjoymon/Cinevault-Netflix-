@@ -192,6 +192,7 @@ fun HomeScreen(
                     category = uiState.category,
                     isCategorySynced = uiState.category == category,
                     rows = uiState.rows,
+                    heroItems = uiState.heroItems,
                     progressByKey = uiState.progressByKey,
                     providerLogos = uiState.providerLogos,
                     pendingFocusRestoreKey = pendingFocusRestoreKey,

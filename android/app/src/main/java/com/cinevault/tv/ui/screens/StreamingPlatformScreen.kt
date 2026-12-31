@@ -132,6 +132,7 @@ import com.cinevault.tv.ui.theme.CineShapes
 import com.cinevault.tv.ui.theme.CineTextSecondary
 import com.cinevault.tv.ui.theme.DisplayFontFamily
 import com.cinevault.tv.ui.theme.LocalTVViewport
+import com.cinevault.tv.viewmodel.HeroSelectionHelper
 import com.cinevault.tv.viewmodel.HomeRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -593,12 +594,15 @@ fun StreamingPlatformScreen(
     val darkTint = Color(platform.darkSurfaceHex)
     val hasActiveFilter = selectedMediaType != "all" || selectedGenreId != null || browseMode != "hub"
     val heroTrailerRepo = app.trailerRepository
-    val heroItems = remember(hubRows) {
-        hubRows
-            .flatMap { it.items }
-            .distinctBy { "${it.resolvedMediaType.rawValue}:${it.id}" }
-            .filter { !it.backdropURL.isNullOrBlank() || !it.posterURL.isNullOrBlank() }
-            .take(6)
+    val heroRowSeeds = remember(hubRows) {
+        hubRows.take(3).map { it.items.take(8) }
+    }
+    val heroItems = remember(platform.id, selectedMediaType, heroRowSeeds) {
+        HeroSelectionHelper.selectPlatformHeroItems(
+            platformId = platform.id,
+            mediaType = selectedMediaType,
+            rowItemGroups = heroRowSeeds
+        )
     }
     var platformHeroIndex by rememberSaveable(platform.id, selectedMediaType) { mutableIntStateOf(0) }
     val safePlatformHeroIndex = if (heroItems.isEmpty()) 0 else platformHeroIndex.coerceIn(0, heroItems.lastIndex)
@@ -1451,30 +1455,6 @@ private fun PlatformShowcaseStage(
                     onClickDetails = { onOpenDetail(heroItem) },
                     modifier = Modifier.fillMaxSize()
                 )
-
-                // Subtle minimalist slide dots
-                if (heroItems.size > 1) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = hPad, bottom = heroContentBottomInset + 18.dp)
-                    ) {
-                        for (i in heroItems.indices) {
-                            val selected = i == safeHeroIndex
-                            Box(
-                                modifier = Modifier
-                                    .width(if (selected) 20.dp else 7.dp)
-                                    .height(3.dp)
-                                    .clip(CineShapes.Capsule)
-                                    .background(
-                                        if (selected) Color.White else Color.White.copy(alpha = 0.32f)
-                                    )
-                            )
-                        }
-                    }
-                }
             }
         }
 

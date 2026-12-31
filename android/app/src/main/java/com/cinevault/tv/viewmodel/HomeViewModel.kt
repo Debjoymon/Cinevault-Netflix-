@@ -44,6 +44,7 @@ data class HomeRow(
     val items: List<MediaItem> = emptyList(),
     val platforms: List<StreamingPlatform> = emptyList(),
     val isContinueWatching: Boolean = false,
+    val isPersonalRow: Boolean = false,
     val isRanked: Boolean = false,
     val slotSlug: String? = null,
     val canLoadMore: Boolean = false
@@ -60,6 +61,7 @@ data class HomeUiState(
     val errorMessage: String? = null,
     val category: HomeCategory = HomeCategory.HOME,
     val rows: List<HomeRow> = emptyList(),
+    val heroItems: List<MediaItem> = emptyList(),
     val progressByKey: Map<String, PlaybackProgressItem> = emptyMap(),
     val providerLogos: Map<Int, String> = emptyMap(),
     val isKeyMissing: Boolean = false
@@ -115,6 +117,10 @@ class HomeViewModel : ViewModel() {
     val pendingFocusRestoreKey: StateFlow<String?> = _pendingFocusRestoreKey.asStateFlow()
 
     private val showcaseStates = HashMap<HomeCategory, HomeShowcaseState>()
+    private val heroCacheLock = Any()
+    private var heroSessionSeed: Long = HeroSelectionHelper.processSessionSeed
+    private val sessionHeroCache = HashMap<HomeCategory, List<MediaItem>>()
+    private val sessionHeroPinnedFromNetwork = HashSet<HomeCategory>()
 
     private var lastLoadedApiKey: String? = null
     private var lastObservedProfileId: String? = null
@@ -274,6 +280,16 @@ class HomeViewModel : ViewModel() {
         } else {
             emptyList()
         }
+        val heroItems = if (feed != null) {
+            resolveStableHeroItems(
+                category = category,
+                feed = feed,
+                dismissedKeys = signals.dismissedIds,
+                isFromCache = feedState.isFromCache
+            )
+        } else {
+            emptyList()
+        }
         val err = feedState.errorMessage
         HomeUiState(
             feed = feed,
@@ -282,6 +298,7 @@ class HomeViewModel : ViewModel() {
             errorMessage = err,
             category = category,
             rows = rows,
+            heroItems = heroItems,
             progressByKey = signals.progressByKey,
             providerLogos = extraState.providerLogos,
             isKeyMissing = !tmdb.hasKey || err.orEmpty().contains("401") || err.orEmpty().contains("API key")
@@ -305,6 +322,7 @@ class HomeViewModel : ViewModel() {
                     val keyChanged = lastLoadedApiKey != null && lastLoadedApiKey != key
                     lastLoadedApiKey = key
                     if (keyChanged) {
+                        rotateHeroSession()
                         hasNetworkRefreshCompleted = false
                         lastFetchedRecSeedKeys = emptyList()
                         _personalizedRecs.value = emptyMap()
@@ -371,6 +389,7 @@ class HomeViewModel : ViewModel() {
         animeJob = null
         _isLoadingAnime.value = false
         showcaseStates.clear()
+        rotateHeroSession()
         slotPages.clear()
         loadingSlots.clear()
         refreshPlatformOrderSnapshot(profileId)
@@ -505,7 +524,7 @@ class HomeViewModel : ViewModel() {
                     bypassHttpCache = forceRefresh
                 )
                 _feed.value = merged
-                prefetchFirstRowArt(merged, "anime")
+                prefetchFirstRowArt(merged, "anime", isFromCache = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -573,10 +592,11 @@ class HomeViewModel : ViewModel() {
                         _isFromCache.value = true
                         _isLoading.value = false
                         _errorMessage.value = null
-                        prefetchFirstRowArt(disk, priority)
+                        prefetchFirstRowArt(disk, priority, isFromCache = true)
                     }
                 }
             } else {
+                rotateHeroSession()
                 _isLoading.value = true
                 _errorMessage.value = null
             }
@@ -587,7 +607,7 @@ class HomeViewModel : ViewModel() {
                 _isFromCache.value = false
                 _errorMessage.value = null
                 _isLoading.value = false
-                prefetchFirstRowArt(initial, priority)
+                prefetchFirstRowArt(initial, priority, isFromCache = false)
                 if (_category.value == HomeCategory.ANIME) {
                     requestAnimeRows(forceRefresh = forceRefresh)
                 }
@@ -647,7 +667,68 @@ class HomeViewModel : ViewModel() {
         _pendingFocusRestoreKey.value = null
     }
 
-    private fun prefetchFirstRowArt(feed: HomeFeed, priority: String) {
+    private fun rotateHeroSession() {
+        synchronized(heroCacheLock) {
+            sessionHeroCache.clear()
+            sessionHeroPinnedFromNetwork.clear()
+            heroSessionSeed = HeroSelectionHelper.nextSeed(heroSessionSeed)
+        }
+    }
+
+    private fun resolveStableHeroItems(
+        category: HomeCategory,
+        feed: HomeFeed,
+        dismissedKeys: Set<String>,
+        isFromCache: Boolean = false
+    ): List<MediaItem> = synchronized(heroCacheLock) {
+        val cached = sessionHeroCache[category]
+        val canReuseCache = cached != null &&
+            cached.isNotEmpty() &&
+            cached.none { HeroSelectionHelper.itemKey(it) in dismissedKeys } &&
+            (isFromCache || category in sessionHeroPinnedFromNetwork)
+        if (canReuseCache) {
+            return@synchronized cached!!
+        }
+        val homeLeadKeys = if (category == HomeCategory.MOVIES || category == HomeCategory.SHOWS) {
+            sessionHeroCache[HomeCategory.HOME]
+                ?.take(2)
+                ?.mapTo(HashSet(2)) { HeroSelectionHelper.itemKey(it) }
+                .orEmpty()
+        } else {
+            emptySet()
+        }
+        val selected = HeroSelectionHelper.selectHomeHeroItems(
+            category = category,
+            feed = feed,
+            dismissedKeys = dismissedKeys,
+            excludeLeadKeys = homeLeadKeys,
+            sessionSeed = heroSessionSeed
+        )
+        val readyToPin = selected.size >= HeroSelectionHelper.DEFAULT_MAX_HERO_ITEMS ||
+            (category == HomeCategory.ANIME && feed.animeTrendingTV.isNotEmpty()) ||
+            (category != HomeCategory.ANIME && feed.isFullFeed && selected.isNotEmpty())
+        if (readyToPin) {
+            sessionHeroCache[category] = selected
+            if (!isFromCache) {
+                sessionHeroPinnedFromNetwork.add(category)
+            }
+        }
+        selected
+    }
+
+    private fun prefetchFirstRowArt(feed: HomeFeed, priority: String, isFromCache: Boolean = false) {
+        val category = when (priority) {
+            "shows" -> HomeCategory.SHOWS
+            "movies" -> HomeCategory.MOVIES
+            "anime" -> HomeCategory.ANIME
+            else -> HomeCategory.HOME
+        }
+        val heroLead = resolveStableHeroItems(
+            category = category,
+            feed = feed,
+            dismissedKeys = store.dismissedIds.value,
+            isFromCache = isFromCache
+        ).firstOrNull()
         val source = when (priority) {
             "shows" -> feed.trendingTV.ifEmpty { feed.trending.filter { it.resolvedMediaType == MediaType.TV } }
             "movies" -> feed.trending.filter { it.resolvedMediaType == MediaType.MOVIE }
@@ -655,9 +736,9 @@ class HomeViewModel : ViewModel() {
             else -> feed.trending
         }
         val topItems = source.take(6)
-        if (topItems.isEmpty()) return
+        if (topItems.isEmpty() && heroLead == null) return
         val loader = app.imageLoader
-        topItems.firstOrNull()?.cardBackdropURL?.let { url ->
+        (heroLead?.cardBackdropURL ?: topItems.firstOrNull()?.cardBackdropURL)?.let { url ->
             loader.enqueue(
                 ImageRequest.Builder(app)
                     .data(url)
@@ -708,6 +789,7 @@ class HomeViewModel : ViewModel() {
             title: String,
             source: List<MediaItem>,
             isContinueWatching: Boolean = false,
+            isPersonalRow: Boolean = false,
             isRanked: Boolean = false,
             maxItems: Int? = null,
             skipDismissed: Boolean = false,
@@ -731,6 +813,7 @@ class HomeViewModel : ViewModel() {
                         title = title,
                         items = cleaned,
                         isContinueWatching = isContinueWatching,
+                        isPersonalRow = isPersonalRow,
                         isRanked = isRanked,
                         slotSlug = paginateSlot,
                         canLoadMore = paginateSlot != null && !exhaustedSlots.contains(paginateSlot)
@@ -766,7 +849,8 @@ class HomeViewModel : ViewModel() {
                     addRow(
                         slug = "because_${seed.mediaType.rawValue}_${seed.id}",
                         title = label,
-                        source = recs
+                        source = recs,
+                        isPersonalRow = true
                     )
                     added++
                 }
@@ -787,8 +871,21 @@ class HomeViewModel : ViewModel() {
             val cwItems = signals.continueWatching
                 .filter { matchesCategory(it.resolvedMediaType) }
                 .map { it.toMediaItem() }
-            addRow("continue_watching", "Continue Watching", cwItems, isContinueWatching = true, skipDismissed = true)
-            addRow("my_list", "My List", signals.watchlistItems, skipDismissed = true)
+            addRow(
+                "continue_watching",
+                "Continue Watching",
+                cwItems,
+                isContinueWatching = true,
+                isPersonalRow = true,
+                skipDismissed = true
+            )
+            addRow(
+                "my_list",
+                "My List",
+                signals.watchlistItems,
+                isPersonalRow = true,
+                skipDismissed = true
+            )
         }
 
         when (category) {
@@ -808,7 +905,7 @@ class HomeViewModel : ViewModel() {
                 addRow("now_playing", "Now Playing in Theaters", feed.nowPlaying, paginateSlot = "nowPlaying")
                 addRow("top_rated_movies", "Top Rated Movies", feed.topRated, paginateSlot = "topRated")
                 addRow("top_rated_tv", "Top Rated TV Shows", feed.topTV, paginateSlot = "topTV")
-                addRow("recent_browsing", "Continue Browsing", signals.recentItems)
+                addRow("recent_browsing", "Continue Browsing", signals.recentItems, isPersonalRow = true)
             }
             HomeCategory.SHOWS -> {
                 val trendingShows = feed.trendingTV.ifEmpty {
