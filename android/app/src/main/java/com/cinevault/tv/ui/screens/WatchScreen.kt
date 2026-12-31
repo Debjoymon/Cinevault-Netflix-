@@ -830,6 +830,23 @@ fun WatchScreen(
                     target.overview?.takeIf { it.isNotBlank() }
                 }
 
+                val mergedExternalSubtitles = remember(subtitles, activeParsedStream) {
+                    val inlineSubs = activeParsedStream?.subtitles.orEmpty()
+                    if (inlineSubs.isEmpty()) {
+                        subtitles
+                    } else {
+                        val seen = HashSet<String>(inlineSubs.size + subtitles.size)
+                        buildList(inlineSubs.size + subtitles.size) {
+                            for (sub in inlineSubs) {
+                                if (seen.add(sub.url.trim())) add(sub)
+                            }
+                            for (sub in subtitles) {
+                                if (seen.add(sub.url.trim())) add(sub)
+                            }
+                        }
+                    }
+                }
+
                 ExoPlayerScreen(
                     streamUrl = stream.url,
                     isRouteActive = isRouteActive,
@@ -839,7 +856,7 @@ fun WatchScreen(
                     nextEpisodeLabel = nextEpisodeCandidate?.third,
                     nextEpisodeStillUrl = nextEpisodeItem?.stillURL,
                     nextEpisodeOverview = nextEpisodeItem?.overview?.takeIf { it.isNotBlank() },
-                    externalSubtitles = subtitles,
+                    externalSubtitles = mergedExternalSubtitles,
                     subtitleOffsetMs = subtitleOffsetMs,
                     onSubtitleOffsetChange = { subtitleOffsetMs = it },
                     initialZoomedFill = store.isTitleZoomedFill(target.tmdbId, target.mediaType),

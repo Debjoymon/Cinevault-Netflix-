@@ -247,7 +247,7 @@ internal fun TVShowcaseHomeContent(
     } // 0 = Play, 1 = My List, 2 = More Info
     val heroExpandAnim = remember { Animatable(if (isHeroActive) 1f else 0f) }
     val showHeroBanner by remember {
-        derivedStateOf { heroExpandAnim.value > 0.01f }
+        derivedStateOf { heroExpandAnim.value > 0.02f }
     }
 
     val safeActiveRow = if (rows.isEmpty()) 0 else (activeRowByCategory[category] ?: 0).coerceIn(0, rows.lastIndex)
@@ -288,6 +288,7 @@ internal fun TVShowcaseHomeContent(
 
     // Single continuous vertical cursor driving BOTH row scrolling and row expansion in lockstep.
     val vPosAnim = remember { Animatable(initialFallbackRow.toFloat()) }
+    var settledRowWindowCenter by remember { mutableIntStateOf(initialFallbackRow) }
     var lastAppliedSnap by remember { mutableIntStateOf(0) }
 
     // Restore saved showcase state for the newly selected category BEFORE persisting,
@@ -321,8 +322,12 @@ internal fun TVShowcaseHomeContent(
             }
             lastAppliedSnap = snapToken
             vPosAnim.snapTo(target)
+            settledRowWindowCenter = target.roundToInt().coerceIn(0, rows.lastIndex)
         } else if (abs(vPosAnim.value - target) > 0.0005f) {
             vPosAnim.animateTo(targetValue = target, animationSpec = SHOWCASE_SPRING)
+            settledRowWindowCenter = safeActiveRow.coerceIn(0, rows.lastIndex)
+        } else {
+            settledRowWindowCenter = safeActiveRow.coerceIn(0, rows.lastIndex)
         }
     }
 
@@ -605,12 +610,18 @@ internal fun TVShowcaseHomeContent(
         val rowSpacingPx = with(density) { SHOWCASE_ROW_SPACING.toPx() }
         val expandedRowHInt = (collapsedRowHPx + metaHPx).roundToInt().coerceAtLeast(1)
 
-        // Compose only the active row, one above, and up to two below (handles compact icon strip cleanly).
+        // Hold the mounted 4-row window steady during single-step vertical springs so zero new
+        // offscreen rows mount or dispose mid-animation; update immediately if jumping 2+ rows.
         val visibleRowRange by remember(rows.size) {
             derivedStateOf {
                 val vp = vPosAnim.value
-                val start = (floor(vp).toInt() - 1).coerceIn(0, rows.lastIndex)
-                val end = (ceil(vp).toInt() + 2).coerceIn(start, rows.lastIndex)
+                val anchor = if (abs(vp - settledRowWindowCenter) >= 1.45f) {
+                    vp.roundToInt()
+                } else {
+                    settledRowWindowCenter
+                }
+                val start = (anchor - 1).coerceIn(0, rows.lastIndex)
+                val end = (anchor + 2).coerceIn(start, rows.lastIndex)
                 start..end
             }
         }
@@ -842,6 +853,7 @@ internal fun TVShowcaseHomeContent(
                     topClearance = heroTopClearance,
                     contentBottomInset = (heroCanvasHeight - heroRowStartY + 14.dp).coerceAtLeast(20.dp),
                     isCompactHeight = viewport.isCompactHeight,
+                    isHeroExpanded = isHeroActive,
                     isAutoRotateRunning = shouldAutoRotateHero,
                     autoRotateDurationMs = HERO_AUTO_ROTATE_MS,
                     autoRotateResetKey = Triple(safeHeroIndex, heroResetNonce, category),
@@ -887,7 +899,11 @@ internal fun TVShowcaseHomeContent(
                     for (rowIndex in visibleRowIndices) {
                         val row = rows[rowIndex]
                         val isRowActive = !isHeroActive && rowIndex == safeActiveRow
-                        val isAdjacentRow = abs(rowIndex - safeActiveRow) == 1
+                        val isAdjacentRow = if (isHeroActive) {
+                            rowIndex == safeActiveRow
+                        } else {
+                            abs(rowIndex - safeActiveRow) == 1
+                        }
                         val selectedCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.itemCount - 1).coerceAtLeast(0))
 
                         key(row.id) {
@@ -904,6 +920,20 @@ internal fun TVShowcaseHomeContent(
                                     HomeCategory.ANIME -> "all"
                                     HomeCategory.HOME -> "all"
                                 }
+                                val onTapPlatformStable = remember(row.id, rowIndex) {
+                                    { col: Int ->
+                                        runCatching { stageFocusRequester.requestFocus() }
+                                        isHeroActive = false
+                                        val liveRow = latestRows.getOrNull(rowIndex) ?: row
+                                        val curCol = (selectedColByRowId[liveRow.id] ?: 0).coerceIn(0, (liveRow.platforms.lastIndex).coerceAtLeast(0))
+                                        if (rowIndex == latestActiveRow && col == curCol) {
+                                            liveRow.platforms.getOrNull(col)?.let { activatePlatform(liveRow, it) }
+                                        } else {
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[liveRow.id] = col
+                                        }
+                                    }
+                                }
                                 StreamingPlatformRowTV(
                                     row = row,
                                     providerLogos = providerLogos,
@@ -918,19 +948,35 @@ internal fun TVShowcaseHomeContent(
                                     horizontalPadding = horizontalPadding,
                                     tileWidth = platformTileWidth,
                                     tileHeight = platformTileHeight,
-                                    onTapPlatform = { col ->
-                                        runCatching { stageFocusRequester.requestFocus() }
-                                        isHeroActive = false
-                                        val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.platforms.lastIndex).coerceAtLeast(0))
-                                        if (rowIndex == latestActiveRow && col == curCol) {
-                                            row.platforms.getOrNull(col)?.let { activatePlatform(row, it) }
-                                        } else {
-                                            activeRowByCategory[latestCategory] = rowIndex
-                                            selectedColByRowId[row.id] = col
-                                        }
-                                    }
+                                    onTapPlatform = onTapPlatformStable
                                 )
                             } else if (row.isContinueWatching) {
+                                val onTapContinueStable = remember(row.id, rowIndex) {
+                                    { col: Int ->
+                                        runCatching { stageFocusRequester.requestFocus() }
+                                        isHeroActive = false
+                                        val liveRow = latestRows.getOrNull(rowIndex) ?: row
+                                        val curCol = (selectedColByRowId[liveRow.id] ?: 0).coerceIn(0, (liveRow.items.lastIndex).coerceAtLeast(0))
+                                        if (rowIndex == latestActiveRow && col == curCol) {
+                                            liveRow.items.getOrNull(col)?.let { activateCard(liveRow, it) }
+                                        } else {
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[liveRow.id] = col
+                                        }
+                                    }
+                                }
+                                val onLongPressContinueStable = remember(row.id, rowIndex) {
+                                    { col: Int ->
+                                        val liveRow = latestRows.getOrNull(rowIndex) ?: row
+                                        val target = liveRow.items.getOrNull(col)
+                                        if (target != null) {
+                                            isHeroActive = false
+                                            activeRowByCategory[latestCategory] = rowIndex
+                                            selectedColByRowId[liveRow.id] = col
+                                            latestOnLongPressItem(liveRow, target)
+                                        }
+                                    }
+                                }
                                 ContinueWatchingRowTV(
                                     row = row,
                                     progressByKey = progressByKey,
@@ -943,28 +989,42 @@ internal fun TVShowcaseHomeContent(
                                     horizontalPadding = horizontalPadding,
                                     cardWidth = continueCardWidth,
                                     cardHeight = continueCardHeight,
-                                    onTapCard = { col ->
+                                    onTapCard = onTapContinueStable,
+                                    onLongPressCard = onLongPressContinueStable
+                                )
+                            } else {
+                                val onTapShowcaseStable = remember(row.id, rowIndex) {
+                                    { col: Int ->
                                         runCatching { stageFocusRequester.requestFocus() }
                                         isHeroActive = false
-                                        val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
+                                        val liveRow = latestRows.getOrNull(rowIndex) ?: row
+                                        val curCol = (selectedColByRowId[liveRow.id] ?: 0).coerceIn(0, (liveRow.items.lastIndex).coerceAtLeast(0))
                                         if (rowIndex == latestActiveRow && col == curCol) {
-                                            row.items.getOrNull(col)?.let { activateCard(row, it) }
+                                            liveRow.items.getOrNull(col)?.let { activateCard(liveRow, it) }
                                         } else {
                                             activeRowByCategory[latestCategory] = rowIndex
-                                            selectedColByRowId[row.id] = col
+                                            selectedColByRowId[liveRow.id] = col
+                                            if (liveRow.slotSlug != null &&
+                                                liveRow.canLoadMore &&
+                                                col >= (liveRow.items.lastIndex - 4).coerceAtLeast(0)
+                                            ) {
+                                                latestOnLoadMoreRow(liveRow.slotSlug)
+                                            }
                                         }
-                                    },
-                                    onLongPressCard = { col: Int ->
-                                        val target = row.items.getOrNull(col)
+                                    }
+                                }
+                                val onLongPressShowcaseStable = remember(row.id, rowIndex) {
+                                    { col: Int ->
+                                        val liveRow = latestRows.getOrNull(rowIndex) ?: row
+                                        val target = liveRow.items.getOrNull(col)
                                         if (target != null) {
                                             isHeroActive = false
                                             activeRowByCategory[latestCategory] = rowIndex
-                                            selectedColByRowId[row.id] = col
-                                            latestOnLongPressItem(row, target)
+                                            selectedColByRowId[liveRow.id] = col
+                                            latestOnLongPressItem(liveRow, target)
                                         }
                                     }
-                                )
-                            } else {
+                                }
                                 ShowcaseRowTV(
                                     row = row,
                                     isRowActive = isRowActive,
@@ -984,32 +1044,8 @@ internal fun TVShowcaseHomeContent(
                                     isRapidScrolling = isRapidScrolling,
                                     trailerRepository = trailerRepository,
                                     trailerPlayerHolder = trailerPlayerHolder,
-                                    onTapCard = { col ->
-                                        runCatching { stageFocusRequester.requestFocus() }
-                                        isHeroActive = false
-                                        val curCol = (selectedColByRowId[row.id] ?: 0).coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
-                                        if (rowIndex == latestActiveRow && col == curCol) {
-                                            row.items.getOrNull(col)?.let { activateCard(row, it) }
-                                        } else {
-                                            activeRowByCategory[latestCategory] = rowIndex
-                                            selectedColByRowId[row.id] = col
-                                            if (row.slotSlug != null &&
-                                                row.canLoadMore &&
-                                                col >= (row.items.lastIndex - 4).coerceAtLeast(0)
-                                            ) {
-                                                latestOnLoadMoreRow(row.slotSlug)
-                                            }
-                                        }
-                                    },
-                                    onLongPressCard = { col: Int ->
-                                        val target = row.items.getOrNull(col)
-                                        if (target != null) {
-                                            isHeroActive = false
-                                            activeRowByCategory[latestCategory] = rowIndex
-                                            selectedColByRowId[row.id] = col
-                                            latestOnLongPressItem(row, target)
-                                        }
-                                    }
+                                    onTapCard = onTapShowcaseStable,
+                                    onLongPressCard = onLongPressShowcaseStable
                                 )
                             }
                         }

@@ -226,6 +226,12 @@ fun PosterCardTrailerOverlay(
     var resolvedSource by remember(previewKey) { mutableStateOf<TrailerSource?>(null) }
     var dwellElapsed by remember(previewKey) { mutableStateOf(false) }
 
+    DisposableEffect(previewKey, playerHolder) {
+        onDispose {
+            playerHolder.stopAndDetach(previewKey)
+        }
+    }
+
     LaunchedEffect(previewKey, isFocused, isRouteActive, autoplayAllowed) {
         dwellElapsed = false
         if (!isFocused || !isRouteActive || !autoplayAllowed) {

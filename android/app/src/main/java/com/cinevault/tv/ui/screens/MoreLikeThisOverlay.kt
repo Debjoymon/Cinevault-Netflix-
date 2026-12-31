@@ -33,7 +33,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,6 +72,7 @@ import coil.size.Scale
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.R
 import com.cinevault.tv.model.MediaItem
+import com.cinevault.tv.network.TMDBService
 import com.cinevault.tv.ui.components.PendingFocusRestoreGuard
 import com.cinevault.tv.ui.components.ProvideTVStableScroll
 import com.cinevault.tv.ui.components.requestFocusWithRetry
@@ -143,28 +146,19 @@ internal fun MoreLikeThisOverlay(
     var focusedRowIndex by remember(parentMediaId) {
         mutableIntStateOf((targetRecIndex / columns).coerceAtLeast(0))
     }
-
-    val focusedRec = remember(recs, lastFocusedRecKey, targetRecIndex) {
-        val fromKey = lastFocusedRecKey?.let { key ->
-            recs.firstOrNull { "ov_rec_${parentMediaId}_${it.resolvedMediaType.rawValue}_${it.id}" == key }
-        }
-        fromKey ?: recs.getOrNull(targetRecIndex)
-    }
-    var fetchedFocusedOverview by remember(focusedRec?.id, focusedRec?.resolvedMediaType) {
-        mutableStateOf(
-            focusedRec?.let { tmdb.cachedQuickCardEnrichment(it.id, it.resolvedMediaType)?.overview }
-        )
-    }
-    LaunchedEffect(focusedRec?.id, focusedRec?.resolvedMediaType) {
-        val target = focusedRec ?: return@LaunchedEffect
-        if (target.overview.isNullOrBlank() && fetchedFocusedOverview.isNullOrBlank()) {
-            fetchedFocusedOverview = runCatching {
-                tmdb.fetchQuickCardEnrichment(target.id, target.resolvedMediaType)?.overview
-            }.getOrNull()
+    val liveFocusedRecKey = remember(parentMediaId) { arrayOf(lastFocusedRecKey) }
+    val focusedRecState = remember(parentMediaId) { mutableStateOf<MediaItem?>(null) }
+    DisposableEffect(parentMediaId) {
+        onDispose {
+            liveFocusedRecKey[0]?.let { lastFocusedRecKey = it }
         }
     }
-    val focusedSynopsis = focusedRec?.overview?.takeIf { it.isNotBlank() }
-        ?: fetchedFocusedOverview?.takeIf { it.isNotBlank() }
+    LaunchedEffect(recs, targetRecIndex) {
+        val current = focusedRecState.value
+        if (current == null || recs.none { it.id == current.id && it.resolvedMediaType == current.resolvedMediaType }) {
+            focusedRecState.value = recs.getOrNull(targetRecIndex)
+        }
+    }
 
     LaunchedEffect(listState, recRows.size, canLoadMore, isLoadingMore) {
         if (!canLoadMore || isLoadingMore || recRows.isEmpty()) return@LaunchedEffect
@@ -453,29 +447,11 @@ internal fun MoreLikeThisOverlay(
                     }
                 }
 
-                // Focused title + synopsis (max 4 lines)
-                if (focusedRec != null) {
-                    Text(
-                        text = focusedRec.displayTitle,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 14.dp, start = 2.dp)
-                    )
-                    if (!focusedSynopsis.isNullOrBlank()) {
-                        Text(
-                            text = focusedSynopsis,
-                            color = Color.White.copy(alpha = 0.76f),
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.5.sp,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp, start = 2.dp)
-                        )
-                    }
-                }
+                // Isolated focused title + synopsis so moving between cards NEVER recomposes the grid.
+                MoreLikeThisFocusedSynopsis(
+                    focusedRecState = focusedRecState,
+                    tmdb = tmdb
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
@@ -553,64 +529,50 @@ internal fun MoreLikeThisOverlay(
                             },
                             contentType = { _, _ -> "overlay_rec_row" }
                         ) { rowIndex, row ->
-                            val rowVisibleState = remember(parentMediaId, rowIndex) {
-                                MutableTransitionState(false).apply { targetState = true }
-                            }
-                            AnimatedVisibility(
-                                visibleState = rowVisibleState,
-                                enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
-                                exit = fadeOut(tween(150))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    verticalAlignment = Alignment.Top,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    row.forEachIndexed { colIndex, rec ->
-                                        val stableKey = "ov_rec_${parentMediaId}_${rec.resolvedMediaType.rawValue}_${rec.id}"
-                                        val recCardKey = "detail_$stableKey"
-                                        val isTargetCard = stableKey == targetStableKey
-                                        val isFirstRow = rowIndex == 0
-                                        val isLastRow = rowIndex == recRows.lastIndex && !canLoadMore && !isLoadingMore
-                                        val isFirstCol = colIndex == 0
-                                        val isLastCol = colIndex == row.lastIndex
+                                row.forEachIndexed { colIndex, rec ->
+                                    val stableKey = "ov_rec_${parentMediaId}_${rec.resolvedMediaType.rawValue}_${rec.id}"
+                                    val recCardKey = "detail_$stableKey"
+                                    val isTargetCard = stableKey == targetStableKey
+                                    val isFirstRow = rowIndex == 0
+                                    val isLastRow = rowIndex == recRows.lastIndex && !canLoadMore && !isLoadingMore
+                                    val isFirstCol = colIndex == 0
+                                    val isLastCol = colIndex == row.lastIndex
 
-                                        key(stableKey) {
-                                            MoreLikeThisCardTV(
-                                                item = rec,
-                                                cardKey = recCardKey,
-                                                staggerIndex = rowIndex * columns + colIndex,
-                                                artFocusRequester = if (isTargetCard) targetRecFocusRequester else null,
-                                                isFirstRow = isFirstRow,
-                                                isLastRow = isLastRow,
-                                                isFirstCol = isFirstCol,
-                                                isLastCol = isLastCol,
-                                                onClick = {
-                                                    lastFocusedRecKey = stableKey
-                                                    onOpenDetail(rec)
-                                                },
-                                                onFocused = {
+                                    key(stableKey) {
+                                        MoreLikeThisCardTV(
+                                            item = rec,
+                                            cardKey = recCardKey,
+                                            staggerIndex = rowIndex * columns + colIndex,
+                                            artFocusRequester = if (isTargetCard) targetRecFocusRequester else null,
+                                            isFirstRow = isFirstRow,
+                                            isLastRow = isLastRow,
+                                            isFirstCol = isFirstCol,
+                                            isLastCol = isLastCol,
+                                            onClick = {
+                                                liveFocusedRecKey[0] = stableKey
+                                                lastFocusedRecKey = stableKey
+                                                onOpenDetail(rec)
+                                            },
+                                            onFocused = {
+                                                if (focusedRowIndex != rowIndex) {
                                                     focusedRowIndex = rowIndex
-                                                    if (focusGuard.shouldRecordFocus(stableKey)) {
-                                                        lastFocusedRecKey = stableKey
-                                                    }
-                                                },
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .onFocusChanged {
-                                                        if (it.hasFocus) {
-                                                            focusedRowIndex = rowIndex
-                                                            if (focusGuard.shouldRecordFocus(stableKey)) {
-                                                                lastFocusedRecKey = stableKey
-                                                            }
-                                                        }
-                                                    }
-                                            )
-                                        }
+                                                }
+                                                focusedRecState.value = rec
+                                                if (focusGuard.shouldRecordFocus(stableKey)) {
+                                                    liveFocusedRecKey[0] = stableKey
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
-                                    repeat(columns - row.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
+                                }
+                                repeat(columns - row.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -647,5 +609,48 @@ internal fun MoreLikeThisOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MoreLikeThisFocusedSynopsis(
+    focusedRecState: State<MediaItem?>,
+    tmdb: TMDBService
+) {
+    val focusedRec = focusedRecState.value ?: return
+    var fetchedFocusedOverview by remember(focusedRec.id, focusedRec.resolvedMediaType) {
+        mutableStateOf(
+            tmdb.cachedQuickCardEnrichment(focusedRec.id, focusedRec.resolvedMediaType)?.overview
+        )
+    }
+    LaunchedEffect(focusedRec.id, focusedRec.resolvedMediaType) {
+        if (focusedRec.overview.isNullOrBlank() && fetchedFocusedOverview.isNullOrBlank()) {
+            fetchedFocusedOverview = runCatching {
+                tmdb.fetchQuickCardEnrichment(focusedRec.id, focusedRec.resolvedMediaType)?.overview
+            }.getOrNull()
+        }
+    }
+    val focusedSynopsis = focusedRec.overview?.takeIf { it.isNotBlank() }
+        ?: fetchedFocusedOverview?.takeIf { it.isNotBlank() }
+
+    Text(
+        text = focusedRec.displayTitle,
+        color = Color.White,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(top = 14.dp, start = 2.dp)
+    )
+    if (!focusedSynopsis.isNullOrBlank()) {
+        Text(
+            text = focusedSynopsis,
+            color = Color.White.copy(alpha = 0.76f),
+            fontSize = 12.5.sp,
+            lineHeight = 17.5.sp,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp)
+        )
     }
 }

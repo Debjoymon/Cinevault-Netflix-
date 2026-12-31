@@ -738,7 +738,11 @@ class HomeViewModel : ViewModel() {
         val topItems = source.take(6)
         if (topItems.isEmpty() && heroLead == null) return
         val loader = app.imageLoader
-        (heroLead?.cardBackdropURL ?: topItems.firstOrNull()?.cardBackdropURL)?.let { url ->
+        val backdropUrls = listOfNotNull(
+            heroLead?.cardBackdropURL,
+            topItems.firstOrNull()?.cardBackdropURL
+        ).distinct()
+        for (url in backdropUrls) {
             loader.enqueue(
                 ImageRequest.Builder(app)
                     .data(url)

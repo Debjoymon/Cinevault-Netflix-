@@ -234,6 +234,13 @@ fun PersonScreen(
         }
     }
 
+    val liveFocusedCreditKey = remember(personId) { arrayOf(lastFocusedCreditKey) }
+    DisposableEffect(personId) {
+        onDispose {
+            liveFocusedCreditKey[0]?.let { lastFocusedCreditKey = it }
+        }
+    }
+
     val targetCreditIndex = remember(activeItems, selectedTab, lastFocusedCreditKey) {
         val key = lastFocusedCreditKey
         if (key != null) {
@@ -674,7 +681,7 @@ fun PersonScreen(
                                     surfaceModifier = Modifier
                                         .onFocusChanged {
                                             if (it.hasFocus && focusGuard.shouldRecordFocus(creditKey)) {
-                                                lastFocusedCreditKey = creditKey
+                                                liveFocusedCreditKey[0] = creditKey
                                             }
                                         }
                                         .focusProperties {
@@ -685,6 +692,7 @@ fun PersonScreen(
                                     libraryEntry = entries["$typeKey:${credit.id}"],
                                     progressItem = progressByKey["$typeKey:${credit.id}"],
                                     onClick = {
+                                        liveFocusedCreditKey[0] = creditKey
                                         lastFocusedCreditKey = creditKey
                                         focusGuard.markRestored()
                                         onOpenDetail(credit)

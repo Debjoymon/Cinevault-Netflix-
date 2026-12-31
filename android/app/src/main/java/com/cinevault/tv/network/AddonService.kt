@@ -8,6 +8,7 @@ import com.cinevault.tv.model.ParsedStream
 import com.cinevault.tv.model.StremioManifest
 import com.cinevault.tv.model.SubtitleTrackItem
 import com.cinevault.tv.player.SourceFilterEngine
+import com.cinevault.tv.player.SubtitleDisplayHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +87,8 @@ object AddonService {
     private const val ADDON_STREAM_TIMEOUT_MS = 60_000L
     private const val ADDON_FAST_TIMEOUT_RETRY_THRESHOLD_MS = 30_000L
     private const val ADDON_RETRY_DELAY_MS = 400L
-    private const val ADDON_SUBTITLE_TIMEOUT_MS = 12_000L
+    private const val ADDON_SUBTITLE_TIMEOUT_MS = 25_000L
+    private const val ADDON_SUBTITLE_RETRY_DELAY_MS = 500L
     private const val PREFETCH_CACHE_TTL_MS = 10L * 60L * 1000L
     private const val PREFETCH_CACHE_MAX_ENTRIES = 4
     private const val USER_AGENT = "CineVaultTV/1.0"
@@ -120,10 +122,17 @@ object AddonService {
         val stateFlow: MutableStateFlow<SubtitlesLoadState>,
         @Volatile var job: Job? = null,
         val sessionLock: Any = Any(),
-        val seenUrls: HashSet<String> = HashSet(),
+        val urlIndexByUrl: HashMap<String, Int> = HashMap(),
         val collectedSubtitles: MutableList<SubtitleTrackItem> = ArrayList(),
         var totalAddons: Int = 0,
-        var completedAddons: Int = 0
+        var completedAddons: Int = 0,
+        var failedAddons: Int = 0
+    )
+
+    private data class SubtitleAddonAttempt(
+        val items: List<SubtitleTrackItem>,
+        val succeeded: Boolean,
+        val retryable: Boolean
     )
 
     private data class StreamAddonAttempt(
@@ -554,14 +563,30 @@ object AddonService {
         val batchJob = prefetchScope.launch {
             subtitleAddons.forEach { addon ->
                 launch(Dispatchers.IO) {
-                    val items = fetchSingleSubtitleAddon(addon, stremioType, encodedId)
+                    val attempt = fetchSingleSubtitleAddonWithRetry(addon, stremioType, encodedId)
                     var finalSnapshot: SubtitlesLoadState? = null
+                    var hadFailure = false
                     synchronized(session.sessionLock) {
                         var changed = false
-                        for (sub in items) {
-                            if (session.seenUrls.add(sub.url)) {
+                        if (!attempt.succeeded) {
+                            session.failedAddons += 1
+                        }
+                        for (sub in attempt.items) {
+                            val normUrl = sub.url.trim()
+                            val existingIdx = session.urlIndexByUrl[normUrl]
+                            if (existingIdx == null) {
+                                session.urlIndexByUrl[normUrl] = session.collectedSubtitles.size
                                 session.collectedSubtitles.add(sub)
                                 changed = true
+                            } else {
+                                val existing = session.collectedSubtitles[existingIdx]
+                                if (existing.fileName.isNullOrBlank() && !sub.fileName.isNullOrBlank()) {
+                                    session.collectedSubtitles[existingIdx] = existing.copy(
+                                        fileName = sub.fileName,
+                                        label = existing.label ?: sub.label
+                                    )
+                                    changed = true
+                                }
                             }
                         }
                         session.completedAddons += 1
@@ -575,6 +600,7 @@ object AddonService {
                             session.stateFlow.value = snapshot
                             if (complete) {
                                 finalSnapshot = snapshot
+                                hadFailure = session.failedAddons > 0
                             }
                         }
                     }
@@ -586,7 +612,10 @@ object AddonService {
                             val canKeep = session.mediaKey == null ||
                                 activeMediaKeys.isEmpty() ||
                                 session.mediaKey in activeMediaKeys
-                            if (canKeep) {
+                            // Never cache an empty subtitle list when any subtitle addon failed/timed out,
+                            // so opening WatchScreen or retrying will fetch fresh subtitles automatically.
+                            val worthCaching = done.subtitles.isNotEmpty() || !hadFailure
+                            if (canKeep && worthCaching) {
                                 subtitleCache[key] = CachedSubtitlesEntry(
                                     mediaKey = session.mediaKey,
                                     state = done,
@@ -858,7 +887,8 @@ object AddonService {
         val externalUrl: String? = null,
         val infoHash: String? = null,
         val fileIdx: Int? = null,
-        val behaviorHints: RawBehaviorHints? = null
+        val behaviorHints: RawBehaviorHints? = null,
+        val subtitles: List<RawSubtitle>? = null
     )
 
     @Serializable
@@ -872,7 +902,13 @@ object AddonService {
         val name: String? = null,
         val title: String? = null,
         val label: String? = null,
+        val description: String? = null,
         val release: String? = null,
+        val releaseName: String? = null,
+        @SerialName("release_name") val releaseNameSnake: String? = null,
+        val filename: String? = null,
+        val fileName: String? = null,
+        @SerialName("file_name") val fileNameSnake: String? = null,
         val format: String? = null,
         @SerialName("SubFileName") val subFileName: String? = null
     )
@@ -998,54 +1034,121 @@ object AddonService {
         return fetchSingleStreamAddonOnce(addon, stremioType, encodedId)
     }
 
-    private suspend fun fetchSingleSubtitleAddon(
+    private suspend fun fetchSingleSubtitleAddonOnce(
         addon: InstalledAddon,
         stremioType: String,
         encodedId: String
-    ): List<SubtitleTrackItem> {
+    ): SubtitleAddonAttempt {
         val endpoint = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
         return try {
-            withTimeoutOrNull(ADDON_SUBTITLE_TIMEOUT_MS) {
+            val result = withTimeoutOrNull(ADDON_SUBTITLE_TIMEOUT_MS) {
                 val req = Request.Builder()
                     .url(endpoint)
                     .header("Accept", "application/json")
                     .header("User-Agent", USER_AGENT)
                     .build()
                 executeCancellable(req) { res ->
-                    if (!res.isSuccessful) return@executeCancellable emptyList<SubtitleTrackItem>()
-                    val body = res.body?.string().orEmpty()
-                    if (body.isBlank()) return@executeCancellable emptyList<SubtitleTrackItem>()
-                    val decoded = json.decodeFromString<SubtitleListResponse>(body)
-                    decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
-                        val rawSubUrl = raw.url?.trim()?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
-                        val resolvedUrl = resolveSubtitleUrl(addon.baseUrl, rawSubUrl)
-                        val rawId = (raw.id as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                        val displayDetail = listOf(
-                            raw.label,
-                            raw.title,
-                            raw.name,
-                            raw.subFileName,
-                            raw.release
-                        ).firstOrNull { !it.isNullOrBlank() }?.trim()
-                        val fmt = raw.format?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
-                            ?: inferSubtitleFormat(resolvedUrl, displayDetail)
-                        val rawLang = raw.lang?.trim()?.takeIf { it.isNotBlank() } ?: "und"
-                        SubtitleTrackItem(
-                            id = rawId ?: "${addon.installKey}-$idx-$rawLang",
-                            language = rawLang,
-                            url = resolvedUrl,
-                            addonName = addon.manifest.name,
-                            label = displayDetail,
-                            formatHint = fmt
+                    if (!res.isSuccessful) {
+                        val retryable = res.code == 429 || res.code >= 500
+                        return@executeCancellable SubtitleAddonAttempt(
+                            items = emptyList(),
+                            succeeded = false,
+                            retryable = retryable
                         )
                     }
+                    val body = res.body?.string().orEmpty()
+                    if (body.isBlank()) {
+                        return@executeCancellable SubtitleAddonAttempt(
+                            items = emptyList(),
+                            succeeded = true,
+                            retryable = false
+                        )
+                    }
+                    val decoded = json.decodeFromString<SubtitleListResponse>(body)
+                    val parsed = decoded.subtitles.orEmpty().mapIndexedNotNull { idx, raw ->
+                        parseRawSubtitle(
+                            raw = raw,
+                            baseUrl = addon.baseUrl,
+                            idPrefix = addon.installKey,
+                            addonName = addon.manifest.name,
+                            idx = idx
+                        )
+                    }
+                    SubtitleAddonAttempt(items = parsed, succeeded = true, retryable = false)
                 }
-            } ?: emptyList()
+            }
+            result ?: SubtitleAddonAttempt(items = emptyList(), succeeded = false, retryable = true)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            SubtitleAddonAttempt(items = emptyList(), succeeded = false, retryable = true)
         }
+    }
+
+    private suspend fun fetchSingleSubtitleAddonWithRetry(
+        addon: InstalledAddon,
+        stremioType: String,
+        encodedId: String
+    ): SubtitleAddonAttempt {
+        val first = fetchSingleSubtitleAddonOnce(addon, stremioType, encodedId)
+        if (first.succeeded || !first.retryable) return first
+        delay(ADDON_SUBTITLE_RETRY_DELAY_MS)
+        return fetchSingleSubtitleAddonOnce(addon, stremioType, encodedId)
+    }
+
+    private fun parseRawSubtitle(
+        raw: RawSubtitle,
+        baseUrl: String,
+        idPrefix: String,
+        addonName: String,
+        idx: Int
+    ): SubtitleTrackItem? {
+        val rawSubUrl = raw.url?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val resolvedUrl = resolveSubtitleUrl(baseUrl, rawSubUrl)
+        val rawId = (raw.id as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val rawLang = raw.lang?.trim()?.takeIf { it.isNotBlank() } ?: "und"
+        val extractedFileName = SubtitleDisplayHelper.extractSubtitleFileName(
+            explicitCandidates = listOf(
+                raw.subFileName,
+                raw.filename,
+                raw.fileName,
+                raw.fileNameSnake,
+                raw.releaseName,
+                raw.releaseNameSnake,
+                raw.release,
+                raw.label,
+                raw.title,
+                raw.name,
+                raw.description
+            ),
+            url = resolvedUrl,
+            rawId = rawId,
+            language = rawLang,
+            addonName = addonName
+        )
+        val displayDetail = listOf(
+            raw.label,
+            raw.title,
+            raw.name,
+            raw.subFileName,
+            raw.filename,
+            raw.fileName,
+            raw.fileNameSnake,
+            raw.releaseName,
+            raw.releaseNameSnake,
+            raw.release
+        ).firstOrNull { !it.isNullOrBlank() }?.trim()
+        val fmt = raw.format?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+            ?: inferSubtitleFormat(resolvedUrl, extractedFileName ?: displayDetail)
+        return SubtitleTrackItem(
+            id = "$idPrefix:${rawId ?: "$idx-$rawLang"}",
+            language = rawLang,
+            url = resolvedUrl,
+            addonName = addonName,
+            label = displayDetail,
+            fileName = extractedFileName,
+            formatHint = fmt
+        )
     }
 
     private fun resolveSubtitleUrl(baseUrl: String, rawUrl: String): String {
@@ -1193,6 +1296,16 @@ object AddonService {
             ?: extUrl
             ?: "$addonName|$primaryTitle|$detailText"
 
+        val inlineSubtitles = raw.subtitles.orEmpty().mapIndexedNotNull { subIdx, rawSub ->
+            parseRawSubtitle(
+                raw = rawSub,
+                baseUrl = streamUrl ?: "",
+                idPrefix = "stream-$addonName-$index",
+                addonName = addonName,
+                idx = subIdx
+            )
+        }
+
         return ParsedStream(
             id = stableKey,
             addonName = addonName,
@@ -1215,7 +1328,8 @@ object AddonService {
             isHLS = isHLS,
             isTorrent = isTorrent,
             incompatibilityReason = reason,
-            requestHeaders = safeHeaders
+            requestHeaders = safeHeaders,
+            subtitles = inlineSubtitles
         )
     }
 

@@ -607,7 +607,8 @@ data class ParsedStream(
     val isHLS: Boolean,
     val isTorrent: Boolean,
     val incompatibilityReason: String?,
-    val requestHeaders: Map<String, String> = emptyMap()
+    val requestHeaders: Map<String, String> = emptyMap(),
+    val subtitles: List<SubtitleTrackItem> = emptyList()
 ) {
     val isDirectInAppPlayable: Boolean get() = !url.isNullOrBlank()
     val magnetURL: String? get() = infoHash?.takeIf { it.isNotBlank() }?.let { "magnet:?xt=urn:btih:$it" }
@@ -620,6 +621,7 @@ data class SubtitleTrackItem(
     val url: String,
     val addonName: String,
     val label: String? = null,
+    val fileName: String? = null,
     val formatHint: String? = null
 )
 

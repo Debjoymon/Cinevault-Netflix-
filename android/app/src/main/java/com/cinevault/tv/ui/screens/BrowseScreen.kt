@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -629,6 +630,14 @@ fun BrowseScreen(
             }
     }
 
+    val liveFocusedCardKey = remember { arrayOf(lastFocusedCardKey) }
+    val focusedAmbientItemState = remember { mutableStateOf<MediaItem?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            liveFocusedCardKey[0]?.let { lastFocusedCardKey = it }
+        }
+    }
+
     fun resetFilters() {
         selectedType = "all"
         selectedSort = "popular"
@@ -636,7 +645,9 @@ fun BrowseScreen(
         selectedHubId = null
         selectedTopicId = null
         selectedYearId = null
+        liveFocusedCardKey[0] = null
         lastFocusedCardKey = null
+        focusedAmbientItemState.value = null
         scope.launch {
             if (shouldAnimateBrowseGridToTop(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)) {
                 gridState.animateScrollToItem(0, 0)
@@ -646,57 +657,28 @@ fun BrowseScreen(
         }
     }
 
-    val focusedAmbientItem = remember(results, lastFocusedCardKey) {
-        val focused = lastFocusedCardKey?.let { key ->
-            results.firstOrNull { item ->
-                val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
-                "${typeKey}_${item.id}" == key
+    LaunchedEffect(results, lastFocusedCardKey) {
+        val current = focusedAmbientItemState.value
+        val stillInResults = current != null && results.any {
+            it.id == current.id && it.resolvedMediaType == current.resolvedMediaType
+        }
+        if (!stillInResults) {
+            val restored = lastFocusedCardKey?.let { key ->
+                results.firstOrNull { item ->
+                    val typeKey = if (item.resolvedMediaType == MediaType.TV) "tv" else "movie"
+                    "${typeKey}_${item.id}" == key
+                }
             }
-        }
-        focused ?: results.firstOrNull()
-    }
-    val ambientItemKey = focusedAmbientItem?.let { "${it.resolvedMediaType.rawValue}:${it.id}" }
-    val ambientImageUrl = focusedAmbientItem?.cardPosterURL
-        ?: focusedAmbientItem?.posterURL
-        ?: focusedAmbientItem?.cardBackdropURL
-    var activeAmbientColor by remember { mutableStateOf(Color.Transparent) }
-    LaunchedEffect(ambientItemKey, ambientImageUrl) {
-        if (ambientItemKey == null) {
-            activeAmbientColor = Color.Transparent
-            return@LaunchedEffect
-        }
-        // Defer palette & ambient glow updates during rapid D-pad hold-scrolling so cards glide at 60fps.
-        if (gridState.isScrollInProgress) {
-            snapshotFlow { gridState.isScrollInProgress }.first { !it }
-        }
-        delay(220L)
-        val cached = PosterColorExtractor.cachedPalette(ambientItemKey)
-        if (cached != null) {
-            activeAmbientColor = cached.accentColor
-        } else if (!ambientImageUrl.isNullOrBlank()) {
-            val extracted = PosterColorExtractor.extractPalette(
-                context = context,
-                imageLoader = context.imageLoader,
-                cacheKey = ambientItemKey,
-                url = ambientImageUrl
-            )
-            if (extracted != null) {
-                activeAmbientColor = extracted.accentColor
-            }
+            focusedAmbientItemState.value = restored ?: results.firstOrNull()
         }
     }
-    val animatedAmbientColor by animateColorAsState(
-        targetValue = activeAmbientColor,
-        animationSpec = tween(durationMillis = 640, easing = FastOutSlowInEasing),
-        label = "browseAmbientGlow"
-    )
 
     val isGridScrolled by remember(gridState) {
         derivedStateOf {
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 16
         }
     }
-    val scrollVeilAlpha by animateFloatAsState(
+    val scrollVeilAlphaState = animateFloatAsState(
         targetValue = if (isGridScrolled) 1f else 0f,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "browseScrollVeilAlpha"
@@ -728,36 +710,11 @@ fun BrowseScreen(
             .fillMaxSize()
             .background(CineObsidian)
     ) {
-        // Pure draw-phase ambient cinema glow tinted from the focused poster
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val glow = animatedAmbientColor
-                    if (glow.alpha > 0.005f) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to glow.copy(alpha = 0.16f),
-                                    0.45f to glow.copy(alpha = 0.06f),
-                                    1.0f to Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.50f, size.height * 0.12f),
-                                radius = size.maxDimension * 0.58f
-                            )
-                        )
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to glow.copy(alpha = 0.07f),
-                                    1.0f to Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.15f, size.height * 0.25f),
-                                radius = size.maxDimension * 0.42f
-                            )
-                        )
-                    }
-                }
+        // Isolated draw-phase ambient cinema glow so poster focus/color animations NEVER recompose BrowseScreen.
+        BrowseAmbientGlowLayer(
+            focusedItemState = focusedAmbientItemState,
+            gridState = gridState,
+            modifier = Modifier.fillMaxSize()
         )
 
         CompositionLocalProvider(
@@ -988,17 +945,20 @@ fun BrowseScreen(
                             focusRequester = if (cardFocusKey == lastFocusedCardKey) targetCardFocus else null,
                             surfaceModifier = Modifier.onFocusChanged {
                                 if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
-                                    lastFocusedCardKey = cardFocusKey
+                                    liveFocusedCardKey[0] = cardFocusKey
+                                    focusedAmbientItemState.value = item
                                     onPosterCardFocused(index)
                                 }
                             },
                             libraryEntry = entries["$typeKey:${item.id}"],
                             progressItem = progressByKey["$typeKey:${item.id}"],
                             onClick = {
+                                liveFocusedCardKey[0] = cardFocusKey
                                 lastFocusedCardKey = cardFocusKey
                                 onOpenDetail(item)
                             },
                             onLongClick = {
+                                liveFocusedCardKey[0] = cardFocusKey
                                 lastFocusedCardKey = cardFocusKey
                                 quickMenuItem = item
                             }
@@ -1033,7 +993,7 @@ fun BrowseScreen(
                 .padding(top = topNavBarHeight)
                 .fillMaxWidth()
                 .height(36.dp)
-                .graphicsLayer { alpha = scrollVeilAlpha }
+                .graphicsLayer { alpha = scrollVeilAlphaState.value }
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
@@ -1084,6 +1044,81 @@ fun BrowseScreen(
             }
         )
     }
+}
+
+@Composable
+private fun BrowseAmbientGlowLayer(
+    focusedItemState: androidx.compose.runtime.State<MediaItem?>,
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val focusedItem = focusedItemState.value
+    val ambientItemKey = focusedItem?.let { "${it.resolvedMediaType.rawValue}:${it.id}" }
+    val ambientImageUrl = focusedItem?.cardPosterURL
+        ?: focusedItem?.posterURL
+        ?: focusedItem?.cardBackdropURL
+    var activeAmbientColor by remember { mutableStateOf(Color.Transparent) }
+
+    LaunchedEffect(ambientItemKey, ambientImageUrl) {
+        if (ambientItemKey == null) {
+            activeAmbientColor = Color.Transparent
+            return@LaunchedEffect
+        }
+        if (gridState.isScrollInProgress) {
+            snapshotFlow { gridState.isScrollInProgress }.first { !it }
+        }
+        delay(240L)
+        val cached = PosterColorExtractor.cachedPalette(ambientItemKey)
+        if (cached != null) {
+            activeAmbientColor = cached.accentColor
+        } else if (!ambientImageUrl.isNullOrBlank()) {
+            val extracted = PosterColorExtractor.extractPalette(
+                context = context,
+                imageLoader = context.imageLoader,
+                cacheKey = ambientItemKey,
+                url = ambientImageUrl
+            )
+            if (extracted != null) {
+                activeAmbientColor = extracted.accentColor
+            }
+        }
+    }
+
+    val animatedAmbientColorState = animateColorAsState(
+        targetValue = activeAmbientColor,
+        animationSpec = tween(durationMillis = 640, easing = FastOutSlowInEasing),
+        label = "browseAmbientGlow"
+    )
+
+    Box(
+        modifier = modifier.drawBehind {
+            val glow = animatedAmbientColorState.value
+            if (glow.alpha > 0.005f) {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to glow.copy(alpha = 0.16f),
+                            0.45f to glow.copy(alpha = 0.06f),
+                            1.0f to Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.50f, size.height * 0.12f),
+                        radius = size.maxDimension * 0.58f
+                    )
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to glow.copy(alpha = 0.07f),
+                            1.0f to Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.15f, size.height * 0.25f),
+                        radius = size.maxDimension * 0.42f
+                    )
+                )
+            }
+        }
+    )
 }
 
 @Composable

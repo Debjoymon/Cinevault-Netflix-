@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -1281,12 +1282,16 @@ private fun PlatformShowcaseStage(
     val heroKey = "${heroItem.resolvedMediaType.rawValue}:${heroItem.id}"
 
     val vPosAnim = remember(platform.id, selectedMediaType) { Animatable(safeActiveRow.toFloat()) }
+    var settledRowWindowCenter by remember(platform.id, selectedMediaType) { mutableIntStateOf(safeActiveRow) }
     val heroExpandAnim = remember(platform.id, selectedMediaType) { Animatable(if (isHeroActive) 1f else 0f) }
 
     LaunchedEffect(safeActiveRow, platform.id, selectedMediaType) {
         val target = safeActiveRow.toFloat()
         if (abs(vPosAnim.value - target) > 0.0005f) {
             vPosAnim.animateTo(targetValue = target, animationSpec = SHOWCASE_SPRING)
+            settledRowWindowCenter = safeActiveRow
+        } else {
+            settledRowWindowCenter = safeActiveRow
         }
     }
 
@@ -1416,10 +1421,18 @@ private fun PlatformShowcaseStage(
         val visibleRowRange by remember(homeRows.size) {
             derivedStateOf {
                 val vp = vPosAnim.value
-                val start = (floor(vp).toInt() - 1).coerceIn(0, homeRows.lastIndex)
-                val end = (ceil(vp).toInt() + 2).coerceIn(start, homeRows.lastIndex)
+                val anchor = if (abs(vp - settledRowWindowCenter) >= 1.45f) {
+                    vp.roundToInt()
+                } else {
+                    settledRowWindowCenter
+                }
+                val start = (anchor - 1).coerceIn(0, homeRows.lastIndex)
+                val end = (anchor + 2).coerceIn(start, homeRows.lastIndex)
                 start..end
             }
+        }
+        val showPlatformHeroBanner by remember(heroExpandAnim) {
+            derivedStateOf { heroExpandAnim.value > 0.02f }
         }
         val visibleRowIndices = remember(visibleRowRange.first, visibleRowRange.last) {
             (visibleRowRange.first..visibleRowRange.last).toList()
@@ -1446,7 +1459,7 @@ private fun PlatformShowcaseStage(
                     translationY = -(1f - he) * heroShiftPx * 0.45f
                 }
         ) {
-            if (heroExpandAnim.value > 0.01f) {
+            if (showPlatformHeroBanner) {
                 CinematicHeroBanner(
                     heroItems = heroItems,
                     heroIndex = safeHeroIndex,
@@ -1461,6 +1474,7 @@ private fun PlatformShowcaseStage(
                     contentBottomInset = heroContentBottomInset,
                     isCompactHeight = isCompact,
                     allowNativeFocus = false,
+                    isHeroExpanded = isHeroActive,
                     isAutoRotateRunning = isHeroAutoRotateRunning,
                     autoRotateDurationMs = 9000L,
                     autoRotateResetKey = heroAutoRotateResetKey,
@@ -1596,11 +1610,36 @@ private fun PlatformShowcaseStage(
                             val selectedCol = (rowSelectedCols[row.id] ?: 0)
                                 .coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
                             val isRowActive = !isHeroActive && rowIdx == safeActiveRow
-                            val isAdjacentRow = !isHeroActive && abs(rowIdx - safeActiveRow) == 1
+                            val isAdjacentRow = if (isHeroActive) {
+                                rowIdx == safeActiveRow
+                            } else {
+                                abs(rowIdx - safeActiveRow) == 1
+                            }
                             val rowExpandProvider = remember(rowIdx, vPosAnim, heroExpandAnim) {
                                 {
                                     (1f - abs(rowIdx - vPosAnim.value)).coerceIn(0f, 1f) *
                                         (1f - heroExpandAnim.value).coerceIn(0f, 1f)
+                                }
+                            }
+                            val latestHomeRows by rememberUpdatedState(homeRows)
+                            val latestSafeActiveRow by rememberUpdatedState(safeActiveRow)
+                            val onTapPlatformRowCard = remember(row.id, rowIdx) {
+                                { col: Int ->
+                                    runCatching { stageFocusRequester.requestFocus() }
+                                    onHeroActiveChange(false)
+                                    val liveRow = latestHomeRows.getOrNull(rowIdx) ?: row
+                                    val curCol = (rowSelectedCols[liveRow.id] ?: 0)
+                                        .coerceIn(0, (liveRow.items.lastIndex).coerceAtLeast(0))
+                                    if (rowIdx == latestSafeActiveRow && col == curCol) {
+                                        liveRow.items.getOrNull(col)?.let { onOpenDetail(it) }
+                                    } else {
+                                        onActiveRowChange(rowIdx)
+                                        rowSelectedCols[liveRow.id] = col
+                                        val slug = liveRow.slotSlug
+                                        if (slug != null && liveRow.canLoadMore && col >= (liveRow.items.lastIndex - 4).coerceAtLeast(0)) {
+                                            onLoadMoreRow(slug)
+                                        }
+                                    }
                                 }
                             }
                             ShowcaseRowTV(
@@ -1621,22 +1660,7 @@ private fun PlatformShowcaseStage(
                                 autoplayAllowed = autoplayAllowed,
                                 trailerRepository = heroTrailerRepo,
                                 trailerPlayerHolder = trailerPlayerHolder,
-                                onTapCard = { col ->
-                                    runCatching { stageFocusRequester.requestFocus() }
-                                    onHeroActiveChange(false)
-                                    val curCol = (rowSelectedCols[row.id] ?: 0)
-                                        .coerceIn(0, (row.items.lastIndex).coerceAtLeast(0))
-                                    if (rowIdx == safeActiveRow && col == curCol) {
-                                        row.items.getOrNull(col)?.let { onOpenDetail(it) }
-                                    } else {
-                                        onActiveRowChange(rowIdx)
-                                        rowSelectedCols[row.id] = col
-                                        val slug = row.slotSlug
-                                        if (slug != null && row.canLoadMore && col >= (row.items.lastIndex - 4).coerceAtLeast(0)) {
-                                            onLoadMoreRow(slug)
-                                        }
-                                    }
-                                }
+                                onTapCard = onTapPlatformRowCard
                             )
                         }
                     }

@@ -250,6 +250,7 @@ fun CinematicHeroBanner(
     contentBottomInset: Dp,
     isCompactHeight: Boolean,
     allowNativeFocus: Boolean = false,
+    isHeroExpanded: Boolean = true,
     isAutoRotateRunning: Boolean = false,
     autoRotateDurationMs: Long = 9000L,
     autoRotateResetKey: Any? = heroIndex,
@@ -448,21 +449,31 @@ fun CinematicHeroBanner(
                 }
             }
 
-            // Gentle GPU Ken Burns drift while this slide is active (1.02f start prevents edge gaps during drift)
+            // Gentle GPU Ken Burns drift while the hero is expanded; freezing immediately on collapse
+            // lets Android RenderThread reuse the cached hardware layer during the Hero -> Catalog fade.
             val kenBurnsScale = remember(currentKey) { Animatable(1.02f) }
             val kenBurnsDriftX = remember(currentKey) { Animatable(0f) }
-            LaunchedEffect(currentKey) {
-                launch {
-                    kenBurnsScale.animateTo(
-                        targetValue = 1.075f,
-                        animationSpec = tween(durationMillis = 14_000, easing = LinearEasing)
-                    )
+            LaunchedEffect(currentKey, isHeroExpanded) {
+                if (!isHeroExpanded) {
+                    kenBurnsScale.stop()
+                    kenBurnsDriftX.stop()
+                    return@LaunchedEffect
                 }
-                launch {
-                    kenBurnsDriftX.animateTo(
-                        targetValue = -14f,
-                        animationSpec = tween(durationMillis = 14_000, easing = LinearEasing)
-                    )
+                val scaleRemaining = ((1.075f - kenBurnsScale.value) / (1.075f - 1.02f)).coerceIn(0f, 1f)
+                val durationMs = (14_000f * scaleRemaining).roundToInt().coerceAtLeast(1)
+                if (scaleRemaining > 0.001f) {
+                    launch {
+                        kenBurnsScale.animateTo(
+                            targetValue = 1.075f,
+                            animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+                        )
+                    }
+                    launch {
+                        kenBurnsDriftX.animateTo(
+                            targetValue = -14f,
+                            animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+                        )
+                    }
                 }
             }
 
@@ -884,7 +895,7 @@ fun CinematicHeroBanner(
                 heroItems = heroItems,
                 safeIndex = safeIndex,
                 accentColor = animatedHeroAccent,
-                isAutoRotateRunning = isAutoRotateRunning,
+                isAutoRotateRunning = isHeroExpanded && isAutoRotateRunning,
                 autoRotateDurationMs = autoRotateDurationMs,
                 autoRotateResetKey = autoRotateResetKey,
                 isCompact = isCompactHeight || maxWidth < 840.dp,
@@ -917,16 +928,18 @@ private fun CinemaSpotlightStrip(
     val slideProgress = remember { Animatable(0f) }
 
     LaunchedEffect(isAutoRotateRunning, autoRotateDurationMs, autoRotateResetKey, activeIdx) {
-        slideProgress.snapTo(0f)
-        if (isAutoRotateRunning && autoRotateDurationMs > 0L) {
-            slideProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = autoRotateDurationMs.toInt().coerceAtLeast(1000),
-                    easing = LinearEasing
-                )
-            )
+        if (!isAutoRotateRunning || autoRotateDurationMs <= 0L) {
+            slideProgress.stop()
+            return@LaunchedEffect
         }
+        slideProgress.snapTo(0f)
+        slideProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = autoRotateDurationMs.toInt().coerceAtLeast(1000),
+                easing = LinearEasing
+            )
+        )
     }
 
     val stripShape = RoundedCornerShape(10.dp)

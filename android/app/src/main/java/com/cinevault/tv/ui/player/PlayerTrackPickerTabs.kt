@@ -52,6 +52,7 @@ import com.cinevault.tv.player.AudioOutputMode
 import com.cinevault.tv.player.CineVaultExoEngine
 import com.cinevault.tv.player.ExoTrackOption
 import com.cinevault.tv.player.SUBTITLE_OFFSET_STEP_MS
+import com.cinevault.tv.player.SubtitleDisplayHelper
 import com.cinevault.tv.player.SubtitleLanguageHelper
 import com.cinevault.tv.player.formatSubtitleOffsetSeconds
 import com.cinevault.tv.ui.theme.CineAccentRed
@@ -701,15 +702,14 @@ internal fun SubtitleTrackPickerTabContent(
                     val isSelectedExt = selectedExternalId == sub.id
                     val isPreferred = preferredSubLanguages.isNotEmpty() &&
                         SubtitleLanguageHelper.preferredRank(sub.language, preferredSubLanguages) < preferredSubLanguages.size
-                    val detailParts = buildList {
-                        if (isPreferred) add("Preferred")
-                        sub.label?.takeIf { it.isNotBlank() }?.let { add(it) }
-                        add(sub.addonName)
-                    }
+                    val subtitleDetail = SubtitleDisplayHelper.buildExternalSubtitleDetail(
+                        sub = sub,
+                        isPreferred = isPreferred
+                    )
                     val isLastExternalRow = idx == sortedExternalSubtitles.lastIndex
                     TrackRowItem(
                         title = SubtitleLanguageHelper.displayName(sub.language),
-                        subtitle = detailParts.joinToString(" · "),
+                        subtitle = subtitleDetail,
                         isSelected = isSelectedExt,
                         isExternal = true,
                         isLoading = isSelectedExt && isLoadingExternalSubtitle,

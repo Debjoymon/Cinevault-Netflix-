@@ -76,15 +76,15 @@ internal object ExoTrackMetadataHelper {
             )
         }
 
-        val displayName = when {
-            rawLabel != null && resolvedLang != null && !rawLabel.equals(resolvedLang, ignoreCase = true) ->
-                "$resolvedLang · $rawLabel"
-            rawLabel != null -> rawLabel
-            resolvedLang != null -> resolvedLang
-            else -> fallback
-        }
+        val displayName = resolvedLang ?: rawLabel ?: fallback
 
         val badges = mutableListOf<String>()
+        if (rawLabel != null &&
+            resolvedLang != null &&
+            !rawLabel.equals(resolvedLang, ignoreCase = true)
+        ) {
+            badges.add(rawLabel)
+        }
         subtitleCodecLabel(fmt.sampleMimeType)?.let { badges.add(it) }
         if ((fmt.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) {
             badges.add("Forced")

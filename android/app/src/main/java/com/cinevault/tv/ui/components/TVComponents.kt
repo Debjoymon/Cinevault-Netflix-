@@ -116,6 +116,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.LibraryEntry
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.PlaybackProgressItem
@@ -203,20 +204,12 @@ fun Modifier.tvFocusHighlight(
         targetValue = if (isFocused) focusedScale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 800f,
-            visibilityThreshold = 0.004f
+            stiffness = 1350f,
+            visibilityThreshold = 0.006f
         ),
         label = "tvFocusScale"
     )
-    val haloProgress = animateFloatAsState(
-        targetValue = if (isFocused) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 800f,
-            visibilityThreshold = 0.008f
-        ),
-        label = "tvFocusHalo"
-    )
+    val scaleSpan = (focusedScale - 1f).coerceAtLeast(0.01f)
 
     return this
         .zIndex(if (isFocused) 10f else 0f)
@@ -228,34 +221,32 @@ fun Modifier.tvFocusHighlight(
             this.shape = shape
             clip = false
         }
-        .drawBehind {
-            val p = haloProgress.value
-            if (p > 0.01f && glowColor.alpha > 0f && size.minDimension > 0f) {
-                val baseRadius = if (isCircle) size.minDimension / 2f else cornerRadius.toPx()
-                val outerSpread = 12.dp.toPx()
-                drawRoundRect(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to glowColor.copy(alpha = 0.22f * p),
-                            0.62f to glowColor.copy(alpha = 0.06f * p),
-                            1.0f to Color.Transparent
-                        ),
-                        center = Offset(size.width / 2f, size.height / 2f),
-                        radius = (size.maxDimension * 0.65f) + outerSpread
-                    ),
-                    topLeft = Offset(-outerSpread, -outerSpread),
-                    size = Size(size.width + outerSpread * 2f, size.height + outerSpread * 2f),
-                    cornerRadius = CornerRadius(baseRadius + outerSpread, baseRadius + outerSpread)
-                )
-                val innerSpread = 4.dp.toPx()
-                drawRoundRect(
-                    color = glowColor.copy(alpha = 0.15f * p),
-                    topLeft = Offset(-innerSpread, -innerSpread),
-                    size = Size(size.width + innerSpread * 2f, size.height + innerSpread * 2f),
-                    cornerRadius = CornerRadius(baseRadius + innerSpread, baseRadius + innerSpread)
-                )
+        .then(
+            if (glowColor.alpha > 0f) {
+                Modifier.drawBehind {
+                    val p = ((scaleState.value - 1f) / scaleSpan).coerceIn(0f, 1f)
+                    if (p > 0.02f && size.minDimension > 0f) {
+                        val baseRadius = if (isCircle) size.minDimension / 2f else cornerRadius.toPx()
+                        val outerSpread = 8.dp.toPx()
+                        drawRoundRect(
+                            color = glowColor.copy(alpha = 0.14f * p),
+                            topLeft = Offset(-outerSpread, -outerSpread),
+                            size = Size(size.width + outerSpread * 2f, size.height + outerSpread * 2f),
+                            cornerRadius = CornerRadius(baseRadius + outerSpread, baseRadius + outerSpread)
+                        )
+                        val innerSpread = 3.dp.toPx()
+                        drawRoundRect(
+                            color = glowColor.copy(alpha = 0.18f * p),
+                            topLeft = Offset(-innerSpread, -innerSpread),
+                            size = Size(size.width + innerSpread * 2f, size.height + innerSpread * 2f),
+                            cornerRadius = CornerRadius(baseRadius + innerSpread, baseRadius + innerSpread)
+                        )
+                    }
+                }
+            } else {
+                Modifier
             }
-        }
+        )
 }
 
 /**
@@ -482,7 +473,7 @@ fun CineInteractiveSurface(
             .combinedClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
-                indication = ripple(color = Color.White.copy(alpha = 0.20f)),
+                indication = null,
                 role = Role.Button,
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -1152,9 +1143,9 @@ fun MoviePosterCardTV(
     var isFocused by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(8.dp)
     val captionColor = if (isFocused) Color.White else CineTextPrimary.copy(alpha = 0.86f)
-    val spotlightAlpha by animateFloatAsState(
+    val spotlightAlphaState = animateFloatAsState(
         targetValue = if (isFocused) 1f else 0.84f,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "posterSpotlightAlpha"
     )
 
@@ -1179,7 +1170,7 @@ fun MoviePosterCardTV(
     // Debounced backdrop preload matching both DetailScreen's instant preview and 1280x720 hero cache keys
     LaunchedEffect(isFocused, backdropUrl, item.backdropURL) {
         if (isFocused) {
-            delay(180L)
+            delay(260L)
             if (!backdropUrl.isNullOrBlank()) {
                 val previewPreload = ImageRequest.Builder(context)
                     .data(backdropUrl)
@@ -1196,7 +1187,7 @@ fun MoviePosterCardTV(
                 val heroPreload = ImageRequest.Builder(context)
                     .data(heroUrl)
                     .crossfade(false)
-                    .allowRgb565(false)
+                    .allowRgb565(CineVaultApplication.instance.isLowRamTv)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .size(1280, 720)
@@ -1251,7 +1242,7 @@ fun MoviePosterCardTV(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = spotlightAlpha }
+                    .graphicsLayer { alpha = spotlightAlphaState.value }
             ) {
                 if (posterImageRequest != null) {
                     val painter = rememberAsyncImagePainter(model = posterImageRequest)
@@ -1271,15 +1262,18 @@ fun MoviePosterCardTV(
                     PosterFallbackBox(title = item.displayTitle)
                 }
 
-                // Inline 3-second dwell trailer inside the focused poster card
-                val hasBottomProgress = !isCompleted && progressFraction > 0.04
-                PosterCardTrailerOverlay(
-                    item = item,
-                    cardKey = cardKey,
-                    isFocused = isFocused,
-                    mutedBadgeAlignment = if (hasBottomProgress) Alignment.TopStart else Alignment.BottomEnd,
-                    mutedBadgePadding = 8.dp
-                )
+                // Inline 3-second dwell trailer: mounted ONLY on the focused poster so unfocused cards
+                // incur zero StateFlow subscriptions, ActivityManager IPC, or LaunchedEffects.
+                if (isFocused) {
+                    val hasBottomProgress = !isCompleted && progressFraction > 0.04
+                    PosterCardTrailerOverlay(
+                        item = item,
+                        cardKey = cardKey,
+                        isFocused = true,
+                        mutedBadgeAlignment = if (hasBottomProgress) Alignment.TopStart else Alignment.BottomEnd,
+                        mutedBadgePadding = 8.dp
+                    )
+                }
 
                 // Top-Right Rating Pill
                 if (personalRating != null) {

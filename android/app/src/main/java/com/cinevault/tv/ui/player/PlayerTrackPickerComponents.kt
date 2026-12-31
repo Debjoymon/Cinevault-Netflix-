@@ -454,13 +454,31 @@ internal fun TrackRowItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        color = if (!isSupported) CineError else CineTextSecondary,
-                        fontSize = 8.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val lines = subtitle.split('\n').filter { it.isNotBlank() }
+                    if (lines.size >= 2) {
+                        Text(
+                            text = lines[0],
+                            color = if (!isSupported) CineError else CineTextPrimary.copy(alpha = 0.84f),
+                            fontSize = 8.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = lines[1],
+                            color = if (!isSupported) CineError else CineTextSecondary,
+                            fontSize = 7.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Text(
+                            text = subtitle,
+                            color = if (!isSupported) CineError else CineTextSecondary,
+                            fontSize = 8.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             if (isLoading) {

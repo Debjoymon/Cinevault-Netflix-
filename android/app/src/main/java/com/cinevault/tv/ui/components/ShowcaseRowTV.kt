@@ -122,8 +122,8 @@ import kotlin.math.roundToInt
  */
 val SHOWCASE_SPRING = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 820f,
-    visibilityThreshold = 0.004f
+    stiffness = 1150f,
+    visibilityThreshold = 0.006f
 )
 
 val CARD_CORNER = 8.dp
@@ -363,14 +363,19 @@ fun ShowcaseRowTV(
 
     // Single continuous cursor driving BOTH horizontal glide and card width expansion in lockstep.
     val hPosAnim = remember(row.id) { Animatable(safeSelectedCol.toFloat()) }
+    var settledColWindowCenter by remember(row.id) { mutableIntStateOf(safeSelectedCol) }
     var lastSnapToken by remember(row.id) { mutableIntStateOf(snapToken) }
     LaunchedEffect(safeSelectedCol, snapToken, row.id) {
         val target = safeSelectedCol.toFloat()
         if (lastSnapToken != snapToken) {
             lastSnapToken = snapToken
             hPosAnim.snapTo(target)
+            settledColWindowCenter = safeSelectedCol
         } else if (abs(hPosAnim.value - target) > 0.0005f) {
             hPosAnim.animateTo(targetValue = target, animationSpec = SHOWCASE_SPRING)
+            settledColWindowCenter = safeSelectedCol
+        } else {
+            settledColWindowCenter = safeSelectedCol
         }
     }
 
@@ -458,7 +463,7 @@ fun ShowcaseRowTV(
         if (!isRouteActive || (!isRowActive && !isAdjacentRow) || isRapidScrolling) return@LaunchedEffect
         delay(120L)
         val loader = context.imageLoader
-        val backdropRange = if (isRowActive) (safeSelectedCol - 1)..(safeSelectedCol + 1) else safeSelectedCol..safeSelectedCol
+        val backdropRange = if (isRowActive) (safeSelectedCol - 1)..(safeSelectedCol + 1) else safeSelectedCol..(safeSelectedCol + 1)
         for (idx in backdropRange) {
             val it = items.getOrNull(idx) ?: continue
             val k = "${it.resolvedMediaType.rawValue}:${it.id}"
@@ -471,6 +476,18 @@ fun ShowcaseRowTV(
         for (idx in posterRange) {
             val it = items.getOrNull(idx) ?: continue
             it.cardPosterURL?.let { url -> loader.enqueue(buildPosterRequest(context, url)) }
+        }
+    }
+
+    // Defer mounting left/right neighbor backdrops until the vertical row spring settles (~180ms)
+    // so moving Row k -> Row k+1 never mounts new painters on frame 0 of the vertical glide.
+    var settledOnRow by remember(row.id) { mutableStateOf(isRowActive) }
+    LaunchedEffect(isRowActive, isRapidScrolling) {
+        if (!isRowActive || isRapidScrolling) {
+            settledOnRow = false
+        } else {
+            delay(180L)
+            settledOnRow = true
         }
     }
 
@@ -544,19 +561,25 @@ fun ShowcaseRowTV(
         !row.isContinueWatching &&
         activeCandidateChips.isNotEmpty()
 
-    // Tight integer-keyed sliding window so intermediate spring frames trigger zero recomposition.
-    val visibleRange by remember(items.size, isRowActive) {
+    // Hold the mounted horizontal card window steady during single-step Left/Right springs so zero
+    // offscreen cards mount or dispose mid-glide; update immediately when rapid-scrolling 2+ cards.
+    val visibleRange by remember(items.size, isRowActive, isAdjacentRow) {
         derivedStateOf {
             val pos = hPosAnim.value
-            val lead = if (isRowActive) 1 else 0
-            val trail = if (isRowActive) 5 else 4
-            val start = (floor(pos).toInt() - lead).coerceIn(0, items.lastIndex)
-            val end = (ceil(pos).toInt() + trail).coerceIn(start, items.lastIndex)
+            val anchor = if (abs(pos - settledColWindowCenter) >= 1.45f) {
+                pos.roundToInt()
+            } else {
+                settledColWindowCenter
+            }
+            val lead = if (isRowActive || isAdjacentRow) 1 else 0
+            val trail = 5
+            val start = (anchor - lead).coerceIn(0, items.lastIndex)
+            val end = (anchor + trail).coerceIn(start, items.lastIndex)
             start..end
         }
     }
-    val showMetadataPanel by remember(isRowActive, rowExpandProvider) {
-        derivedStateOf { isRowActive || rowExpandProvider() > 0.01f }
+    val showMetadataPanel by remember(isRowActive, isAdjacentRow, rowExpandProvider) {
+        derivedStateOf { isRowActive || isAdjacentRow || rowExpandProvider() > 0.01f }
     }
     val focusBoostState = animateFloatAsState(
         targetValue = if (isContentFocused) 1f else 0f,
@@ -640,10 +663,10 @@ fun ShowcaseRowTV(
                     val cardKey = showcaseCardKeyFor(row.id, item)
                     val itemKey = "${item.resolvedMediaType.rawValue}:${item.id}"
                     val isSelected = colIndex == safeSelectedCol
-                    val keepBackdropMounted = if (isRowActive) {
-                        abs(colIndex - safeSelectedCol) <= 1
-                    } else {
-                        isAdjacentRow && isSelected
+                    val keepBackdropMounted = when {
+                        isRowActive && settledOnRow -> abs(colIndex - safeSelectedCol) <= 1
+                        isRowActive || isAdjacentRow -> isSelected
+                        else -> false
                     }
                     val logoUrl = if (isSelected && isRowActive) {
                         activeMetadata.logoUrl ?: prefetchedLogos[itemKey]
@@ -881,36 +904,25 @@ private fun ShowcaseCardNode(
                 .align(if (rank != null) Alignment.TopEnd else Alignment.TopStart)
                 .graphicsLayer {
                     val expand = expandProvider().coerceIn(0f, 1f)
+                    val rowExpand = rowExpandProvider().coerceIn(0f, 1f)
                     val curW = (posterWPx + extraWPx * expand).coerceIn(0f, size.width)
                     val s = 1f + 0.05f * expand * focusBoostProvider().coerceIn(0f, 1f)
                     val pivotX = if (size.width > 1f) (curW * 0.5f / size.width).coerceIn(0f, 1f) else 0.5f
                     transformOrigin = TransformOrigin(pivotX, 0.5f)
                     scaleX = s
                     scaleY = s
+                    alpha = 0.70f + 0.30f * rowExpand
                     shadowElevation = 0f
                     clip = false
                 }
             .drawWithContent {
                 drawContent()
                 val expand = expandProvider().coerceIn(0f, 1f)
-                val rowExpand = rowExpandProvider().coerceIn(0f, 1f)
-                val curW = (posterWPx + extraWPx * expand).roundToInt().toFloat().coerceIn(0f, size.width)
-                if (curW <= 1f) return@drawWithContent
-
-                // Soft dim overlay on inactive rows.
-                val dimAlpha = (1f - rowExpand) * 0.30f
-                if (dimAlpha > 0.01f) {
-                    drawRoundRect(
-                        color = Color.Black.copy(alpha = dimAlpha),
-                        topLeft = Offset.Zero,
-                        size = Size(curW, size.height),
-                        cornerRadius = cornerRadius
-                    )
-                }
-
-                // Crisp inner focus border (or subtle resting border while focus is on the top bar).
+                // Crisp inner focus border (only drawn on the expanding/active card, zero Canvas work on resting cards).
                 val borderAlpha = smoothStep(0.42f, 0.92f, expand)
                 if (borderAlpha > 0.01f) {
+                    val curW = (posterWPx + extraWPx * expand).roundToInt().toFloat().coerceIn(0f, size.width)
+                    if (curW <= 1f) return@drawWithContent
                     val focused = isContentFocusedProvider()
                     val strokeW = if (focused) focusStrokePx else restingStrokePx
                     val half = strokeW * 0.5f
