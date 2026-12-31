@@ -1,6 +1,5 @@
 package com.cinevault.tv.player
 
-import android.app.ActivityManager
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -11,6 +10,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.cinevault.tv.CineVaultApplication
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -72,11 +72,7 @@ class StreamDataSourceManager(
         )
     }
 
-    private fun isLowRamDevice(): Boolean {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val maxHeapBytes = Runtime.getRuntime().maxMemory()
-        return am?.isLowRamDevice == true || maxHeapBytes <= 200L * 1024L * 1024L
-    }
+    private fun isLowRamDevice(): Boolean = CineVaultApplication.isLowRamDevice(appContext)
 
     private fun sanitizeRequestHeaders(headers: Map<String, String>): Pair<String, Map<String, String>> {
         if (headers.isEmpty()) return mediaUserAgent to emptyMap()

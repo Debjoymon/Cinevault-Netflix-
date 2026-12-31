@@ -185,7 +185,7 @@ internal fun DetailActionButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val resolvedAccent = resolveDetailActionAccent(accentColor)
-    val animatedAccent by animateColorAsState(
+    val animatedAccentState = animateColorAsState(
         targetValue = resolvedAccent,
         animationSpec = tween(durationMillis = 220),
         label = "detailActionAccent"
@@ -201,45 +201,29 @@ internal fun DetailActionButton(
         animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
         label = "detailActionFocusProgress"
     )
-    val scrimBgColor by animateColorAsState(
-        targetValue = when {
-            isPrimary && !isFocused -> Color(0xFF1A1D24).copy(alpha = 0.42f)
-            isFocused && !isPrimary -> CineObsidian.copy(alpha = 0.44f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 110),
-        label = "detailActionScrimBg"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            isPrimary && isFocused -> resolvedAccent
-            isPrimary -> Color.White.copy(alpha = 0.18f)
-            isFocused -> resolvedAccent.copy(alpha = 0.24f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 110),
-        label = "detailActionBg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isFocused && isPrimary -> Color.White
-            isPrimary -> Color.White.copy(alpha = 0.24f)
-            isFocused -> resolvedAccent.copy(alpha = 0.86f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 110),
-        label = "detailActionBorder"
-    )
-    val fgColor by animateColorAsState(
-        targetValue = when {
-            isPrimary && isFocused -> focusedPrimaryFg
-            isPrimary -> Color.White.copy(alpha = 0.92f)
-            isFocused -> Color.White
-            else -> Color.White.copy(alpha = 0.68f)
-        },
-        animationSpec = tween(durationMillis = 110),
-        label = "detailActionFg"
-    )
+    val scrimBgColor = when {
+        isPrimary && !isFocused -> Color(0xFF1A1D24).copy(alpha = 0.42f)
+        isFocused && !isPrimary -> CineObsidian.copy(alpha = 0.44f)
+        else -> Color.Transparent
+    }
+    val bgColor = when {
+        isPrimary && isFocused -> resolvedAccent
+        isPrimary -> Color.White.copy(alpha = 0.18f)
+        isFocused -> resolvedAccent.copy(alpha = 0.24f)
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        isFocused && isPrimary -> Color.White
+        isPrimary -> Color.White.copy(alpha = 0.24f)
+        isFocused -> resolvedAccent.copy(alpha = 0.86f)
+        else -> Color.Transparent
+    }
+    val fgColor = when {
+        isPrimary && isFocused -> focusedPrimaryFg
+        isPrimary -> Color.White.copy(alpha = 0.92f)
+        isFocused -> Color.White
+        else -> Color.White.copy(alpha = 0.68f)
+    }
     val borderWidth = when {
         isFocused -> 1.5.dp
         isPrimary -> 1.dp
@@ -261,19 +245,12 @@ internal fun DetailActionButton(
             .drawBehind {
                 val p = focusProgress.value
                 if (!isPrimary && p > 0.01f && size.minDimension > 0f) {
+                    val accentDraw = animatedAccentState.value
                     val spread = 6.dp.toPx()
                     val glowAlpha = 0.16f * p
                     val radius = 8.dp.toPx() + spread
                     drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0.0f to animatedAccent.copy(alpha = glowAlpha),
-                                0.65f to animatedAccent.copy(alpha = glowAlpha * 0.28f),
-                                1.0f to Color.Transparent
-                            ),
-                            center = Offset(size.width / 2f, size.height / 2f),
-                            radius = (size.maxDimension * 0.6f) + spread
-                        ),
+                        color = accentDraw.copy(alpha = glowAlpha * 0.65f),
                         topLeft = Offset(-spread, -spread),
                         size = Size(size.width + spread * 2f, size.height + spread * 2f),
                         cornerRadius = CornerRadius(radius, radius)
@@ -296,7 +273,7 @@ internal fun DetailActionButton(
                 if (!isPrimary && p > 0.01f && size.minDimension > 0f) {
                     val railWidth = 3.dp.toPx()
                     drawRect(
-                        color = animatedAccent.copy(alpha = 0.96f * p),
+                        color = animatedAccentState.value.copy(alpha = 0.96f * p),
                         topLeft = Offset(0f, 0f),
                         size = Size(railWidth, size.height)
                     )
@@ -305,13 +282,7 @@ internal fun DetailActionButton(
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(
-                    color = if (isPrimary && isFocused && focusedPrimaryFg == Color.Black) {
-                        Color.Black.copy(alpha = 0.16f)
-                    } else {
-                        Color.White.copy(alpha = 0.20f)
-                    }
-                ),
+                indication = null,
                 role = Role.Button,
                 onClick = onClick
             )

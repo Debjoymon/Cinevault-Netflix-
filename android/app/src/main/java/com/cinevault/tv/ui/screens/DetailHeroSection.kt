@@ -230,7 +230,7 @@ internal fun DetailHeroSection(
     ambientGlowColor: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val animatedAmbientGlow by animateColorAsState(
+    val animatedAmbientGlowState = animateColorAsState(
         targetValue = ambientGlowColor?.let { resolveDetailActionAccent(it) } ?: Color.Transparent,
         animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
         label = "detailAmbientCinemaGlow"
@@ -381,13 +381,14 @@ internal fun DetailHeroSection(
             modifier = Modifier
                 .matchParentSize()
                 .drawBehind {
-                    if (animatedAmbientGlow.alpha > 0.005f) {
+                    val glow = animatedAmbientGlowState.value
+                    if (glow.alpha > 0.005f) {
                         val videoDamp = (1f - 0.35f * videoAlphaProvider()).coerceIn(0.6f, 1f)
                         drawRect(
                             brush = Brush.radialGradient(
                                 colorStops = arrayOf(
-                                    0.0f to animatedAmbientGlow.copy(alpha = 0.16f * videoDamp),
-                                    0.48f to animatedAmbientGlow.copy(alpha = 0.07f * videoDamp),
+                                    0.0f to glow.copy(alpha = 0.16f * videoDamp),
+                                    0.48f to glow.copy(alpha = 0.07f * videoDamp),
                                     1.0f to Color.Transparent
                                 ),
                                 center = Offset(size.width * 0.15f, size.height * 0.72f),
@@ -397,7 +398,7 @@ internal fun DetailHeroSection(
                         drawRect(
                             brush = Brush.radialGradient(
                                 colorStops = arrayOf(
-                                    0.0f to animatedAmbientGlow.copy(alpha = 0.08f * videoDamp),
+                                    0.0f to glow.copy(alpha = 0.08f * videoDamp),
                                     1.0f to Color.Transparent
                                 ),
                                 center = Offset(size.width * 0.85f, size.height * 0.18f),

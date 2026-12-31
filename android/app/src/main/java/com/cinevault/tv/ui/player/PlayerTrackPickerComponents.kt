@@ -401,36 +401,24 @@ internal fun TrackRowItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isFocused by remember { mutableStateOf(false) }
     val rowShape = RoundedCornerShape(8.dp)
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isSelected -> CineAccentRed.copy(alpha = 0.78f)
-            else -> GlassRowBorder
-        },
-        animationSpec = tween(durationMillis = 160),
-        label = "trackRowBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 2.dp else if (isSelected) 1.5.dp else 1.dp,
-        animationSpec = tween(durationMillis = 160),
-        label = "trackRowBorderWidth"
-    )
+    val restingBorderColor = if (isSelected) CineAccentRed.copy(alpha = 0.78f) else GlassRowBorder
+    val restingBorderWidth = if (isSelected) 1.5.dp else 1.dp
 
     CineInteractiveSurface(
         onClick = onClick,
         shape = rowShape,
         containerColor = if (isSelected) CineAccentRed.copy(alpha = 0.24f) else GlassRowResting,
         focusedContainerColor = if (isSelected) CineAccentRed.copy(alpha = 0.36f) else GlassRowFocused,
-        borderWidth = borderWidth,
-        borderColor = borderColor,
+        borderWidth = restingBorderWidth,
+        borderColor = restingBorderColor,
+        focusedBorderWidth = 2.dp,
+        focusedBorderColor = Color.White,
         glowColor = Color.Transparent,
         focusedScale = 1.02f,
         focusedElevation = 0.dp,
         cornerRadius = 8.dp,
         pulseGlow = false,
-        onFocusStateChange = { isFocused = it },
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

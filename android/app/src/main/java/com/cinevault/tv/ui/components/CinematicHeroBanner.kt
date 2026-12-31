@@ -23,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -311,7 +312,7 @@ fun CinematicHeroBanner(
             }
         }
     }
-    val animatedAmbientColor by animateColorAsState(
+    val animatedAmbientColorState = animateColorAsState(
         targetValue = activeAmbientColor,
         animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
         label = "heroAmbientCinemaGlow"
@@ -319,7 +320,7 @@ fun CinematicHeroBanner(
     val resolvedHeroAccent = remember(activeAmbientColor) {
         resolveDetailActionAccent(activeAmbientColor)
     }
-    val animatedHeroAccent by animateColorAsState(
+    val animatedHeroAccentState = animateColorAsState(
         targetValue = resolvedHeroAccent,
         animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
         label = "heroActionAccent"
@@ -535,7 +536,7 @@ fun CinematicHeroBanner(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
-                    val glow = animatedAmbientColor
+                    val glow = animatedAmbientColorState.value
                     drawRect(
                         brush = Brush.radialGradient(
                             colorStops = arrayOf(
@@ -653,7 +654,7 @@ fun CinematicHeroBanner(
                             .width(3.dp)
                             .height(14.dp)
                             .clip(CineShapes.Capsule)
-                            .background(animatedHeroAccent)
+                            .drawBehind { drawRect(animatedHeroAccentState.value) }
                     )
                     Image(
                         painter = painterResource(id = R.drawable.ic_cinevault_mark),
@@ -837,7 +838,9 @@ fun CinematicHeroBanner(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressItem.progressFraction.toFloat().coerceIn(0.04f, 1f))
-                                .background(if (isHeroFocused) animatedHeroAccent else Color.White.copy(alpha = 0.85f))
+                                .drawBehind {
+                                    drawRect(if (isHeroFocused) animatedHeroAccentState.value else Color.White.copy(alpha = 0.85f))
+                                }
                         )
                     }
                     val remainingMin = (((progressItem.durationSeconds - progressItem.positionSeconds).coerceAtLeast(0.0)) / 60.0).roundToInt()
@@ -860,7 +863,7 @@ fun CinematicHeroBanner(
                     text = if (hasResume) "Resume" else "Play",
                     icon = Icons.Default.PlayArrow,
                     isPrimary = true,
-                    accentColor = animatedHeroAccent,
+                    accentColor = resolvedHeroAccent,
                     isFocused = isHeroFocused && focusedButtonIndex == 0,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
@@ -870,7 +873,7 @@ fun CinematicHeroBanner(
                     label = if (inWatchlist) "In My List" else "My List",
                     icon = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
                     isActive = inWatchlist,
-                    accentColor = animatedHeroAccent,
+                    accentColor = resolvedHeroAccent,
                     isFocused = isHeroFocused && focusedButtonIndex == 1,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
@@ -880,7 +883,7 @@ fun CinematicHeroBanner(
                     label = "More Info",
                     icon = Icons.Default.Info,
                     isActive = false,
-                    accentColor = animatedHeroAccent,
+                    accentColor = resolvedHeroAccent,
                     isFocused = isHeroFocused && focusedButtonIndex == 2,
                     allowNativeFocus = allowNativeFocus,
                     isCompact = isCompactHeight,
@@ -894,7 +897,7 @@ fun CinematicHeroBanner(
             CinemaSpotlightStrip(
                 heroItems = heroItems,
                 safeIndex = safeIndex,
-                accentColor = animatedHeroAccent,
+                accentColor = resolvedHeroAccent,
                 isAutoRotateRunning = isHeroExpanded && isAutoRotateRunning,
                 autoRotateDurationMs = autoRotateDurationMs,
                 autoRotateResetKey = autoRotateResetKey,
@@ -999,7 +1002,7 @@ private fun CinemaSpotlightStrip(
                 animationSpec = tween(durationMillis = 320, easing = HeroEaseOutExpo),
                 label = "spotlightThumbWidth_$i"
             )
-            val thumbAlpha by animateFloatAsState(
+            val thumbAlphaState = animateFloatAsState(
                 targetValue = if (isCurrent) 1f else 0.48f,
                 animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                 label = "spotlightThumbAlpha_$i"
@@ -1027,7 +1030,11 @@ private fun CinemaSpotlightStrip(
                         if (onSelectIndex != null) {
                             Modifier
                                 .focusProperties { canFocus = false }
-                                .clickable { onSelectIndex(i) }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { onSelectIndex(i) }
+                                )
                         } else {
                             Modifier
                         }
@@ -1045,7 +1052,7 @@ private fun CinemaSpotlightStrip(
                         alignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = thumbAlpha }
+                            .graphicsLayer { alpha = thumbAlphaState.value }
                     )
                 }
                 if (isCurrent) {
@@ -1170,7 +1177,11 @@ private fun NetflixHeroButton(
             .border(borderWidth, borderColor, shape)
             .focusProperties { canFocus = allowNativeFocus }
             .onFocusChanged { if (allowNativeFocus) nativeFocused = it.isFocused }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = if (isPrimary) 24.dp else 20.dp)
     ) {
         Icon(
@@ -1260,7 +1271,11 @@ private fun NetflixHeroExpandableIconButton(
             .border(borderWidth, borderColor, CircleShape)
             .focusProperties { canFocus = allowNativeFocus }
             .onFocusChanged { if (allowNativeFocus) nativeFocused = it.isFocused }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
             .padding(start = startPad, end = endPad)
     ) {
         Icon(

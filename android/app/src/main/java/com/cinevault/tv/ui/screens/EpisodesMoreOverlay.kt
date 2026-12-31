@@ -883,7 +883,7 @@ private fun OverlayEpisodeRow(
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
     val accent = detailFocusAccent()
-    val playOverlayAlpha by animateFloatAsState(
+    val playOverlayAlphaState = animateFloatAsState(
         targetValue = if (isFocused) 1f else 0f,
         animationSpec = tween(durationMillis = 120),
         label = "overlayPlayAlpha"
@@ -893,7 +893,7 @@ private fun OverlayEpisodeRow(
         thumbUrl?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
-                .crossfade(true)
+                .crossfade(false)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .size(640, 360)
@@ -961,7 +961,7 @@ private fun OverlayEpisodeRow(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(38.dp)
-                    .graphicsLayer { alpha = playOverlayAlpha }
+                    .graphicsLayer { alpha = playOverlayAlphaState.value }
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.90f))
                     .border(1.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)

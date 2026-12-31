@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.BitmapDrawable
+import android.util.LruCache
 import androidx.palette.graphics.Palette
 import coil.ImageLoader
 import coil.request.ImageRequest
@@ -11,14 +12,18 @@ import coil.request.SuccessResult
 import com.cinevault.tv.model.PosterGradientPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 
 object PosterColorExtractor {
-    private val urlCache = ConcurrentHashMap<String, PosterGradientPalette>()
-    private val itemCache = ConcurrentHashMap<String, PosterGradientPalette>()
+    private val urlCache = LruCache<String, PosterGradientPalette>(120)
+    private val itemCache = LruCache<String, PosterGradientPalette>(120)
 
-    fun cachedPalette(cacheKey: String): PosterGradientPalette? = itemCache[cacheKey]
+    fun cachedPalette(cacheKey: String): PosterGradientPalette? = itemCache.get(cacheKey)
+
+    fun clear() {
+        urlCache.evictAll()
+        itemCache.evictAll()
+    }
 
     suspend fun extractPalette(
         context: Context,
@@ -27,11 +32,11 @@ object PosterColorExtractor {
         url: String?
     ): PosterGradientPalette? {
         if (cacheKey != null) {
-            itemCache[cacheKey]?.let { return it }
+            itemCache.get(cacheKey)?.let { return it }
         }
         if (url.isNullOrBlank()) return null
-        urlCache[url]?.let {
-            if (cacheKey != null) itemCache[cacheKey] = it
+        urlCache.get(url)?.let {
+            if (cacheKey != null) itemCache.put(cacheKey, it)
             return it
         }
 
@@ -47,9 +52,9 @@ object PosterColorExtractor {
             val bitmap = (drawable as? BitmapDrawable)?.bitmap ?: return@withContext null
 
             val palette = buildPaletteFromBitmap(bitmap) ?: return@withContext null
-            urlCache[url] = palette
+            urlCache.put(url, palette)
             if (cacheKey != null) {
-                itemCache[cacheKey] = palette
+                itemCache.put(cacheKey, palette)
             }
             palette
         }

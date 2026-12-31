@@ -106,6 +106,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.imageLoader
 import com.cinevault.tv.data.ProfileStore
 import com.cinevault.tv.model.MediaItem
 import com.cinevault.tv.model.ProductionCompany
@@ -405,7 +406,13 @@ fun CineVaultTVRoot(
 
     LaunchedEffect(currentRoute) {
         if (currentRoute is TVRoute.Watch) {
-            sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
+            sharedTrailerPlayerHolder.stopAndDetach(
+                releaseExoPlayer = true,
+                releaseYouTubePlayer = true
+            )
+            if (CineVaultApplication.instance.isLowRamTv) {
+                runCatching { CineVaultApplication.instance.imageLoader.memoryCache?.clear() }
+            }
         }
     }
 
@@ -452,7 +459,10 @@ fun CineVaultTVRoot(
         }
         lastNavigateUptimeMs.set(now)
         if (route is TVRoute.Watch) {
-            sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
+            sharedTrailerPlayerHolder.stopAndDetach(
+                releaseExoPlayer = true,
+                releaseYouTubePlayer = true
+            )
         }
         backStack.add(route)
     }
@@ -481,7 +491,10 @@ fun CineVaultTVRoot(
             if (popped is TVRoute.Detail) {
                 sharedTrailerPlayerHolder.stopAndDetach()
             } else if (popped is TVRoute.Watch) {
-                sharedTrailerPlayerHolder.stopAndDetach(releaseExoPlayer = true)
+                sharedTrailerPlayerHolder.stopAndDetach(
+                    releaseExoPlayer = true,
+                    releaseYouTubePlayer = true
+                )
             }
             if (backStack.lastOrNull() is TVRoute.Root) {
                 pendingTopNavFocusTab = null

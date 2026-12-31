@@ -49,6 +49,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -512,11 +514,22 @@ internal fun UpNextTVCard(
     val context = LocalContext.current
     val safeTotal = totalCountdown.coerceAtLeast(1).toFloat()
     val rawProgress = ((safeTotal - countdown.coerceAtLeast(0)) / safeTotal).coerceIn(0.04f, 1f)
-    val animatedProgress by animateFloatAsState(
+    val animatedProgressState = animateFloatAsState(
         targetValue = rawProgress,
         animationSpec = tween(durationMillis = 850, easing = LinearEasing),
         label = "upNextProgress"
     )
+    val stillRequest = remember(stillUrl) {
+        stillUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(320, 180)
+                .crossfade(false)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .scale(Scale.FILL)
+                .build()
+        }
+    }
     var isPlayFocused by remember { mutableStateOf(false) }
     var isCancelFocused by remember { mutableStateOf(false) }
 
@@ -528,7 +541,7 @@ internal fun UpNextTVCard(
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
             .pointerInput(Unit) { detectTapGestures { } }
     ) {
-        // Netflix Red Countdown Sweep Bar along top edge
+        // Netflix Red Countdown Sweep Bar along top edge (pure GPU scaleX; zero recompositions over 4K video)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -537,8 +550,11 @@ internal fun UpNextTVCard(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(animatedProgress)
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = animatedProgressState.value.coerceIn(0.04f, 1f)
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
                     .background(CineAccentRed)
             )
         }
@@ -560,15 +576,8 @@ internal fun UpNextTVCard(
                         .background(CineSurface)
                         .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
                 ) {
-                    if (!stillUrl.isNullOrBlank()) {
-                        val painter = rememberAsyncImagePainter(
-                            model = ImageRequest.Builder(context)
-                                .data(stillUrl)
-                                .crossfade(true)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .scale(Scale.FILL)
-                                .build()
-                        )
+                    if (stillRequest != null) {
+                        val painter = rememberAsyncImagePainter(model = stillRequest)
                         Image(
                             painter = painter,
                             contentDescription = label,

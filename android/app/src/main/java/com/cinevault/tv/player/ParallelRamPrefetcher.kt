@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -106,13 +107,18 @@ class ParallelRamSession(
     private val lock = Any()
     private val slots = HashMap<Long, RamChunkSlot>()
     private val bufferPool = ArrayDeque<ByteArray>()
+    private var totalAllocatedBuffers: Int = 0
     private val workerJobs = mutableListOf<Job>()
+    private val workerWakeSignal = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
     private var released: Boolean = false
 
     @Volatile
     private var disabled: Boolean = requestedWorkers <= 1
+
+    @Volatile
+    private var paused: Boolean = false
 
     @Volatile
     private var playbackStarted: Boolean = false
@@ -140,6 +146,7 @@ class ParallelRamSession(
 
     private val activeWorkerConns = AtomicInteger(0)
     private val activeUpstreamConns = AtomicInteger(0)
+    private val activeDirectFetches = AtomicInteger(0)
 
     val isDisabled: Boolean
         get() = disabled || released
@@ -174,9 +181,18 @@ class ParallelRamSession(
         if (disabled || released) return
         if (!playbackStarted) {
             playbackStarted = true
-            if (isReady) {
+            if (isReady && !paused) {
                 scheduleWorkers()
             }
+        }
+    }
+
+    fun setPaused(isPaused: Boolean) {
+        if (released) return
+        paused = isPaused
+        if (!isPaused && isReady && playbackStarted) {
+            workerWakeSignal.trySend(Unit)
+            scheduleWorkers()
         }
     }
 
@@ -222,11 +238,20 @@ class ParallelRamSession(
     internal fun updatePlayhead(chunkIdx: Long, kickWorkers: Boolean = true) {
         if (released || disabled) return
         val safeChunk = chunkIdx.coerceAtLeast(0L)
+        val callsToCancel = ArrayList<Call>()
+        val slotsToWake = ArrayList<RamChunkSlot>()
         synchronized(lock) {
             playheadChunk = safeChunk
-            evictOutsideWindowLocked(safeChunk)
+            evictOutsideWindowLocked(safeChunk, callsToCancel, slotsToWake)
         }
-        if (kickWorkers && isReady) {
+        for (call in callsToCancel) {
+            runCatching { call.cancel() }
+        }
+        for (slot in slotsToWake) {
+            slot.notifyWaiters()
+        }
+        if (kickWorkers && isReady && !paused) {
+            workerWakeSignal.trySend(Unit)
             scheduleWorkers()
         }
     }
@@ -264,6 +289,7 @@ class ParallelRamSession(
         for (slot in slotsToWake) {
             slot.notifyWaiters()
         }
+        workerWakeSignal.trySend(Unit)
     }
 
     /**
@@ -293,8 +319,9 @@ class ParallelRamSession(
                     existing.pendingRecycle = true
                     tryRecycleSlotLocked(existing)
                 }
+                if (activeDirectFetches.get() >= MAX_DIRECT_FETCHES) return null
+                val buf = borrowBufferLocked() ?: return null
                 val expectedLen = minOf(CHUNK_SIZE, total - chunkStart).toInt()
-                val buf = borrowBufferLocked()
                 val fresh = RamChunkSlot(
                     chunkIndex = chunkIdx,
                     expectedLength = expectedLen,
@@ -342,6 +369,7 @@ class ParallelRamSession(
             }
             slots.clear()
             bufferPool.clear()
+            totalAllocatedBuffers = 0
         }
         for (call in callsToCancel) {
             runCatching { call.cancel() }
@@ -349,6 +377,7 @@ class ParallelRamSession(
         for (slot in slotsToWake) {
             slot.notifyWaiters()
         }
+        workerWakeSignal.trySend(Unit)
     }
 
     fun release() {
@@ -368,6 +397,7 @@ class ParallelRamSession(
             }
             slots.clear()
             bufferPool.clear()
+            totalAllocatedBuffers = 0
             workerJobs.forEach { it.cancel() }
             workerJobs.clear()
         }
@@ -377,15 +407,19 @@ class ParallelRamSession(
         for (slot in slotsToWake) {
             slot.notifyWaiters()
         }
+        workerWakeSignal.close()
         scope.cancel()
     }
 
-    private fun borrowBufferLocked(): ByteArray {
-        return if (bufferPool.isNotEmpty()) {
-            bufferPool.removeFirst()
-        } else {
-            ByteArray(CHUNK_SIZE_INT)
+    private fun borrowBufferLocked(): ByteArray? {
+        if (bufferPool.isNotEmpty()) {
+            return bufferPool.removeFirst()
         }
+        if (totalAllocatedBuffers >= maxPoolSize) {
+            return null
+        }
+        totalAllocatedBuffers += 1
+        return ByteArray(CHUNK_SIZE_INT)
     }
 
     private fun tryRecycleSlotLocked(slot: RamChunkSlot) {
@@ -393,11 +427,17 @@ class ParallelRamSession(
             slot.pendingRecycle = false
             if (!released && !disabled && bufferPool.size < maxPoolSize) {
                 bufferPool.addLast(slot.data)
+            } else if (totalAllocatedBuffers > 0) {
+                totalAllocatedBuffers -= 1
             }
         }
     }
 
-    private fun evictOutsideWindowLocked(currentChunk: Long) {
+    private fun evictOutsideWindowLocked(
+        currentChunk: Long,
+        callsToCancel: MutableList<Call>,
+        slotsToWake: MutableList<RamChunkSlot>
+    ) {
         val minKeep = (currentChunk - MAX_RETAIN_BEHIND_CHUNKS).coerceAtLeast(0L)
         val maxKeepExclusive = currentChunk + windowAheadChunks + 2L
         val iterator = slots.entries.iterator()
@@ -408,12 +448,9 @@ class ParallelRamSession(
                 slot.pendingRecycle = true
                 if (slot.state == RamSlotState.DOWNLOADING) {
                     slot.state = RamSlotState.CANCELLED
-                    val call = slot.activeCall
+                    slot.activeCall?.let { callsToCancel.add(it) }
                     slot.activeCall = null
-                    if (call != null) {
-                        runCatching { call.cancel() }
-                    }
-                    slot.notifyWaiters()
+                    slotsToWake.add(slot)
                 }
                 tryRecycleSlotLocked(slot)
             }
@@ -421,9 +458,9 @@ class ParallelRamSession(
     }
 
     internal fun scheduleWorkers() {
-        if (!isReady) return
+        if (!isReady || paused) return
         synchronized(lock) {
-            if (!isReady) return
+            if (!isReady || paused) return
             workerJobs.removeAll { !it.isActive }
             val desired = effectiveMaxWorkers.coerceIn(1, requestedWorkers)
             while (workerJobs.size < desired) {
@@ -433,16 +470,27 @@ class ParallelRamSession(
                 workerJobs.add(job)
             }
         }
+        workerWakeSignal.trySend(Unit)
     }
 
     private fun launchDirectFetchForSlot(slot: RamChunkSlot) {
+        activeDirectFetches.incrementAndGet()
         scope.launch {
-            downloadSlot(slot)
+            try {
+                downloadSlot(slot)
+            } finally {
+                val rem = activeDirectFetches.decrementAndGet()
+                if (rem < 0) activeDirectFetches.set(0)
+            }
         }
     }
 
     private suspend fun runWorkerLoop() {
         while (scope.isActive && isReady) {
+            if (paused) {
+                workerWakeSignal.receiveCatching().getOrNull() ?: break
+                continue
+            }
             val now = SystemClock.elapsedRealtime()
             val waitUntil = rateLimitUntilMs
             if (waitUntil > now) {
@@ -452,8 +500,8 @@ class ParallelRamSession(
 
             val nextSlot = claimNextWindowSlot()
             if (nextSlot == null) {
-                // Entire RAM window ahead is full; sleep briefly until playhead advances
-                delay(120L)
+                // Entire RAM window ahead is full (or pool at cap); sleep at 0% CPU until playhead advances
+                workerWakeSignal.receiveCatching().getOrNull() ?: break
                 continue
             }
 
@@ -462,12 +510,14 @@ class ParallelRamSession(
     }
 
     private fun claimNextWindowSlot(): RamChunkSlot? {
-        synchronized(lock) {
-            if (!isReady) return null
+        val callsToCancel = ArrayList<Call>()
+        val slotsToWake = ArrayList<RamChunkSlot>()
+        val claimed: RamChunkSlot? = synchronized(lock) {
+            if (!isReady || paused) return@synchronized null
             val total = totalLength
-            if (total <= 0L) return null
+            if (total <= 0L) return@synchronized null
             val startChunk = playheadChunk.coerceAtLeast(0L)
-            evictOutsideWindowLocked(startChunk)
+            evictOutsideWindowLocked(startChunk, callsToCancel, slotsToWake)
 
             val totalChunks = (total + CHUNK_SIZE - 1L) / CHUNK_SIZE
             val endChunkExclusive = minOf(totalChunks, startChunk + windowAheadChunks)
@@ -484,8 +534,8 @@ class ParallelRamSession(
                 }
                 val chunkStart = idx * CHUNK_SIZE
                 val expectedLen = minOf(CHUNK_SIZE, total - chunkStart).toInt()
-                if (expectedLen <= 0) return null
-                val buf = borrowBufferLocked()
+                if (expectedLen <= 0) return@synchronized null
+                val buf = borrowBufferLocked() ?: return@synchronized null
                 val fresh = RamChunkSlot(
                     chunkIndex = idx,
                     expectedLength = expectedLen,
@@ -493,10 +543,17 @@ class ParallelRamSession(
                     data = buf
                 )
                 slots[idx] = fresh
-                return fresh
+                return@synchronized fresh
             }
-            return null
+            null
         }
+        for (call in callsToCancel) {
+            runCatching { call.cancel() }
+        }
+        for (slot in slotsToWake) {
+            slot.notifyWaiters()
+        }
+        return claimed
     }
 
     private suspend fun downloadSlot(slot: RamChunkSlot) {
@@ -663,6 +720,7 @@ class ParallelRamSession(
             }
         }
         slot.notifyWaiters()
+        workerWakeSignal.trySend(Unit)
     }
 
     private fun handleRateLimit() {
@@ -696,6 +754,7 @@ class ParallelRamSession(
         const val MIN_STREAM_SIZE_FOR_PARALLEL: Long = 8L * 1024L * 1024L
         const val WORKER_READ_BUFFER_SIZE: Int = 64 * 1024
         const val MAX_RETAIN_BEHIND_CHUNKS: Long = 1L
+        private const val MAX_DIRECT_FETCHES: Int = 2
     }
 }
 

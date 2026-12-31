@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -113,23 +114,30 @@ internal fun EpisodesDrawerDialog(
     val doneFocus = remember { FocusRequester() }
     val targetEpisodeFocus = remember { FocusRequester() }
     var hasAppliedInitialFocus by remember { mutableStateOf(false) }
+    var lastScrolledSeason by remember { mutableIntStateOf(browsingSeason) }
     val playingIndex = remember(episodes, currentSeason, currentEpisode) {
         episodes.indexOfFirst { it.seasonNumber == currentSeason && it.episodeNumber == currentEpisode }
     }
     val initialEpisodeIndex = if (playingIndex >= 0) playingIndex else if (episodes.isNotEmpty()) 0 else -1
 
     LaunchedEffect(browsingSeason, episodes.size, isLoading) {
-        if (isLoading || hasAppliedInitialFocus) return@LaunchedEffect
-        if (initialEpisodeIndex >= 0) {
-            listState.scrollToItem(initialEpisodeIndex)
-            val focused = requestFocusWithRetry(focusRequester = targetEpisodeFocus, maxAttempts = 10)
-            if (focused) {
-                hasAppliedInitialFocus = true
+        if (isLoading) return@LaunchedEffect
+        if (!hasAppliedInitialFocus) {
+            lastScrolledSeason = browsingSeason
+            if (initialEpisodeIndex >= 0) {
+                listState.scrollToItem(initialEpisodeIndex)
+                val focused = requestFocusWithRetry(focusRequester = targetEpisodeFocus, maxAttempts = 10)
+                if (focused) {
+                    hasAppliedInitialFocus = true
+                } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
+                    hasAppliedInitialFocus = true
+                }
             } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
                 hasAppliedInitialFocus = true
             }
-        } else if (requestFocusWithRetry(focusRequester = doneFocus, maxAttempts = 6)) {
-            hasAppliedInitialFocus = true
+        } else if (browsingSeason != lastScrolledSeason && episodes.isNotEmpty()) {
+            lastScrolledSeason = browsingSeason
+            listState.scrollToItem(if (browsingSeason == currentSeason && playingIndex >= 0) playingIndex else 0)
         }
     }
 
@@ -290,22 +298,9 @@ internal fun EpisodeDrawerRowItem(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var isFocused by remember { mutableStateOf(false) }
     val rowShape = RoundedCornerShape(8.dp)
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isPlayingNow -> CineAccentRed.copy(alpha = 0.85f)
-            else -> CineBorder
-        },
-        animationSpec = tween(durationMillis = 160),
-        label = "episodeRowBorderColor"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 2.dp else if (isPlayingNow) 1.5.dp else 1.dp,
-        animationSpec = tween(durationMillis = 160),
-        label = "episodeRowBorderWidth"
-    )
+    val restingBorderColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.85f) else CineBorder
+    val restingBorderWidth = if (isPlayingNow) 1.5.dp else 1.dp
     val thumbUrl = remember(episode.stillPath) {
         episode.stillPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w300$it" }
     }
@@ -327,14 +322,15 @@ internal fun EpisodeDrawerRowItem(
         shape = rowShape,
         containerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.16f) else GlassRowResting,
         focusedContainerColor = if (isPlayingNow) CineAccentRed.copy(alpha = 0.28f) else GlassRowFocused,
-        borderWidth = borderWidth,
-        borderColor = borderColor,
+        borderWidth = restingBorderWidth,
+        borderColor = restingBorderColor,
+        focusedBorderWidth = 2.dp,
+        focusedBorderColor = Color.White,
         glowColor = Color.Transparent,
         focusedScale = 1.015f,
         focusedElevation = 0.dp,
         cornerRadius = 8.dp,
         pulseGlow = false,
-        onFocusStateChange = { isFocused = it },
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

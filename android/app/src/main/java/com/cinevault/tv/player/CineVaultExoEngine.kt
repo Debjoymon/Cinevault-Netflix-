@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ExoTimeoutException
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.session.MediaSession
@@ -266,6 +267,13 @@ class CineVaultExoEngine(
     private var midBufferLastBufferedMs = -1L
     private var midBufferRecoveryCount = 0
     private var consecutiveHeavyFrameDropEvents = 0
+    private val audioSyncDriftTracker = AudioSyncDriftTracker()
+    private var audioSwitchSeekRestoreJob: Job? = null
+    private var audioSwitchWatchdogActive = false
+    private var audioSwitchWatchdogTargetPosMs = 0L
+    private var audioSwitchWatchdogBaselinePosMs = -1L
+    private var audioSwitchWatchdogSinceMs = 0L
+    private var audioSwitchWatchdogRecovered = false
     private var behindLiveWindowRetries = 0
     private var pendingAutoTrackOverride = false
     private var containerProbeInFlight = false
@@ -384,31 +392,100 @@ class CineVaultExoEngine(
                 _isSoftwareAudioDecoder.value = false
             }
 
+            override fun onAudioUnderrun(
+                eventTime: AnalyticsListener.EventTime,
+                bufferSize: Int,
+                bufferSizeMs: Long,
+                elapsedSinceLastFeedMs: Long
+            ) {
+                if (isReleased ||
+                    !_isPlaying.value ||
+                    !_hasRenderedFirstFrame.value ||
+                    _isScrubbing.value ||
+                    _audioPlaybackError.value != null ||
+                    audioSwitchWatchdogActive
+                ) {
+                    return
+                }
+                if (audioSyncDriftTracker.recordAudioUnderrun(
+                        nowMs = SystemClock.elapsedRealtime(),
+                        elapsedSinceLastFeedMs = elapsedSinceLastFeedMs
+                    )
+                ) {
+                    performAlignedResyncSeek(
+                        targetPosMs = currentPositionMs(),
+                        resumePlaying = exoPlayer.playWhenReady,
+                        startSwitchWatchdog = false
+                    )
+                }
+            }
+
+            override fun onAudioSinkError(
+                eventTime: AnalyticsListener.EventTime,
+                audioSinkError: Exception
+            ) {
+                if (isReleased ||
+                    !_isPlaying.value ||
+                    !_hasRenderedFirstFrame.value ||
+                    _isScrubbing.value ||
+                    _audioPlaybackError.value != null
+                ) {
+                    return
+                }
+                val now = SystemClock.elapsedRealtime()
+                if (audioSyncDriftTracker.canResyncNow(now)) {
+                    audioSyncDriftTracker.recordResyncPerformed(now)
+                    performAlignedResyncSeek(
+                        targetPosMs = currentPositionMs(),
+                        resumePlaying = exoPlayer.playWhenReady,
+                        startSwitchWatchdog = false
+                    )
+                }
+            }
+
             override fun onDroppedVideoFrames(
                 eventTime: AnalyticsListener.EventTime,
                 droppedFrames: Int,
                 elapsedMs: Long
             ) {
                 if (isReleased ||
-                    !hdrToSdrMode.isSdrConversionEnabled ||
-                    disableVideoEffects ||
-                    onVideoEffectsFallback == null ||
                     !_isPlaying.value ||
                     !_hasRenderedFirstFrame.value ||
-                    _isScrubbing.value
+                    _isScrubbing.value ||
+                    _audioPlaybackError.value != null
                 ) {
                     consecutiveHeavyFrameDropEvents = 0
                     return
                 }
-                if (droppedFrames >= 25 && elapsedMs in 1L..3_000L) {
-                    consecutiveHeavyFrameDropEvents += 1
-                    if (consecutiveHeavyFrameDropEvents >= 2) {
+                val canFallbackEffects = hdrToSdrMode.isSdrConversionEnabled &&
+                    !disableVideoEffects &&
+                    onVideoEffectsFallback != null
+                if (canFallbackEffects) {
+                    if (droppedFrames >= 25 && elapsedMs in 1L..3_000L) {
+                        consecutiveHeavyFrameDropEvents += 1
+                        if (consecutiveHeavyFrameDropEvents >= 2) {
+                            consecutiveHeavyFrameDropEvents = 0
+                            capturePlaybackPosition()
+                            onVideoEffectsFallback?.invoke("Heavy frame drops with GPU effects")
+                        }
+                    } else {
                         consecutiveHeavyFrameDropEvents = 0
-                        capturePlaybackPosition()
-                        onVideoEffectsFallback.invoke("Heavy frame drops with GPU effects")
                     }
-                } else {
-                    consecutiveHeavyFrameDropEvents = 0
+                    return
+                }
+                consecutiveHeavyFrameDropEvents = 0
+                if (!audioSwitchWatchdogActive &&
+                    audioSyncDriftTracker.recordVideoFrameDropBurst(
+                        nowMs = SystemClock.elapsedRealtime(),
+                        droppedFrames = droppedFrames,
+                        elapsedMs = elapsedMs
+                    )
+                ) {
+                    performAlignedResyncSeek(
+                        targetPosMs = currentPositionMs(),
+                        resumePlaying = exoPlayer.playWhenReady,
+                        startSwitchWatchdog = false
+                    )
                 }
             }
         }
@@ -427,6 +504,7 @@ class CineVaultExoEngine(
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
                         _isBuffering.value = true
+                        ensureTickerRunning()
                         cancelPauseInfo()
                     }
                     Player.STATE_READY -> {
@@ -435,6 +513,7 @@ class CineVaultExoEngine(
                         midBufferStallSinceMs = 0L
                         midBufferLastBufferedMs = -1L
                         midBufferRecoveryCount = 0
+                        restoreExactSeekParameters()
                         parallelRamSession?.notifyPlaybackStarted()
                         updatePositionAndDuration()
                         showInitialResumeBannerIfNeeded()
@@ -444,6 +523,8 @@ class CineVaultExoEngine(
                     Player.STATE_ENDED -> {
                         _isBuffering.value = false
                         _isPlaying.value = false
+                        audioSwitchWatchdogActive = false
+                        restoreExactSeekParameters()
                         cancelPauseInfo()
                         persistCurrentProgress(force = true)
                         if (hasNextEpisode && !_nextEpisodeCancelled.value) {
@@ -459,6 +540,8 @@ class CineVaultExoEngine(
                     }
                     Player.STATE_IDLE -> {
                         _isBuffering.value = false
+                        audioSwitchWatchdogActive = false
+                        restoreExactSeekParameters()
                         cancelPauseInfo()
                     }
                 }
@@ -467,7 +550,10 @@ class CineVaultExoEngine(
             override fun onIsPlayingChanged(playing: Boolean) {
                 if (isReleased) return
                 _isPlaying.value = playing
-                if (!playing) {
+                if (playing) {
+                    parallelRamSession?.setPaused(false)
+                    ensureTickerRunning()
+                } else {
                     persistCurrentProgress(force = true)
                 }
                 syncAutoHideTimer()
@@ -482,6 +568,17 @@ class CineVaultExoEngine(
                 parallelRamSession?.notifyPlaybackStarted()
                 maybeAutoSelectPreferredExternalSubtitle()
                 syncPauseInfoTimer()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (isReleased) return
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    restoreExactSeekParameters()
+                }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -757,8 +854,28 @@ class CineVaultExoEngine(
     fun startPlayback() {
         if (isReleased || hasPrepared) return
         hasPrepared = true
+        parallelRamSession?.setPaused(false)
+        ensureTickerRunning()
         exoPlayer.playWhenReady = initialPlayWhenReady
         exoPlayer.prepare()
+    }
+
+    fun pauseForLifecycle() {
+        if (isReleased) return
+        commitPendingSeekIfAny()
+        runCatching { exoPlayer.pause() }
+        persistCurrentProgress(force = true)
+        tickerJob?.cancel()
+        tickerJob = null
+        parallelRamSession?.setPaused(true)
+    }
+
+    fun onAppResumedFromLifecycle() {
+        if (isReleased) return
+        parallelRamSession?.setPaused(false)
+        if (_isPlaying.value || _isBuffering.value || exoPlayer.playWhenReady) {
+            ensureTickerRunning()
+        }
     }
 
     private fun prepareMediaItem(
@@ -807,6 +924,13 @@ class CineVaultExoEngine(
         noFrameSinceMs = 0L
     }
 
+    private fun ensureTickerRunning() {
+        if (isReleased) return
+        if (tickerJob?.isActive != true) {
+            startTicker()
+        }
+    }
+
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
@@ -814,14 +938,122 @@ class CineVaultExoEngine(
                 updatePositionAndDuration()
                 val cur = _currentTimeSeconds.value
                 val dur = _durationSeconds.value
-                if (dur > 30.0 && cur >= 5.0 && abs(cur - lastSavedProgressTime) >= 5.0) {
+                if (dur > 30.0 && cur >= 5.0 && abs(cur - lastSavedProgressTime) >= PROGRESS_SAVE_INTERVAL_SEC) {
                     persistCurrentProgress(force = false)
                 }
                 checkNearEndNextEpisodeCountdown()
                 checkStartStall()
+                checkAudioSwitchStall()
                 checkMidPlaybackBufferStall()
+                // Sleep completely (0% Main-thread wakeups) when paused & idle.
+                val shouldKeepTicking = _isPlaying.value ||
+                    _isBuffering.value ||
+                    exoPlayer.playWhenReady ||
+                    audioSwitchWatchdogActive ||
+                    _nextEpisodeCountdown.value != null
+                if (!shouldKeepTicking) {
+                    break
+                }
                 delay(350L)
             }
+        }
+    }
+
+    private fun checkAudioSwitchStall() {
+        if (isReleased || !audioSwitchWatchdogActive || _audioPlaybackError.value != null) {
+            return
+        }
+        if (!exoPlayer.playWhenReady) {
+            audioSwitchWatchdogSinceMs = 0L
+            audioSwitchWatchdogBaselinePosMs = -1L
+            return
+        }
+        if (exoPlayer.playbackState != Player.STATE_READY ||
+            exoPlayer.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        ) {
+            audioSwitchWatchdogSinceMs = 0L
+            audioSwitchWatchdogBaselinePosMs = -1L
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val posMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (audioSwitchWatchdogBaselinePosMs < 0L) {
+            audioSwitchWatchdogBaselinePosMs = posMs
+            audioSwitchWatchdogSinceMs = now
+            return
+        }
+        if (abs(posMs - audioSwitchWatchdogBaselinePosMs) > 250L) {
+            audioSwitchWatchdogActive = false
+            audioSwitchWatchdogSinceMs = 0L
+            audioSwitchWatchdogBaselinePosMs = -1L
+            return
+        }
+        if (audioSwitchWatchdogSinceMs > 0L && now - audioSwitchWatchdogSinceMs >= AUDIO_SWITCH_STALL_TIMEOUT_MS) {
+            if (!audioSwitchWatchdogRecovered) {
+                audioSwitchWatchdogRecovered = true
+                audioSwitchWatchdogSinceMs = now
+                audioSwitchWatchdogBaselinePosMs = -1L
+                val resumePosMs = currentPositionMs().takeIf { it > 0L } ?: audioSwitchWatchdogTargetPosMs
+                runCatching {
+                    exoPlayer.pause()
+                    exoPlayer.setSeekParameters(AUDIO_SWITCH_SEEK_PARAMETERS)
+                    exoPlayer.seekTo(resumePosMs)
+                    exoPlayer.play()
+                    scheduleRestoreExactSeekParameters()
+                }
+            } else {
+                audioSwitchWatchdogActive = false
+                audioSwitchWatchdogSinceMs = 0L
+                audioSwitchWatchdogBaselinePosMs = -1L
+            }
+        }
+    }
+
+    private fun restoreExactSeekParameters() {
+        val job = audioSwitchSeekRestoreJob ?: return
+        job.cancel()
+        audioSwitchSeekRestoreJob = null
+        if (!isReleased) {
+            runCatching { exoPlayer.setSeekParameters(SeekParameters.EXACT) }
+        }
+    }
+
+    private fun scheduleRestoreExactSeekParameters() {
+        audioSwitchSeekRestoreJob?.cancel()
+        audioSwitchSeekRestoreJob = scope.launch {
+            delay(AUDIO_SWITCH_SEEK_RESTORE_MS)
+            audioSwitchSeekRestoreJob = null
+            if (!isReleased) {
+                runCatching { exoPlayer.setSeekParameters(SeekParameters.EXACT) }
+            }
+        }
+    }
+
+    private fun performAlignedResyncSeek(
+        targetPosMs: Long,
+        resumePlaying: Boolean,
+        startSwitchWatchdog: Boolean
+    ) {
+        if (isReleased) return
+        val safePosMs = targetPosMs.coerceAtLeast(0L)
+        consecutiveHeavyFrameDropEvents = 0
+        audioSyncDriftTracker.recordResyncPerformed(SystemClock.elapsedRealtime())
+        if (startSwitchWatchdog) {
+            audioSwitchWatchdogActive = true
+            audioSwitchWatchdogTargetPosMs = safePosMs
+            audioSwitchWatchdogBaselinePosMs = -1L
+            audioSwitchWatchdogSinceMs = 0L
+            audioSwitchWatchdogRecovered = false
+        }
+        runCatching {
+            // Snap to a nearby keyframe (<= 1.5s back / <= 0.5s ahead) so both video and audio
+            // decoders + DefaultAudioSink flush cleanly and resume immediately in lockstep A/V sync
+            // without triggering DefaultLoadControl's 5-15s rebuffer stall or 4K pre-roll lag.
+            exoPlayer.setSeekParameters(AUDIO_SWITCH_SEEK_PARAMETERS)
+            exoPlayer.seekTo(safePosMs)
+            exoPlayer.playWhenReady = resumePlaying
+            preservedPositionMs = safePosMs
+            scheduleRestoreExactSeekParameters()
         }
     }
 
@@ -1088,6 +1320,8 @@ class CineVaultExoEngine(
     fun play(revealControls: Boolean = true) {
         if (isReleased) return
         commitPendingSeekIfAny()
+        parallelRamSession?.setPaused(false)
+        ensureTickerRunning()
         exoPlayer.play()
         if (revealControls) {
             showControlsTemporarily()
@@ -1147,6 +1381,12 @@ class CineVaultExoEngine(
         val dur = _durationSeconds.value
         val clamped = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
         consecutiveHeavyFrameDropEvents = 0
+        audioSwitchWatchdogActive = false
+        audioSwitchWatchdogSinceMs = 0L
+        audioSwitchWatchdogBaselinePosMs = -1L
+        audioSyncDriftTracker.reset()
+        restoreExactSeekParameters()
+        ensureTickerRunning()
         exoPlayer.seekTo((clamped * 1000.0).toLong())
         preservedPositionMs = (clamped * 1000.0).toLong()
         _currentTimeSeconds.value = clamped
@@ -1646,7 +1886,12 @@ class CineVaultExoEngine(
         val needsRecover = _audioPlaybackError.value != null ||
             exoPlayer.playbackState == Player.STATE_IDLE ||
             exoPlayer.playerError != null
+        if (option.isSelected && !needsRecover) {
+            showStatusBanner("Audio: ${option.displayName}")
+            return
+        }
         val savedPosMs = currentPositionMs()
+        val wasPlaying = exoPlayer.playWhenReady
         _audioPlaybackError.value = null
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -1666,6 +1911,18 @@ class CineVaultExoEngine(
                 val msg = err.localizedMessage?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
                 onError?.invoke("AUDIO_SWITCH_FAILED: $msg")
             }
+        } else if (exoPlayer.playbackState == Player.STATE_READY ||
+            exoPlayer.playbackState == Player.STATE_BUFFERING
+        ) {
+            // Queue an aligned keyframe resync seek right behind track selection on ExoPlayer's
+            // FIFO playback thread. This flushes DefaultAudioSink + MediaCodecVideoRenderer,
+            // resets DefaultMediaClock to the new audio track, and avoids the progressive MKV
+            // rebuffer stall (5-15s) and post-switch video freeze/lip-sync drift.
+            performAlignedResyncSeek(
+                targetPosMs = savedPosMs,
+                resumePlaying = wasPlaying,
+                startSwitchWatchdog = true
+            )
         }
         showStatusBanner("Audio: ${option.displayName}")
     }
@@ -2091,7 +2348,7 @@ class CineVaultExoEngine(
         val dur = _durationSeconds.value
         val cur = _currentTimeSeconds.value
         if (dur <= 30.0 || cur < 5.0) return
-        if (force || abs(cur - lastSavedProgressTime) >= 5.0) {
+        if (force || abs(cur - lastSavedProgressTime) >= PROGRESS_SAVE_INTERVAL_SEC) {
             lastSavedProgressTime = cur
             onSaveProgress?.invoke(cur, dur)
         }
@@ -2110,6 +2367,7 @@ class CineVaultExoEngine(
         scrubBarHideJob?.cancel()
         bannerJob?.cancel()
         countdownJob?.cancel()
+        audioSwitchSeekRestoreJob?.cancel()
         autoSyncProbeJob?.cancel()
         externalSubLoadJob?.cancel()
         scope.cancel()
@@ -2181,6 +2439,10 @@ class CineVaultExoEngine(
         private const val PAUSE_INFO_DELAY_MS = 9_000L
         private const val UP_NEXT_CREDITS_WINDOW_SEC = 30
         private const val START_STALL_TIMEOUT_MS = 4_000L
+        private const val PROGRESS_SAVE_INTERVAL_SEC = 30.0
+        private const val AUDIO_SWITCH_STALL_TIMEOUT_MS = 2_200L
+        private const val AUDIO_SWITCH_SEEK_RESTORE_MS = 1_500L
+        private val AUDIO_SWITCH_SEEK_PARAMETERS = SeekParameters(1_500_000L, 500_000L)
         private const val MID_BUFFER_STALL_TIMEOUT_MS = 18_000L
         private const val MAX_MID_BUFFER_RECOVERIES = 2
         private const val PREF_AUDIO_LANG = "preferred_audio_lang"

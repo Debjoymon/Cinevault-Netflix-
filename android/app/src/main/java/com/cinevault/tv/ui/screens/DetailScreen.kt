@@ -81,8 +81,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -872,7 +875,11 @@ fun DetailScreen(
 
     fun launchWatch(season: Int?, episode: Int?, episodeTitle: String?, resumeSeconds: Double?) {
         isLaunchingWatch = true
-        playerHolder.stopAndDetach(detailCardKey)
+        playerHolder.stopAndDetach(
+            cardKey = detailCardKey,
+            releaseExoPlayer = true,
+            releaseYouTubePlayer = true
+        )
         val watchBackdrop = movieDetail?.backdropURL
             ?: showDetail?.backdropURL
             ?: item.backdropURL
@@ -1152,7 +1159,7 @@ fun DetailScreen(
     }
 
     var isCinematicFaded by remember(uniqueMediaKey) { mutableStateOf(false) }
-    var remoteActivityNonce by remember(uniqueMediaKey) { mutableIntStateOf(0) }
+    val remoteActivityEvents = remember(uniqueMediaKey) { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
 
     fun handleDetailBack() {
         isCinematicFaded = false
@@ -1206,7 +1213,9 @@ fun DetailScreen(
                         return@onPreviewKeyEvent true
                     }
                     isCinematicFaded = false
-                    remoteActivityNonce++
+                    if (!hasActiveOverlay) {
+                        remoteActivityEvents.tryEmit(Unit)
+                    }
                     val isDpadNavKey = keyEvent.key == Key.DirectionUp ||
                         keyEvent.key == Key.DirectionDown ||
                         keyEvent.key == Key.DirectionLeft ||
@@ -1298,15 +1307,19 @@ fun DetailScreen(
             isTrailerActuallyPlaying,
             hasActiveOverlay,
             hasPlayerError,
-            playbackEndedCount,
-            remoteActivityNonce
+            playbackEndedCount
         ) {
             isCinematicFaded = false
             if (!isTrailerActuallyPlaying || hasActiveOverlay || hasPlayerError) {
                 return@LaunchedEffect
             }
-            delay(5_000L)
-            isCinematicFaded = true
+            remoteActivityEvents
+                .onStart { emit(Unit) }
+                .collectLatest {
+                    isCinematicFaded = false
+                    delay(5_000L)
+                    isCinematicFaded = true
+                }
         }
 
         val cinematicFadeState = animateFloatAsState(

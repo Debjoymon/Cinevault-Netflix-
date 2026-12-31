@@ -66,6 +66,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import com.cinevault.tv.CineVaultApplication
 import com.cinevault.tv.model.EpisodeItem
@@ -289,8 +292,10 @@ fun ExoPlayerScreen(
 
     val engine = remember(streamUrl, reloadSeed) {
         previousEngineRef[0]?.let { prev ->
-            prev.release()
+            // Detach PlayerView + AssSubtitleView BEFORE releasing ExoPlayer / native libass
+            // to prevent MediaTek/Amlogic detach-surface timeouts and native libass draw races.
             detachPlayerView(viewState.playerView, viewState, prev.exoPlayer)
+            prev.release()
             previousEngineRef[0] = null
         }
         CineVaultExoEngine(
@@ -621,11 +626,10 @@ fun ExoPlayerScreen(
         }
     }
 
-    // Keep screen awake, hide system bars, and lock window to SDR when HDR-to-SDR is active
+    // Hide system bars and lock window to SDR when HDR-to-SDR is active
     DisposableEffect(effectiveHdrToSdrMode) {
         val activity = context as? Activity
         val window = activity?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && effectiveHdrToSdrMode.isSdrConversionEnabled) {
             runCatching {
                 window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
@@ -636,15 +640,31 @@ fun ExoPlayerScreen(
         controller?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Pause ExoPlayer + ParallelRam workers when app moves to background (Home/sleep/app-switch)
+    // so 4K MediaCodec + WakeLock never leak or hang when returning to foreground.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, engine) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> engine.pauseForLifecycle()
+                Lifecycle.Event.ON_RESUME -> engine.onAppResumedFromLifecycle()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
     DisposableEffect(engine) {
         onDispose {
-            engine.release()
             detachPlayerView(viewState.playerView, viewState, engine.exoPlayer)
+            engine.release()
             if (previousEngineRef[0] === engine) {
                 previousEngineRef[0] = null
             }
@@ -663,6 +683,18 @@ fun ExoPlayerScreen(
 
     val isPlaying by engine.isPlaying.collectAsState()
     val isBuffering by engine.isBuffering.collectAsState()
+    val keepScreenOn = isPlaying || isBuffering
+    DisposableEffect(keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
     val hasRenderedFirstFrame by engine.hasRenderedFirstFrame.collectAsState()
     val showControls by engine.showControls.collectAsState()
     val isZoomedFill by engine.isZoomedFill.collectAsState()

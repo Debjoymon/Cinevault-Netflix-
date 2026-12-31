@@ -748,23 +748,18 @@ fun SettingsScreen(
                         dnsStore.setProvider(selected)
                         app.onDnsSettingsChanged()
                         dnsTestStatusText = "Switched to ${selected.shortLabel}. Tap to test connection."
-                        scope.launch {
-                            requestFocusUntilFocused(
-                                focusRequester = dnsRowFocus,
-                                isFocused = { dnsRowFocused },
-                                maxAttempts = 24
-                            )
-                        }
                     }
                 },
                 onDismiss = {
                     showDnsDialog = false
-                    scope.launch {
-                        requestFocusUntilFocused(
-                            focusRequester = dnsRowFocus,
-                            isFocused = { dnsRowFocused },
-                            maxAttempts = 24
-                        )
+                    if (!showCustomDnsDialog) {
+                        scope.launch {
+                            requestFocusUntilFocused(
+                                focusRequester = dnsRowFocus,
+                                isFocused = { dnsRowFocused || showCustomDnsDialog || showDnsDialog || !isRouteActive },
+                                maxAttempts = 24
+                            )
+                        }
                     }
                 }
             )

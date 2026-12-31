@@ -390,58 +390,32 @@ class TrailerPreviewPlayerHolder(
 
     private fun installFocusGuard(root: View) {
         disableFocusRecursively(root)
-        val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
-            if (!isReleased && root.isAttachedToWindow) {
-                disableFocusRecursively(root)
-            }
-        }
-        var attachedObserver: ViewTreeObserver? = null
-        fun register(v: View) {
-            val prev = attachedObserver
-            if (prev != null && prev.isAlive) {
-                prev.removeOnGlobalLayoutListener(layoutListener)
-            }
-            val current = v.viewTreeObserver
-            if (current.isAlive) {
-                current.addOnGlobalLayoutListener(layoutListener)
-                attachedObserver = current
-            } else {
-                attachedObserver = null
-            }
-        }
-        fun unregister(v: View) {
-            val prev = attachedObserver
-            if (prev != null && prev.isAlive) {
-                prev.removeOnGlobalLayoutListener(layoutListener)
-            } else {
-                val current = v.viewTreeObserver
-                if (current.isAlive) {
-                    current.removeOnGlobalLayoutListener(layoutListener)
+        if (root is ViewGroup) {
+            root.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent: View?, child: View?) {
+                    if (!isReleased && child != null) {
+                        disableFocusRecursively(child)
+                    }
                 }
-            }
-            attachedObserver = null
+
+                override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+            })
         }
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 if (!isReleased) {
                     disableFocusRecursively(v)
-                    register(v)
                 }
             }
 
-            override fun onViewDetachedFromWindow(v: View) {
-                unregister(v)
-            }
+            override fun onViewDetachedFromWindow(v: View) = Unit
         })
-        if (root.isAttachedToWindow && !isReleased) {
-            register(root)
-        }
     }
 
     /**
      * Prevents embedded ExoPlayer / YouTube WebView descendants from ever taking Android TV
      * focus or consuming KEYCODE_BACK, including child WebViews attached asynchronously,
-     * without overwriting internal ViewGroup.OnHierarchyChangeListener hooks.
+     * without per-frame OnGlobalLayoutListener tree traversals.
      */
     private fun disableFocusRecursively(view: View) {
         runCatching {
@@ -452,16 +426,17 @@ class TrailerPreviewPlayerHolder(
             if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
                 view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
-            if (configuredViews.add(view)) {
+            val isNewlyConfigured = configuredViews.add(view)
+            if (isNewlyConfigured) {
                 view.setOnKeyListener { _, _, _ -> false }
-            }
-            if (view is WebView) {
-                runCatching {
-                    if (view.settings.mediaPlaybackRequiresUserGesture) {
-                        view.settings.mediaPlaybackRequiresUserGesture = false
+                if (view is WebView) {
+                    runCatching {
+                        if (view.settings.mediaPlaybackRequiresUserGesture) {
+                            view.settings.mediaPlaybackRequiresUserGesture = false
+                        }
                     }
+                    installTrailerWebViewCrashGuard(view) { handleYouTubeRenderProcessGone() }
                 }
-                installTrailerWebViewCrashGuard(view) { handleYouTubeRenderProcessGone() }
             }
             if (view.hasFocus()) {
                 view.clearFocus()
@@ -711,6 +686,7 @@ class TrailerPreviewPlayerHolder(
             return
         }
         pendingYouTubeKey = null
+        runCatching { findWebView(view)?.onResume() }
         runCatching {
             applyYouTubeMuteState(player, muted)
             if (currentYouTubeKey != videoKey) {
@@ -858,6 +834,7 @@ class TrailerPreviewPlayerHolder(
             }
             is TrailerSource.YouTube -> {
                 abandonAudioFocus()
+                runCatching { findWebView(youTubePlayerView)?.onResume() }
                 val yt = activeYouTubePlayer
                 if (yt != null) {
                     runCatching {
@@ -899,6 +876,7 @@ class TrailerPreviewPlayerHolder(
         _isPlaying.value = false
         runCatching { exoPlayer?.pause() }
         runCatching { activeYouTubePlayer?.pause() }
+        runCatching { findWebView(youTubePlayerView)?.onPause() }
         abandonAudioFocus()
     }
 
@@ -914,7 +892,13 @@ class TrailerPreviewPlayerHolder(
         releaseExoPlayer: Boolean = false,
         releaseYouTubePlayer: Boolean = false
     ) {
-        if (cardKey != null && currentActiveCardKey != cardKey) return
+        if (cardKey != null && currentActiveCardKey != cardKey) {
+            // Still honor explicit player release requests even if cardKey was already detached
+            // (prevents 120-250 MB Chromium WebView leak when launching Watch from DetailScreen).
+            if (releaseExoPlayer) stopExoOnly(releaseExoPlayer = true)
+            if (releaseYouTubePlayer) stopYouTubeOnly(releaseYouTubePlayer = true)
+            return
+        }
         currentActiveCardKey = null
         currentSource = null
         currentDisableCaptions = false
@@ -977,7 +961,10 @@ class TrailerPreviewPlayerHolder(
             activeYouTubePlayer = null
             val view = youTubePlayerView
             youTubePlayerView = null
+            runCatching { findWebView(view)?.onPause() }
             runCatching { view?.release() }
+        } else {
+            runCatching { findWebView(youTubePlayerView)?.onPause() }
         }
     }
 

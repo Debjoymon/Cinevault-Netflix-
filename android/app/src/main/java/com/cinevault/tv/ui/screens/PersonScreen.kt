@@ -443,7 +443,7 @@ fun PersonScreen(
                     p.photoURL?.let { url ->
                         ImageRequest.Builder(context)
                             .data(url)
-                            .crossfade(true)
+                            .crossfade(false)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .size(260, 346)
@@ -468,7 +468,7 @@ fun PersonScreen(
                     ambientBackdropUrl?.let { url ->
                         ImageRequest.Builder(context)
                             .data(url)
-                            .crossfade(true)
+                            .crossfade(false)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .size(1280, 720)

@@ -214,6 +214,34 @@ class TMDBService(
     private val platformRegionCache = LruCache<String, String>(24)
     private val cardChipsCache = LruCache<String, List<CardChip>>(100)
     private val reviewsCache = LruCache<String, List<TitleReview>>(60)
+
+    fun trimMemory(aggressive: Boolean) {
+        if (aggressive) {
+            movieDetailCache.evictAll()
+            tvDetailCache.evictAll()
+            recommendationsCache.evictAll()
+            personDetailCache.evictAll()
+            seasonEpisodesCache.evictAll()
+            videosCache.evictAll()
+            quickEnrichmentCache.evictAll()
+            discoverCache.evictAll()
+            platformFeedCache.evictAll()
+            cardChipsCache.evictAll()
+            reviewsCache.evictAll()
+        } else {
+            movieDetailCache.trimToSize(16)
+            tvDetailCache.trimToSize(16)
+            recommendationsCache.trimToSize(16)
+            personDetailCache.trimToSize(8)
+            seasonEpisodesCache.trimToSize(12)
+            videosCache.trimToSize(20)
+            quickEnrichmentCache.trimToSize(24)
+            discoverCache.trimToSize(12)
+            platformFeedCache.trimToSize(6)
+            cardChipsCache.trimToSize(24)
+            reviewsCache.trimToSize(12)
+        }
+    }
     private val keywordIdCache = ConcurrentHashMap<String, Int>()
     private val browseTopicCache = ConcurrentHashMap<String, ResolvedBrowseTopic>()
     private val browseTopicsCacheFile by lazy { File(appContext.filesDir, "browse_topics_cache_v1.json") }

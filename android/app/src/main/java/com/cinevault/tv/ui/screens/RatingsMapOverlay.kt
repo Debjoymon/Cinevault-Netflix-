@@ -209,12 +209,12 @@ internal fun RatingsMapOverlay(
     val firstSeasonWithEps = remember(seasonNumbers, seasonEpisodes) {
         seasonNumbers.firstOrNull { !seasonEpisodes[it].isNullOrEmpty() }
     }
-    var focusedEpisode by remember(tmdbId) {
+    val focusedEpisodeState = remember(tmdbId) {
         mutableStateOf<EpisodeItem?>(null)
     }
     LaunchedEffect(firstSeasonWithEps, seasonEpisodes) {
-        if (focusedEpisode == null && firstSeasonWithEps != null) {
-            focusedEpisode = seasonEpisodes[firstSeasonWithEps]?.firstOrNull()
+        if (focusedEpisodeState.value == null && firstSeasonWithEps != null) {
+            focusedEpisodeState.value = seasonEpisodes[firstSeasonWithEps]?.firstOrNull()
         }
     }
 
@@ -548,7 +548,7 @@ internal fun RatingsMapOverlay(
                                                     episode = ep,
                                                     isWatched = isWatched,
                                                     compact = isCompact,
-                                                    onFocused = { focusedEpisode = ep },
+                                                    onFocused = { focusedEpisodeState.value = ep },
                                                     onClick = { onPlayEpisode(ep) },
                                                     modifier = Modifier
                                                         .then(if (isInitialTile) Modifier.focusRequester(firstTileFocus) else Modifier)
@@ -567,16 +567,34 @@ internal fun RatingsMapOverlay(
                 }
             }
 
-            // Bottom Frost Glass Episode Inspector Bar
-            RatingsEpisodeInspectorBar(
-                episode = focusedEpisode,
-                isWatched = focusedEpisode?.let { ep ->
-                    isShowWatched || watchedEpisodeKeys.contains("$tmdbId:S${ep.seasonNumber}E${ep.episodeNumber}")
-                } ?: false,
+            // Bottom Frost Glass Episode Inspector Bar (isolated so tile D-pad moves never recompose the overlay)
+            RatingsEpisodeInspectorHost(
+                focusedEpisodeProvider = { focusedEpisodeState.value },
+                isShowWatched = isShowWatched,
+                watchedEpisodeKeys = watchedEpisodeKeys,
+                tmdbId = tmdbId,
                 compact = isCompact
             )
         }
     }
+}
+
+@Composable
+private fun RatingsEpisodeInspectorHost(
+    focusedEpisodeProvider: () -> EpisodeItem?,
+    isShowWatched: Boolean,
+    watchedEpisodeKeys: Set<String>,
+    tmdbId: Int,
+    compact: Boolean
+) {
+    val focusedEpisode = focusedEpisodeProvider()
+    RatingsEpisodeInspectorBar(
+        episode = focusedEpisode,
+        isWatched = focusedEpisode?.let { ep ->
+            isShowWatched || watchedEpisodeKeys.contains("$tmdbId:S${ep.seasonNumber}E${ep.episodeNumber}")
+        } ?: false,
+        compact = compact
+    )
 }
 
 @Composable

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.BaseColumns
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
@@ -28,10 +29,21 @@ class WatchNextManager(private val context: Context) {
         }.asCoroutineDispatcher()
     )
 
+    // Accessed strictly on the single-threaded WatchNextIO executor: avoids full TvProvider table
+    // scans and throttles redundant cross-process Binder IPC updates during continuous playback.
+    private data class LastSyncRecord(
+        val syncedAtUptimeMs: Long,
+        val positionSeconds: Double,
+        val season: Int?,
+        val episode: Int?
+    )
+    private val rowIdCache = HashMap<String, Long>()
+    private val lastSyncByProviderId = HashMap<String, LastSyncRecord>()
+
     fun syncWatchNext(item: PlaybackProgressItem) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         scope.launch {
-            runCatching { syncWatchNextInternal(item) }
+            runCatching { syncWatchNextInternal(item, respectThrottle = true) }
         }
     }
 
@@ -39,7 +51,8 @@ class WatchNextManager(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         scope.launch {
             runCatching {
-                val existingRowId = findProgramRowId(providerId) ?: return@runCatching
+                lastSyncByProviderId.remove(providerId)
+                val existingRowId = rowIdCache.remove(providerId) ?: findProgramRowId(providerId) ?: return@runCatching
                 val uri = ContentUris.withAppendedId(TvContractCompat.WatchNextPrograms.CONTENT_URI, existingRowId)
                 context.contentResolver.delete(uri, null, null)
             }
@@ -51,13 +64,25 @@ class WatchNextManager(private val context: Context) {
         scope.launch {
             runCatching { clearAllWatchNextInternal() }
             for (item in items) {
-                runCatching { syncWatchNextInternal(item) }
+                runCatching { syncWatchNextInternal(item, respectThrottle = false) }
             }
         }
     }
 
-    private fun syncWatchNextInternal(item: PlaybackProgressItem) {
-        val existingRowId = findProgramRowId(item.id)
+    private fun syncWatchNextInternal(item: PlaybackProgressItem, respectThrottle: Boolean) {
+        val nowUptimeMs = SystemClock.elapsedRealtime()
+        if (respectThrottle) {
+            val prev = lastSyncByProviderId[item.id]
+            if (prev != null &&
+                prev.season == item.season &&
+                prev.episode == item.episode &&
+                (nowUptimeMs - prev.syncedAtUptimeMs) < WATCH_NEXT_MIN_SYNC_INTERVAL_MS &&
+                kotlin.math.abs(item.positionSeconds - prev.positionSeconds) < WATCH_NEXT_MIN_POS_DELTA_SEC
+            ) {
+                return
+            }
+        }
+        val existingRowId = rowIdCache[item.id] ?: findProgramRowId(item.id)?.also { rowIdCache[item.id] = it }
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse("cinevault://watch?id=${Uri.encode(item.id)}")
@@ -99,15 +124,34 @@ class WatchNextManager(private val context: Context) {
         }
 
         val values = builder.build().toContentValues()
+        var updated = false
         if (existingRowId != null) {
             val uri = ContentUris.withAppendedId(TvContractCompat.WatchNextPrograms.CONTENT_URI, existingRowId)
-            context.contentResolver.update(uri, values, null, null)
-        } else {
-            context.contentResolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+            val rows = context.contentResolver.update(uri, values, null, null)
+            if (rows > 0) {
+                updated = true
+            } else {
+                rowIdCache.remove(item.id)
+            }
         }
+        if (!updated) {
+            val inserted = context.contentResolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+            val newId = inserted?.let { runCatching { ContentUris.parseId(it) }.getOrNull() }
+            if (newId != null && newId > 0L) {
+                rowIdCache[item.id] = newId
+            }
+        }
+        lastSyncByProviderId[item.id] = LastSyncRecord(
+            syncedAtUptimeMs = nowUptimeMs,
+            positionSeconds = item.positionSeconds,
+            season = item.season,
+            episode = item.episode
+        )
     }
 
     private fun clearAllWatchNextInternal() {
+        rowIdCache.clear()
+        lastSyncByProviderId.clear()
         val projection = arrayOf(BaseColumns._ID)
         val ids = mutableListOf<Long>()
         context.contentResolver.query(
@@ -154,5 +198,10 @@ class WatchNextManager(private val context: Context) {
             }
         }
         return null
+    }
+
+    companion object {
+        private const val WATCH_NEXT_MIN_SYNC_INTERVAL_MS = 60_000L
+        private const val WATCH_NEXT_MIN_POS_DELTA_SEC = 45.0
     }
 }

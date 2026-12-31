@@ -59,6 +59,16 @@ class TrailerRepository(
     private val inFlight = ConcurrentHashMap<String, Deferred<TrailerMetadata>>()
     private var cachedApiKey: String = tmdbService.effectiveKey
 
+    fun trimMemory(aggressive: Boolean) {
+        if (aggressive) {
+            cache.evictAll()
+            creditsCache.evictAll()
+        } else {
+            cache.trimToSize(32)
+            creditsCache.trimToSize(20)
+        }
+    }
+
     fun quickFallbackMetadata(item: MediaItem): TrailerMetadata {
         val mediaType = item.resolvedMediaType
         val typeKey = if (mediaType == MediaType.TV) "tv" else "movie"

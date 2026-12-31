@@ -39,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -162,6 +163,15 @@ fun SearchScreen(
     var selectedGenreLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var lastLoadedCriteria by rememberSaveable { mutableStateOf("") }
     var lastFocusedResultKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val liveFocusedResultKey = remember { arrayOf(lastFocusedResultKey) }
+    DisposableEffect(Unit) {
+        onDispose {
+            val latest = liveFocusedResultKey[0]
+            if (latest != lastFocusedResultKey) {
+                lastFocusedResultKey = latest
+            }
+        }
+    }
 
     val initialCriteriaKey = remember { "${query.trim()}|$category|${selectedGenre.orEmpty()}" }
     val cachedSearch = remember { ScreenSessionCache.getSearch() }
@@ -738,10 +748,11 @@ fun SearchScreen(
                                     },
                                     onFocused = {
                                         if (focusGuard.shouldRecordFocus(itemKey)) {
-                                            lastFocusedResultKey = itemKey
+                                            liveFocusedResultKey[0] = itemKey
                                         }
                                     },
                                     onClick = {
+                                        liveFocusedResultKey[0] = itemKey
                                         lastFocusedResultKey = itemKey
                                         if (item.resolvedMediaType == MediaType.PERSON) {
                                             onOpenPerson(item.id)
@@ -988,11 +999,11 @@ private fun SearchPosterTile(
             PosterFallbackBox(title = item.displayTitle)
         }
 
-        if (!isPerson) {
+        if (!isPerson && isFocused) {
             PosterCardTrailerOverlay(
                 item = item,
                 cardKey = previewCardKey,
-                isFocused = isFocused,
+                isFocused = true,
                 mutedBadgeAlignment = Alignment.BottomEnd,
                 mutedBadgePadding = 7.dp
             )

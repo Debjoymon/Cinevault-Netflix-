@@ -218,6 +218,15 @@ fun StreamingPlatformScreen(
     var browseMode by rememberSaveable(platform.id) { mutableStateOf("hub") }
     var lastLoadedGridFilterKey by rememberSaveable(platform.id) { mutableStateOf("") }
     var lastFocusedGridKey by rememberSaveable(platform.id) { mutableStateOf<String?>(null) }
+    val liveFocusedGridKey = remember(platform.id) { arrayOf(lastFocusedGridKey) }
+    DisposableEffect(platform.id) {
+        onDispose {
+            val latest = liveFocusedGridKey[0]
+            if (latest != lastFocusedGridKey) {
+                lastFocusedGridKey = latest
+            }
+        }
+    }
     var retryNonce by remember(platform.id) { mutableIntStateOf(0) }
 
     val hubCacheKey = remember(platform.id, selectedMediaType) { "platform_hub_${platform.id}_$selectedMediaType" }
@@ -921,12 +930,13 @@ fun StreamingPlatformScreen(
                                 focusRequester = if (gridFocusKey == lastFocusedGridKey) targetGridCardFocus else null,
                                 surfaceModifier = Modifier.onFocusChanged {
                                     if (it.hasFocus && gridFocusGuard.shouldRecordFocus(gridFocusKey)) {
-                                        lastFocusedGridKey = gridFocusKey
+                                        liveFocusedGridKey[0] = gridFocusKey
                                     }
                                 },
                                 libraryEntry = entries["$typeKey:${item.id}"],
                                 progressItem = progressByKey["$typeKey:${item.id}"],
                                 onClick = {
+                                    liveFocusedGridKey[0] = gridFocusKey
                                     lastFocusedGridKey = gridFocusKey
                                     gridFocusGuard.markRestored()
                                     onOpenDetail(item)

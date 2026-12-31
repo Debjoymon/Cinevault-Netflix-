@@ -3,6 +3,7 @@ package com.cinevault.tv
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -25,6 +26,7 @@ import com.cinevault.tv.player.SpeedMeterSettingsStore
 import com.cinevault.tv.player.SubtitleSettingsStore
 import com.cinevault.tv.player.VideoSettingsStore
 import com.cinevault.tv.ui.theme.LayoutModeStore
+import com.cinevault.tv.util.PosterColorExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -102,12 +104,7 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     }
 
     val isLowRamTv: Boolean by lazy {
-        val am = getSystemService(ActivityManager::class.java)
-        val memInfo = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(memInfo)
-        am?.isLowRamDevice == true ||
-            (memInfo.totalMem in 1L until 1_800_000_000L) ||
-            Runtime.getRuntime().maxMemory() <= 200L * 1024L * 1024L
+        computeIsLowRamDevice(this)
     }
 
     private val appWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -128,14 +125,27 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            runCatching { PosterColorExtractor.clear() }
+            runCatching { tmdbService.trimMemory(aggressive = aggressive) }
+            runCatching { trailerRepository.trimMemory(aggressive = aggressive) }
+        }
+        if (aggressive) {
             runCatching { imageLoader.memoryCache?.clear() }
+            runCatching { baseOkHttpClient.connectionPool.evictAll() }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
+        runCatching { PosterColorExtractor.clear() }
+        runCatching { tmdbService.trimMemory(aggressive = true) }
+        runCatching { trailerRepository.trimMemory(aggressive = true) }
         runCatching { imageLoader.memoryCache?.clear() }
+        runCatching { baseOkHttpClient.connectionPool.evictAll() }
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -168,7 +178,25 @@ class CineVaultApplication : Application(), ImageLoaderFactory {
     }
 
     companion object {
+        // Classifies 1.5-2 GB Android TV boxes/sticks (where largeHeap=true inflates JVM maxMemory
+        // to 512 MB while physical RAM remains constrained for 4K hardware codecs + remux buffers).
+        private const val LOW_RAM_PHYSICAL_THRESHOLD_BYTES = 2_300_000_000L
+
         lateinit var instance: CineVaultApplication
             private set
+
+        fun isLowRamDevice(context: Context): Boolean {
+            if (::instance.isInitialized) return instance.isLowRamTv
+            return computeIsLowRamDevice(context)
+        }
+
+        private fun computeIsLowRamDevice(context: Context): Boolean {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            return am?.isLowRamDevice == true ||
+                (memInfo.totalMem in 1L until LOW_RAM_PHYSICAL_THRESHOLD_BYTES) ||
+                Runtime.getRuntime().maxMemory() <= 200L * 1024L * 1024L
+        }
     }
 }

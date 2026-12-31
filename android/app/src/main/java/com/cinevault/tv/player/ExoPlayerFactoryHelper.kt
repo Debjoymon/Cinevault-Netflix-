@@ -1,6 +1,5 @@
 package com.cinevault.tv.player
 
-import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -18,6 +17,7 @@ import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.cinevault.tv.CineVaultApplication
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.factory.AssRenderersFactory
 import io.github.peerless2012.ass.media.kt.withAssMkvSupport
@@ -138,8 +139,20 @@ internal fun buildWiredExoPlayer(
             enableFloatOutput: Boolean,
             enableAudioTrackPlaybackParams: Boolean
         ): AudioSink? {
+            // Generous PCM & passthrough AudioTrack buffer sizing prevents AudioTrack underruns
+            // during 4K video decode spikes on Android TV, keeping the master audio clock steady.
+            val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
+                .setMinPcmBufferDurationUs(250_000)
+                .setMaxPcmBufferDurationUs(750_000)
+                .setPcmBufferMultiplicationFactor(4)
+                .setPassthroughBufferDurationUs(350_000)
+                .build()
             if (audioPassthroughEnabled) {
-                return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioTrackBufferSizeProvider(bufferSizeProvider)
+                    .build()
             }
             // Omit Context so AudioCapabilitiesReceiver does not override the PCM-only capability set.
             @Suppress("DEPRECATION")
@@ -147,6 +160,7 @@ internal fun buildWiredExoPlayer(
                 .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                 .setEnableFloatOutput(enableFloatOutput && !preferSafeStereoAudio)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams && !preferSafeStereoAudio)
+                .setAudioTrackBufferSizeProvider(bufferSizeProvider)
                 .build()
         }
 
@@ -189,6 +203,9 @@ internal fun buildWiredExoPlayer(
                 forceDisableMediaCodecAsynchronousQueueing()
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 forceEnableMediaCodecAsynchronousQueueing()
+                // Synchronize codec flush/reset with async input queueing so track switches and seeks
+                // never leave stale frames wedged in MediaTek/Amlogic Android TV video decoders.
+                experimentalSetSynchronizeCodecInteractionsWithQueueingEnabled(true)
             }
         }
 
@@ -223,31 +240,30 @@ internal fun buildWiredExoPlayer(
         setParameters(paramsBuilder.build())
     }
 
-    val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val isLowRam = activityManager?.isLowRamDevice == true
+    val isLowRam = CineVaultApplication.isLowRamDevice(context)
     val maxHeapBytes = Runtime.getRuntime().maxMemory()
     val parallelRamActive = !bypassParallelRam &&
         parallelRamSession != null &&
         !parallelRamSession.isDisabled
-    // Reserve ~12–20 MB headroom when the parallel RAM Range pipeline is active so total
-    // RAM usage stays safely within heap bounds even on 70–100 GB 4K remuxes.
-    val targetBufferBytes = if (isLowRam || maxHeapBytes <= 200L * 1024L * 1024L) {
+    // Cap ExoPlayer RAM buffer tightly by physical TV RAM so 1.5-2 GB Android TV boxes
+    // keep safe headroom for 4K MediaCodec + SurfaceFlinger + libass without LMK kills.
+    val targetBufferBytes = if (isLowRam) {
         if (parallelRamActive) {
-            (maxHeapBytes * 32L / 100L)
-                .coerceIn(44L * 1024L * 1024L, 72L * 1024L * 1024L)
+            (maxHeapBytes * 24L / 100L)
+                .coerceIn(36L * 1024L * 1024L, 48L * 1024L * 1024L)
                 .toInt()
         } else {
-            (maxHeapBytes * 36L / 100L)
-                .coerceIn(48L * 1024L * 1024L, 84L * 1024L * 1024L)
+            (maxHeapBytes * 28L / 100L)
+                .coerceIn(42L * 1024L * 1024L, 56L * 1024L * 1024L)
                 .toInt()
         }
     } else if (parallelRamActive) {
-        (maxHeapBytes * 38L / 100L)
-            .coerceIn(88L * 1024L * 1024L, 180L * 1024L * 1024L)
+        (maxHeapBytes * 30L / 100L)
+            .coerceIn(72L * 1024L * 1024L, 120L * 1024L * 1024L)
             .toInt()
     } else {
-        (maxHeapBytes * 42L / 100L)
-            .coerceIn(96L * 1024L * 1024L, 200L * 1024L * 1024L)
+        (maxHeapBytes * 34L / 100L)
+            .coerceIn(84L * 1024L * 1024L, 136L * 1024L * 1024L)
             .toInt()
     }
     val loadControl = DefaultLoadControl.Builder()

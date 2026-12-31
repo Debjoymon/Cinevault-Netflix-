@@ -2,7 +2,9 @@ package com.cinevault.tv.player
 
 import androidx.media3.common.MimeTypes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExoPlayerHelpersTest {
@@ -232,5 +234,46 @@ class ExoPlayerHelpersTest {
         assertEquals("+2m", CineVaultExoEngine.formatSeekDeltaSeconds(120))
         assertEquals("-2m 30s", CineVaultExoEngine.formatSeekDeltaSeconds(-150))
         assertEquals("0s", CineVaultExoEngine.formatSeekDeltaSeconds(0))
+    }
+
+    @Test
+    fun audioSyncDriftTracker_triggersOnSevereOrClusteredUnderrunsWithCooldown() {
+        val tracker = AudioSyncDriftTracker()
+
+        // Minor isolated underruns do not trigger resync
+        assertFalse(tracker.recordAudioUnderrun(nowMs = 1_000L, elapsedSinceLastFeedMs = 200L))
+        assertFalse(tracker.recordAudioUnderrun(nowMs = 2_000L, elapsedSinceLastFeedMs = 250L))
+
+        // Third underrun inside 6s window pushing total >= 900ms triggers resync
+        assertTrue(tracker.recordAudioUnderrun(nowMs = 3_000L, elapsedSinceLastFeedMs = 500L))
+
+        // Inside 15s cooldown: even a severe underrun does not loop resync
+        assertFalse(tracker.recordAudioUnderrun(nowMs = 10_000L, elapsedSinceLastFeedMs = 900L))
+
+        // After 15s cooldown: a single severe underrun (>= 650ms) triggers resync
+        assertTrue(tracker.recordAudioUnderrun(nowMs = 19_000L, elapsedSinceLastFeedMs = 700L))
+    }
+
+    @Test
+    fun audioSyncDriftTracker_expiresOldUnderrunsAndHandlesVideoDropBursts() {
+        val tracker = AudioSyncDriftTracker()
+
+        // Underruns spaced > 6s apart expire and never accumulate to trigger
+        assertFalse(tracker.recordAudioUnderrun(nowMs = 1_000L, elapsedSinceLastFeedMs = 400L))
+        assertFalse(tracker.recordAudioUnderrun(nowMs = 8_000L, elapsedSinceLastFeedMs = 400L))
+        assertFalse(tracker.recordAudioUnderrun(nowMs = 15_000L, elapsedSinceLastFeedMs = 400L))
+
+        // Single video drop burst does not trigger; two consecutive bursts within 8s do
+        assertFalse(tracker.recordVideoFrameDropBurst(nowMs = 20_000L, droppedFrames = 40, elapsedMs = 1_500L))
+        assertTrue(tracker.recordVideoFrameDropBurst(nowMs = 23_000L, droppedFrames = 38, elapsedMs = 1_800L))
+
+        // Cooldown blocks immediate re-trigger
+        assertFalse(tracker.recordVideoFrameDropBurst(nowMs = 25_000L, droppedFrames = 50, elapsedMs = 1_000L))
+        assertFalse(tracker.recordVideoFrameDropBurst(nowMs = 26_000L, droppedFrames = 50, elapsedMs = 1_000L))
+
+        // Reset clears pending burst count
+        assertFalse(tracker.recordVideoFrameDropBurst(nowMs = 50_000L, droppedFrames = 40, elapsedMs = 1_200L))
+        tracker.reset()
+        assertFalse(tracker.recordVideoFrameDropBurst(nowMs = 52_000L, droppedFrames = 40, elapsedMs = 1_200L))
     }
 }

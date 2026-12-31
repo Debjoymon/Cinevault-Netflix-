@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -98,6 +99,16 @@ fun LibraryScreen(
     var quickMenuRestoreToken by remember { mutableIntStateOf(0) }
     var lastFocusedCardKey by rememberSaveable { mutableStateOf<String?>(null) }
     var lastFocusedCardIndex by rememberSaveable { mutableIntStateOf(0) }
+    val liveFocusedCardKey = remember { arrayOf(lastFocusedCardKey) }
+    val liveFocusedCardIndex = remember { intArrayOf(lastFocusedCardIndex) }
+    DisposableEffect(Unit) {
+        onDispose {
+            val latestKey = liveFocusedCardKey[0]
+            if (latestKey != lastFocusedCardKey) lastFocusedCardKey = latestKey
+            val latestIdx = liveFocusedCardIndex[0]
+            if (latestIdx != lastFocusedCardIndex) lastFocusedCardIndex = latestIdx
+        }
+    }
     var hasRestoredCardFocus by remember { mutableStateOf(false) }
     val latestUiState by rememberUpdatedState(uiState)
 
@@ -295,27 +306,34 @@ fun LibraryScreen(
                             .fillMaxSize()
                             .focusRestorer()
                     ) {
-                        items(uiState.recentCards, key = { it.id }, contentType = { "recent_card" }) { card ->
+                        itemsIndexed(
+                            items = uiState.recentCards,
+                            key = { _, card -> card.id },
+                            contentType = { _, _ -> "recent_card" }
+                        ) { cardIdx, card ->
                             val cardFocusKey = "recent_${card.id}"
-                            val cardIdx = uiState.recentCards.indexOf(card).coerceAtLeast(0)
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_recent_${card.id}",
                                 focusRequester = if (cardFocusKey == effectiveRecentTargetKey) targetCardFocus else null,
                                 surfaceModifier = Modifier.onFocusChanged {
                                     if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
-                                        lastFocusedCardKey = cardFocusKey
-                                        lastFocusedCardIndex = cardIdx
+                                        liveFocusedCardKey[0] = cardFocusKey
+                                        liveFocusedCardIndex[0] = cardIdx
                                     }
                                 },
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
                                 onClick = {
+                                    liveFocusedCardKey[0] = cardFocusKey
+                                    liveFocusedCardIndex[0] = cardIdx
                                     lastFocusedCardKey = cardFocusKey
                                     lastFocusedCardIndex = cardIdx
                                     onOpenDetail(card.mediaItem)
                                 },
                                 onLongClick = {
+                                    liveFocusedCardKey[0] = cardFocusKey
+                                    liveFocusedCardIndex[0] = cardIdx
                                     lastFocusedCardKey = cardFocusKey
                                     lastFocusedCardIndex = cardIdx
                                     quickMenuItem = card.mediaItem
@@ -371,28 +389,35 @@ fun LibraryScreen(
                             .fillMaxSize()
                             .focusRestorer()
                     ) {
-                        items(uiState.filteredCards, key = { it.id }, contentType = { "library_card" }) { card ->
+                        itemsIndexed(
+                            items = uiState.filteredCards,
+                            key = { _, card -> card.id },
+                            contentType = { _, _ -> "library_card" }
+                        ) { cardIdx, card ->
                             val cardFocusKey = "${selectedTab.name}_${card.id}"
-                            val cardIdx = uiState.filteredCards.indexOf(card).coerceAtLeast(0)
                             MoviePosterCardTV(
                                 item = card.mediaItem,
                                 cardKey = "lib_${selectedTab.name}_${card.id}",
                                 focusRequester = if (cardFocusKey == effectiveFilteredTargetKey) targetCardFocus else null,
                                 surfaceModifier = Modifier.onFocusChanged {
                                     if (it.hasFocus && focusGuard.shouldRecordFocus(cardFocusKey)) {
-                                        lastFocusedCardKey = cardFocusKey
-                                        lastFocusedCardIndex = cardIdx
+                                        liveFocusedCardKey[0] = cardFocusKey
+                                        liveFocusedCardIndex[0] = cardIdx
                                     }
                                 },
                                 libraryEntry = card.libraryEntry,
                                 progressItem = card.progressItem,
                                 personalRating = card.personalRating,
                                 onClick = {
+                                    liveFocusedCardKey[0] = cardFocusKey
+                                    liveFocusedCardIndex[0] = cardIdx
                                     lastFocusedCardKey = cardFocusKey
                                     lastFocusedCardIndex = cardIdx
                                     onOpenDetail(card.mediaItem)
                                 },
                                 onLongClick = {
+                                    liveFocusedCardKey[0] = cardFocusKey
+                                    liveFocusedCardIndex[0] = cardIdx
                                     lastFocusedCardKey = cardFocusKey
                                     lastFocusedCardIndex = cardIdx
                                     quickMenuItem = card.mediaItem

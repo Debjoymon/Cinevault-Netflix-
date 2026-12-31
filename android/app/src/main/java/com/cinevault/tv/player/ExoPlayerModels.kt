@@ -1,6 +1,5 @@
 package com.cinevault.tv.player
 
-import android.app.ActivityManager
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -9,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.cinevault.tv.CineVaultApplication
 import java.util.Locale
 import kotlin.math.abs
 
@@ -53,10 +53,7 @@ data class ExoBufferConfig(
             preferStabilityAfterStall: Boolean = false,
             rebufferCushionMs: Int? = null
         ): ExoBufferConfig {
-            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            val isLowRam = activityManager?.isLowRamDevice == true
-            val maxHeapBytes = Runtime.getRuntime().maxMemory()
-            val constrainedMemory = isLowRam || maxHeapBytes <= 200L * 1024L * 1024L
+            val constrainedMemory = CineVaultApplication.isLowRamDevice(context)
             val customRebuffer = rebufferCushionMs?.coerceIn(1_500, 30_000)
             return if (constrainedMemory) {
                 val rebufferMs = when {
@@ -66,8 +63,8 @@ data class ExoBufferConfig(
                     else -> 5_000
                 }
                 ExoBufferConfig(
-                    minBufferMs = maxOf(120_000, rebufferMs),
-                    maxBufferMs = maxOf(240_000, rebufferMs),
+                    minBufferMs = maxOf(60_000, rebufferMs),
+                    maxBufferMs = maxOf(120_000, rebufferMs),
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_000 else 1_150,
                     bufferForPlaybackAfterRebufferMs = rebufferMs,
                     backBufferMs = 3_000,
@@ -81,8 +78,8 @@ data class ExoBufferConfig(
                     else -> 6_000
                 }
                 ExoBufferConfig(
-                    minBufferMs = maxOf(240_000, rebufferMs),
-                    maxBufferMs = maxOf(480_000, rebufferMs),
+                    minBufferMs = maxOf(120_000, rebufferMs),
+                    maxBufferMs = maxOf(240_000, rebufferMs),
                     bufferForPlaybackMs = if (preferStabilityAfterStall) 3_500 else 1_250,
                     bufferForPlaybackAfterRebufferMs = rebufferMs,
                     backBufferMs = 5_000,
@@ -132,5 +129,93 @@ fun formatMediaTime(seconds: Double): String {
         String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
     } else {
         String.format(Locale.US, "%d:%02d", mins, secs)
+    }
+}
+
+/**
+ * Tracks audio underruns and severe video frame-drop bursts to detect A/V lip-sync drift
+ * and request a bounded, cooldown-protected micro-resync without causing seek loops.
+ */
+internal class AudioSyncDriftTracker(
+    private val underrunWindowMs: Long = DEFAULT_UNDERRUN_WINDOW_MS,
+    private val underrunCountThreshold: Int = DEFAULT_UNDERRUN_COUNT_THRESHOLD,
+    private val underrunTotalMsThreshold: Long = DEFAULT_UNDERRUN_TOTAL_MS_THRESHOLD,
+    private val singleSevereUnderrunMs: Long = DEFAULT_SINGLE_SEVERE_UNDERRUN_MS,
+    private val underrunCooldownMs: Long = DEFAULT_UNDERRUN_COOLDOWN_MS,
+    private val videoDropThreshold: Int = DEFAULT_VIDEO_DROP_THRESHOLD,
+    private val videoDropMaxElapsedMs: Long = DEFAULT_VIDEO_DROP_MAX_ELAPSED_MS,
+    private val videoDropBurstWindowMs: Long = DEFAULT_VIDEO_DROP_BURST_WINDOW_MS,
+    private val videoDropCooldownMs: Long = DEFAULT_VIDEO_DROP_COOLDOWN_MS
+) {
+    private data class UnderrunSample(val timestampMs: Long, val durationMs: Long)
+
+    private val recentUnderruns = ArrayDeque<UnderrunSample>()
+    private var lastResyncAtMs: Long = Long.MIN_VALUE
+    private var lastVideoDropBurstAtMs: Long = Long.MIN_VALUE
+    private var consecutiveVideoDropBursts: Int = 0
+
+    fun canResyncNow(nowMs: Long, cooldownMs: Long = underrunCooldownMs): Boolean {
+        if (lastResyncAtMs == Long.MIN_VALUE) return true
+        return (nowMs - lastResyncAtMs) >= cooldownMs
+    }
+
+    fun recordAudioUnderrun(nowMs: Long, elapsedSinceLastFeedMs: Long): Boolean {
+        if (elapsedSinceLastFeedMs <= 0L) return false
+        while (recentUnderruns.isNotEmpty() && (nowMs - recentUnderruns.first().timestampMs) > underrunWindowMs) {
+            recentUnderruns.removeFirst()
+        }
+        recentUnderruns.addLast(UnderrunSample(nowMs, elapsedSinceLastFeedMs))
+        if (!canResyncNow(nowMs, underrunCooldownMs)) return false
+
+        val totalUnderrunMs = recentUnderruns.sumOf { it.durationMs }
+        val shouldResync = elapsedSinceLastFeedMs >= singleSevereUnderrunMs ||
+            (recentUnderruns.size >= underrunCountThreshold && totalUnderrunMs >= underrunTotalMsThreshold)
+        if (shouldResync) {
+            recordResyncPerformed(nowMs)
+        }
+        return shouldResync
+    }
+
+    fun recordVideoFrameDropBurst(nowMs: Long, droppedFrames: Int, elapsedMs: Long): Boolean {
+        if (droppedFrames < videoDropThreshold || elapsedMs !in 1L..videoDropMaxElapsedMs) {
+            consecutiveVideoDropBursts = 0
+            lastVideoDropBurstAtMs = Long.MIN_VALUE
+            return false
+        }
+        val withinWindow = lastVideoDropBurstAtMs != Long.MIN_VALUE &&
+            (nowMs - lastVideoDropBurstAtMs) <= videoDropBurstWindowMs
+        consecutiveVideoDropBursts = if (withinWindow) consecutiveVideoDropBursts + 1 else 1
+        lastVideoDropBurstAtMs = nowMs
+
+        if (consecutiveVideoDropBursts >= 2 && canResyncNow(nowMs, videoDropCooldownMs)) {
+            recordResyncPerformed(nowMs)
+            return true
+        }
+        return false
+    }
+
+    fun recordResyncPerformed(nowMs: Long) {
+        lastResyncAtMs = nowMs
+        recentUnderruns.clear()
+        consecutiveVideoDropBursts = 0
+        lastVideoDropBurstAtMs = Long.MIN_VALUE
+    }
+
+    fun reset() {
+        recentUnderruns.clear()
+        consecutiveVideoDropBursts = 0
+        lastVideoDropBurstAtMs = Long.MIN_VALUE
+    }
+
+    companion object {
+        const val DEFAULT_UNDERRUN_WINDOW_MS = 6_000L
+        const val DEFAULT_UNDERRUN_COUNT_THRESHOLD = 3
+        const val DEFAULT_UNDERRUN_TOTAL_MS_THRESHOLD = 900L
+        const val DEFAULT_SINGLE_SEVERE_UNDERRUN_MS = 650L
+        const val DEFAULT_UNDERRUN_COOLDOWN_MS = 15_000L
+        const val DEFAULT_VIDEO_DROP_THRESHOLD = 35
+        const val DEFAULT_VIDEO_DROP_MAX_ELAPSED_MS = 2_500L
+        const val DEFAULT_VIDEO_DROP_BURST_WINDOW_MS = 8_000L
+        const val DEFAULT_VIDEO_DROP_COOLDOWN_MS = 20_000L
     }
 }
