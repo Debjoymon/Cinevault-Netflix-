@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       enable_extra_audio_decoders:
-        description: "Also enable dca (DTS) and truehd decoders in FFmpeg"
+        description: "Enable dca (DTS/DTS-HD), mlp, truehd, alac, and G.711 PCM decoders in FFmpeg"
         required: false
-        default: false
+        default: true
         type: boolean
 
 env:
@@ -40,12 +40,12 @@ jobs:
         uses: actions/cache@v6
         with:
           path: android/app/libs/lib-decoder-ffmpeg-release.aar
-          key: ffmpeg-aar-${{ runner.os }}-media3-${{ env.MEDIA3_VERSION }}-ffmpeg-${{ env.FFMPEG_BRANCH }}-ndk-${{ env.NDK_VERSION }}-extra-${{ inputs.enable_extra_audio_decoders == true }}-${{ hashFiles('scripts/build-ffmpeg-decoder.sh') }}
+          key: ffmpeg-aar-${{ runner.os }}-media3-${{ env.MEDIA3_VERSION }}-ffmpeg-${{ env.FFMPEG_BRANCH }}-ndk-${{ env.NDK_VERSION }}-extra-${{ inputs.enable_extra_audio_decoders != false }}-${{ hashFiles('scripts/build-ffmpeg-decoder.sh') }}
 
       - name: Install Android NDK & build Media3 FFmpeg decoder AAR
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         env:
-          ENABLE_EXTRA_AUDIO_DECODERS: ${{ inputs.enable_extra_audio_decoders == true }}
+          ENABLE_EXTRA_AUDIO_DECODERS: ${{ inputs.enable_extra_audio_decoders != false }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"

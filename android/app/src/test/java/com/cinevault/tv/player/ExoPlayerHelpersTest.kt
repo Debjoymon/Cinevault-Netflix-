@@ -1,6 +1,10 @@
 package com.cinevault.tv.player
 
+import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -275,5 +279,30 @@ class ExoPlayerHelpersTest {
         assertFalse(tracker.recordVideoFrameDropBurst(nowMs = 50_000L, droppedFrames = 40, elapsedMs = 1_200L))
         tracker.reset()
         assertFalse(tracker.recordVideoFrameDropBurst(nowMs = 52_000L, droppedFrames = 40, elapsedMs = 1_200L))
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun buildStereoDownmixAudioProcessor_downmixesMultichannelThrough71ToStereo() {
+        val processor = buildStereoDownmixAudioProcessor()
+        for (channels in 3..8) {
+            val out = processor.configure(
+                AudioProcessor.AudioFormat(48_000, channels, C.ENCODING_PCM_16BIT)
+            )
+            assertEquals("Expected stereo output for ${channels}ch input", 2, out.channelCount)
+            assertEquals(48_000, out.sampleRate)
+            assertEquals(C.ENCODING_PCM_16BIT, out.encoding)
+        }
+    }
+
+    @Test
+    fun computeResyncSeekTargetMs_alwaysProducesDistinctTimestampWhenPossible() {
+        assertEquals(59_000L, CineVaultExoEngine.computeResyncSeekTargetMs(60_000L, 3_600_000L))
+        assertEquals(0L, CineVaultExoEngine.computeResyncSeekTargetMs(1_000L, 3_600_000L))
+        // Near start (< 1s) with normal duration: steps forward 1s so Media3 never skips seekToInternal
+        assertEquals(1_300L, CineVaultExoEngine.computeResyncSeekTargetMs(300L, 3_600_000L))
+        assertEquals(1_000L, CineVaultExoEngine.computeResyncSeekTargetMs(0L, 3_600_000L))
+        // Unknown or tiny duration near 0: returns same value so engine takes clean re-prepare path
+        assertEquals(0L, CineVaultExoEngine.computeResyncSeekTargetMs(0L, 0L))
     }
 }

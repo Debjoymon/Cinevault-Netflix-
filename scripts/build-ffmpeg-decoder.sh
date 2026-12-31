@@ -5,7 +5,7 @@ set -euo pipefail
 # Output: android/app/libs/lib-decoder-ffmpeg-release.aar (arm64-v8a and armeabi-v7a only).
 #
 # Environment flags:
-#   ENABLE_EXTRA_AUDIO_DECODERS=true   Also enable dca (DTS) and truehd decoders (default: ac3 eac3 aac mp3 opus vorbis flac)
+#   ENABLE_EXTRA_AUDIO_DECODERS=true   Enable dca (DTS/DTS-HD), mlp, truehd, alac, pcm_mulaw, pcm_alaw (default: true)
 #   MEDIA3_VERSION=1.8.0               Must match media3Version in android/app/build.gradle.kts
 #   FFMPEG_BRANCH=release/6.0          FFmpeg LGPLv2.1 branch
 #   NDK_VERSION=26.1.10909125          Android NDK version to use
@@ -21,7 +21,7 @@ FFMPEG_BRANCH="${FFMPEG_BRANCH:-release/6.0}"
 NDK_VERSION="${NDK_VERSION:-26.1.10909125}"
 CMAKE_VERSION="${CMAKE_VERSION:-3.22.1}"
 MIN_API="${MIN_API:-24}"
-ENABLE_EXTRA_AUDIO_DECODERS="${ENABLE_EXTRA_AUDIO_DECODERS:-false}"
+ENABLE_EXTRA_AUDIO_DECODERS="${ENABLE_EXTRA_AUDIO_DECODERS:-true}"
 WORK_DIR="${WORK_DIR:-${REPO_ROOT}/.ffmpeg-build}"
 OUTPUT_AAR="${REPO_ROOT}/android/app/libs/lib-decoder-ffmpeg-release.aar"
 
@@ -54,7 +54,7 @@ fi
 
 ENABLED_DECODERS=(ac3 eac3 aac mp3 opus vorbis flac)
 if [[ "${ENABLE_EXTRA_AUDIO_DECODERS}" == "true" ]]; then
-    ENABLED_DECODERS+=(dca truehd)
+    ENABLED_DECODERS+=(dca mlp truehd alac pcm_mulaw pcm_alaw)
 fi
 
 echo "==> Media3 version : ${MEDIA3_VERSION}"
@@ -119,6 +119,52 @@ if "android-libs/x86" in result:
 
 path.write_text(result)
 PY
+
+FFMPEG_JNI_CC="${FFMPEG_MODULE_PATH}/jni/ffmpeg_jni.cc"
+if [[ -f "${FFMPEG_JNI_CC}" ]]; then
+    echo "==> Checking ffmpeg_jni.cc for TrueHD reset use-after-free guard..."
+    python3 - "${FFMPEG_JNI_CC}" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old_block = """  if (codecId == AV_CODEC_ID_TRUEHD) {
+    // Release and recreate the context if the codec is TrueHD.
+    // TODO: Figure out why flushing doesn't work for this codec.
+    releaseContext(context);
+    const AVCodec* codec = avcodec_find_decoder(codecId);
+    if (!codec) {
+      LOGE("Unexpected error finding codec %d.", codecId);
+      return 0L;
+    }
+    jboolean outputFloat =
+        (jboolean)(context->request_sample_fmt == OUTPUT_FORMAT_PCM_FLOAT);
+    return (jlong)createContext(env, codec, extraData, outputFloat,
+                                /* rawSampleRate= */ -1,
+                                /* rawChannelCount= */ -1);
+  }"""
+new_block = """  if (codecId == AV_CODEC_ID_TRUEHD) {
+    // Read outputFloat BEFORE releaseContext(context) to avoid use-after-free on TrueHD seek/reset.
+    jboolean outputFloat =
+        (jboolean)(context->request_sample_fmt == OUTPUT_FORMAT_PCM_FLOAT);
+    releaseContext(context);
+    const AVCodec* codec = avcodec_find_decoder(codecId);
+    if (!codec) {
+      LOGE("Unexpected error finding codec %d.", codecId);
+      return 0L;
+    }
+    return (jlong)createContext(env, codec, extraData, outputFloat,
+                                /* rawSampleRate= */ -1,
+                                /* rawChannelCount= */ -1);
+  }"""
+if old_block in text:
+    path.write_text(text.replace(old_block, new_block, 1))
+    print("Patched TrueHD reset use-after-free in ffmpeg_jni.cc")
+else:
+    print("ffmpeg_jni.cc TrueHD reset already safe (no patch needed)")
+PY
+fi
 
 chmod +x "${BUILD_SCRIPT}" "${MEDIA3_DIR}/gradlew"
 

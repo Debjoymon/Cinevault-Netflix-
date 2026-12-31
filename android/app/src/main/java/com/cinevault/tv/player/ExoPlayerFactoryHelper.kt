@@ -8,6 +8,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -156,12 +158,15 @@ internal fun buildWiredExoPlayer(
             }
             // Omit Context so AudioCapabilitiesReceiver does not override the PCM-only capability set.
             @Suppress("DEPRECATION")
-            return DefaultAudioSink.Builder()
+            val pcmSinkBuilder = DefaultAudioSink.Builder()
                 .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                 .setEnableFloatOutput(enableFloatOutput && !preferSafeStereoAudio)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams && !preferSafeStereoAudio)
                 .setAudioTrackBufferSizeProvider(bufferSizeProvider)
-                .build()
+            if (preferSafeStereoAudio) {
+                pcmSinkBuilder.setAudioProcessors(arrayOf(buildStereoDownmixAudioProcessor()))
+            }
+            return pcmSinkBuilder.build()
         }
 
         override fun buildTextRenderers(
@@ -212,13 +217,18 @@ internal fun buildWiredExoPlayer(
             MimeTypes.AUDIO_OPUS,
             MimeTypes.AUDIO_MPEG,
             MimeTypes.AUDIO_AC3,
-            MimeTypes.AUDIO_E_AC3
+            MimeTypes.AUDIO_E_AC3,
+            MimeTypes.AUDIO_DTS,
+            MimeTypes.AUDIO_TRUEHD
         )
     } else {
         arrayOf(
             MimeTypes.AUDIO_E_AC3_JOC,
+            MimeTypes.AUDIO_TRUEHD,
+            MimeTypes.AUDIO_DTS_HD,
             MimeTypes.AUDIO_E_AC3,
             MimeTypes.AUDIO_AC3,
+            MimeTypes.AUDIO_DTS,
             MimeTypes.AUDIO_AAC
         )
     }
@@ -366,4 +376,101 @@ internal fun buildWiredExoPlayer(
         assHandler = if (assInitialized) wiredAssHandler else null,
         usesLibassOverlay = assInitialized && libassRenderMode.usesOverlayView
     )
+}
+
+/**
+ * Downmixes 3-to-8 channel PCM (2.1, 4.0, 5.0, 5.1, 6.1, 7.1 TrueHD / DTS-HD MA) to 2.0 Stereo
+ * so TV boxes with stereo-only AudioTrack HALs play multi-channel tracks cleanly with clear dialogue.
+ */
+@OptIn(UnstableApi::class)
+internal fun buildStereoDownmixAudioProcessor(): ChannelMixingAudioProcessor {
+    return ChannelMixingAudioProcessor().apply {
+        // 3ch (2.1 / 3.0: FL, FR, FC/LFE)
+        putChannelMixingMatrix(
+            ChannelMixingMatrix(
+                3,
+                2,
+                floatArrayOf(
+                    0.70f, 0.00f,
+                    0.00f, 0.70f,
+                    0.48f, 0.48f
+                )
+            )
+        )
+        // 4ch (Quad: FL, FR, RL, RR)
+        putChannelMixingMatrix(
+            ChannelMixingMatrix(
+                4,
+                2,
+                floatArrayOf(
+                    0.65f, 0.00f,
+                    0.00f, 0.65f,
+                    0.45f, 0.00f,
+                    0.00f, 0.45f
+                )
+            )
+        )
+        // 5ch (5.0: FL, FR, FC, RL, RR)
+        putChannelMixingMatrix(
+            ChannelMixingMatrix(
+                5,
+                2,
+                floatArrayOf(
+                    0.56f, 0.00f,
+                    0.00f, 0.56f,
+                    0.42f, 0.42f,
+                    0.38f, 0.00f,
+                    0.00f, 0.38f
+                )
+            )
+        )
+        // 6ch (5.1: FL, FR, FC, LFE, RL, RR)
+        putChannelMixingMatrix(
+            ChannelMixingMatrix(
+                6,
+                2,
+                floatArrayOf(
+                    0.54f, 0.00f,
+                    0.00f, 0.54f,
+                    0.40f, 0.40f,
+                    0.12f, 0.12f,
+                    0.36f, 0.00f,
+                    0.00f, 0.36f
+                )
+            )
+        )
+        // 7ch (6.1: FL, FR, FC, LFE, BC, SL, SR)
+        putChannelMixingMatrix(
+            ChannelMixingMatrix(
+                7,
+                2,
+                floatArrayOf(
+                    0.50f, 0.00f,
+                    0.00f, 0.50f,
+                    0.38f, 0.38f,
+                    0.10f, 0.10f,
+                    0.26f, 0.26f,
+                    0.32f, 0.00f,
+                    0.00f, 0.32f
+                )
+            )
+        )
+        // 8ch (7.1 TrueHD / DTS-HD MA: FL, FR, FC, LFE, BL, BR, SL, SR)
+        putChannelMixingMatrix(
+            ChannelMixingMatrix(
+                8,
+                2,
+                floatArrayOf(
+                    0.46f, 0.00f,
+                    0.00f, 0.46f,
+                    0.36f, 0.36f,
+                    0.10f, 0.10f,
+                    0.26f, 0.00f,
+                    0.00f, 0.26f,
+                    0.26f, 0.00f,
+                    0.00f, 0.26f
+                )
+            )
+        )
+    }
 }
