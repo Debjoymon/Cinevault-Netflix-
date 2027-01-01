@@ -22,15 +22,15 @@ data class SubtitleSyncEstimate(
  */
 object SubtitleAutoSyncEstimator {
 
-    const val AUTO_SYNC_MIN_OFFSET_MS = -15_000L
-    const val AUTO_SYNC_MAX_OFFSET_MS = 15_000L
+    const val AUTO_SYNC_MIN_OFFSET_MS = -30_000L
+    const val AUTO_SYNC_MAX_OFFSET_MS = 30_000L
     const val DEFAULT_MIN_SAMPLE_COUNT = 4
 
     private const val MIN_CUE_DEDUP_GAP_MS = 250L
     private const val BIN_SIZE_MS = 100L
-    private const val VOTE_TOLERANCE_MS = 250L
-    private const val REFINE_WINDOW_MS = 350L
-    private const val MIN_CONFIDENCE_RATIO = 0.65f
+    private const val VOTE_TOLERANCE_MS = 400L
+    private const val REFINE_WINDOW_MS = 550L
+    private const val MIN_CONFIDENCE_RATIO = 0.50f
     private const val PEAK_UNIQUENESS_MIN_DISTANCE_BINS = 10
     private const val PEAK_UNIQUENESS_MARGIN = 2
 

@@ -107,9 +107,15 @@ class SubtitleAutoSyncAndAudioTest {
         val periodicEmbedded = listOf(20_000L, 30_000L, 40_000L, 50_000L, 60_000L)
         assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(periodicEmbedded, periodicExternal))
 
-        // Offset of +20s exceeds the ±15s auto-sync search window
+        // Offset of +22s is supported inside the expanded ±30s auto-sync search window
         val external = listOf(10_000L, 25_000L, 42_000L, 60_000L, 85_000L)
-        val shiftedBeyondWindow = external.map { it + 20_000L }
+        val shiftedWithin30s = external.map { it + 22_000L }
+        val est22 = SubtitleAutoSyncEstimator.estimateOffsetMs(shiftedWithin30s, external)
+        assertNotNull(est22)
+        assertEquals(22_000L, est22!!.offsetMs)
+
+        // Offset of +35s exceeds the ±30s auto-sync search window
+        val shiftedBeyondWindow = external.map { it + 35_000L }
         assertNull(SubtitleAutoSyncEstimator.estimateOffsetMs(shiftedBeyondWindow, external))
     }
 
@@ -154,5 +160,21 @@ class SubtitleAutoSyncAndAudioTest {
         assertEquals(1_500L, est!!.offsetMs)
         assertEquals(5, est.matchedCount)
         assertEquals(7, est.totalSamples)
+
+        // Heavy English SDH noise (3 unrelated cues) + 4 translated dialogue lines with ±380ms jitter
+        val heavySdh = listOf(
+            3_000L,
+            11_850L, // +1850ms (+350 jitter)
+            16_200L, // SDH noise
+            23_150L, // +1150ms (-350 jitter)
+            29_400L, // SDH noise
+            39_600L, // +1600ms (+100 jitter)
+            56_450L  // +1450ms (-50 jitter)
+        )
+        val heavyEst = SubtitleAutoSyncEstimator.estimateOffsetMs(heavySdh, external)
+        assertNotNull(heavyEst)
+        assertEquals(1_500L, heavyEst!!.offsetMs)
+        assertEquals(4, heavyEst.matchedCount)
+        assertEquals(7, heavyEst.totalSamples)
     }
 }

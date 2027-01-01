@@ -635,7 +635,7 @@ class CineVaultExoEngine(
                                 embeddedOnsetsMs = embeddedCueOnsetsMs,
                                 externalCueStartTimesMs = externalTimes
                             )
-                            if (estimate != null || autoSyncProbeFreshSamples >= 10) {
+                            if (estimate != null || autoSyncProbeFreshSamples >= 12) {
                                 completeAutoSyncProbe()
                             }
                         }
@@ -2085,7 +2085,14 @@ class CineVaultExoEngine(
         val externalTimes = cachedExternalCueStartTimesMs
         val applied = applyAutoSyncEstimate(externalTimes, showAlreadySyncedToast = true)
         if (!applied) {
-            showStatusBanner("Could not auto-match dialogue timing — adjust manually")
+            val collected = embeddedCueOnsetsMs.size
+            if (collected < SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT) {
+                showStatusBanner(
+                    "Not enough dialogue detected ($collected/${SubtitleAutoSyncEstimator.DEFAULT_MIN_SAMPLE_COUNT}) — try during a speaking scene"
+                )
+            } else {
+                showStatusBanner("Subtitle timing doesn't match — try another subtitle or adjust manually")
+            }
         }
     }
 
@@ -2178,7 +2185,7 @@ class CineVaultExoEngine(
         _isAutoSyncingSubtitles.value = true
         showStatusBanner("Auto-syncing subtitles to dialogue…")
 
-        // Temporarily observe the best embedded text track with zero seek or playback interruption
+        // Temporarily observe the best embedded text track.
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -2186,7 +2193,24 @@ class CineVaultExoEngine(
             .build()
 
         autoSyncProbeJob = scope.launch {
-            delay(30_000L)
+            // In progressive MKVs buffered far ahead, enabling a previously-disabled embedded
+            // text track may not deliver cues until the current cluster is re-demuxed. If zero
+            // embedded cues arrive within 3.5s while playing, do one lightweight aligned resync
+            // seek so the embedded text SampleQueue populates immediately.
+            delay(3_500L)
+            if (!isReleased &&
+                isProbingEmbeddedForAutoSync &&
+                autoSyncProbeFreshSamples == 0 &&
+                exoPlayer.playWhenReady &&
+                (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.playbackState == Player.STATE_BUFFERING)
+            ) {
+                performAlignedResyncSeek(
+                    targetPosMs = currentPositionMs(),
+                    resumePlaying = true,
+                    startSwitchWatchdog = false
+                )
+            }
+            delay(26_500L)
             if (!isReleased && isProbingEmbeddedForAutoSync) {
                 completeAutoSyncProbe()
             }
